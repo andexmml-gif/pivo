@@ -25,6 +25,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -1892,7 +1893,7 @@ fun CameraXLivePreviewBox(
                 }
             },
             update = { previewView ->
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+                                val cameraProviderFuture: ListenableFuture<ProcessCameraProvider> = ProcessCameraProvider.getInstance(context)
                 cameraProviderFuture.addListener({
                     try {
                         val cameraProvider = cameraProviderFuture.get()
