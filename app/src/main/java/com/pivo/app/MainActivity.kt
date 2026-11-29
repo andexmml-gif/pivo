@@ -733,7 +733,7 @@ fun InstagramAuthScreen(isLoginDefault: Boolean, onBack: () -> Unit, onSuccess: 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MainAppScaffold(
     currentUser: UserProfile,
