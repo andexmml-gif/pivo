@@ -13,9 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.Preview
-import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -513,7 +512,6 @@ fun PivoMainExperience(
                     db = db,
                     onPostCreated = { newPost ->
                         posts.add(0, newPost)
-                        // Reward +10 PIVO Coins on every post/reel upload
                         onUpdateUser(user.copy(coins = user.coins + 10))
                         selectedTab = if (newPost.isReel) 1 else 0
                     },
@@ -616,7 +614,6 @@ fun HomeFeedScreen(
                 Text("✦ PIVO", color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Clickable Coin Wallet Pill
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -832,7 +829,6 @@ fun PivoWalletAndWithdrawalScreen(
             }
         }
 
-        // Balance Card
         item {
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -874,7 +870,6 @@ fun PivoWalletAndWithdrawalScreen(
             }
         }
 
-        // UPI Withdrawal Form
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -978,7 +973,6 @@ fun PivoWalletAndWithdrawalScreen(
             }
         }
 
-        // Withdrawal History
         item {
             Text("Withdrawal History", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
@@ -1080,7 +1074,7 @@ fun ReelsScreen(reels: List<PivoPost>, onCreateReel: () -> Unit) {
     }
 }
 
-// --- WORKING REAL CAMERAX + REEL / POST UPLOADER ---
+// --- WORKING REAL CAMERAX (LifecycleCameraController) + REEL / POST UPLOADER ---
 @Composable
 fun RealCameraAndUploadScreen(
     user: PivoUser,
@@ -1100,7 +1094,23 @@ fun RealCameraAndUploadScreen(
     var isReelMode by remember { mutableStateOf(true) }
     var caption by remember { mutableStateOf("") }
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+
+    val cameraController = remember {
+        LifecycleCameraController(context).apply {
+            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+        }
+    }
+
+    LaunchedEffect(useFrontCamera, hasCameraPermission) {
+        if (hasCameraPermission) {
+            cameraController.cameraSelector = if (useFrontCamera) {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            runCatching { cameraController.bindToLifecycle(lifecycleOwner) }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1156,35 +1166,15 @@ fun RealCameraAndUploadScreen(
             contentAlignment = Alignment.Center
         ) {
             if (hasCameraPermission) {
-                key(useFrontCamera) {
-                    AndroidView(
-                        factory = { ctx ->
-                            val previewView = PreviewView(ctx).apply {
-                                scaleType = PreviewView.ScaleType.FILL_CENTER
-                            }
-                            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                            cameraProviderFuture.addListener({
-                                runCatching {
-                                    val cameraProvider = cameraProviderFuture.get()
-                                    val preview = Preview.Builder().build().also {
-                                        it.setSurfaceProvider(previewView.surfaceProvider)
-                                    }
-                                    val capture = ImageCapture.Builder().build()
-                                    imageCapture = capture
-                                    val selector = if (useFrontCamera) {
-                                        CameraSelector.DEFAULT_FRONT_CAMERA
-                                    } else {
-                                        CameraSelector.DEFAULT_BACK_CAMERA
-                                    }
-                                    cameraProvider.unbindAll()
-                                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                                }
-                            }, ContextCompat.getMainExecutor(ctx))
-                            previewView
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                AndroidView(
+                    factory = { ctx ->
+                        PreviewView(ctx).apply {
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                            controller = cameraController
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 Row(
                     modifier = Modifier
@@ -1209,7 +1199,7 @@ fun RealCameraAndUploadScreen(
                             .clickable {
                                 val file = File(context.cacheDir, "pivo_${System.currentTimeMillis()}.jpg")
                                 val output = ImageCapture.OutputFileOptions.Builder(file).build()
-                                imageCapture?.takePicture(
+                                cameraController.takePicture(
                                     output,
                                     ContextCompat.getMainExecutor(context),
                                     object : ImageCapture.OnImageSavedCallback {
