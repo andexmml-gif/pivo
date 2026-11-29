@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,6 +65,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import java.io.File
@@ -86,16 +88,16 @@ val CosmicGradient = Brush.linearGradient(listOf(NeonPurple, CyberPink, Electric
 val NeonButtonGradient = Brush.horizontalGradient(listOf(NeonPurple, CyberPink))
 val GoldGradient = Brush.horizontalGradient(listOf(Color(0xFFF59E0B), GoldCoin))
 
-// --- DATA MODELS ---
+// --- REAL DATA MODELS (ZERO FAKE DATA) ---
 data class PivoUser(
     val uid: String = "",
-    val username: String = "pivo_creator",
-    val fullName: String = "PIVO Creator",
-    val bio: String = "Your people, your moments. • Made in India 🇮🇳",
-    val website: String = "andexmml-gif.github.io/Pivo-web/",
+    val username: String = "",
+    val fullName: String = "",
+    val bio: String = "",
+    val website: String = "",
     val avatarUri: String = "",
-    val followers: Int = 128,
-    val following: Int = 64,
+    val followersList: List<String> = emptyList(),
+    val followingList: List<String> = emptyList(),
     val coins: Int = 0,
     val isPrivate: Boolean = false,
     val deviceId: String = "",
@@ -108,25 +110,20 @@ data class PostComment(
     val id: String = UUID.randomUUID().toString(),
     val username: String = "",
     val text: String = "",
-    val timeLabel: String = "Just now"
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 data class PivoPost(
     val id: String = UUID.randomUUID().toString(),
-    val author: String = "pivo.app",
-    val location: String = "New Delhi • HQ",
+    val authorUid: String = "",
+    val author: String = "",
+    val location: String = "India",
     val caption: String = "",
     val mediaUri: String = "",
     val isReel: Boolean = false,
     val likes: Int = 0,
     val gradientIndex: Int = 0,
     val comments: MutableList<PostComment> = mutableStateListOf()
-)
-
-data class CreatorSuggestion(
-    val username: String,
-    val subtitle: String,
-    val verified: Boolean = false
 )
 
 data class WithdrawalItem(
@@ -139,11 +136,11 @@ data class WithdrawalItem(
 )
 
 data class ChatThread(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = "",
+    val peerUid: String = "",
     val title: String = "",
     val lastMessage: String = "",
-    val isGroup: Boolean = false,
-    val membersCount: Int = 2
+    val isGroup: Boolean = false
 )
 
 data class ChatMessage(
@@ -180,35 +177,47 @@ fun PivoCosmicApp() {
     var currentUser by remember {
         mutableStateOf<PivoUser?>(
             auth?.currentUser?.let {
+                val uname = it.email?.substringBefore("@") ?: "user"
                 PivoUser(
                     uid = it.uid,
-                    username = it.email?.substringBefore("@") ?: "rahulshankhwar421",
-                    fullName = it.email?.substringBefore("@") ?: "Rahul",
+                    username = uname,
+                    fullName = uname,
                     deviceId = deviceId
                 )
             }
         )
     }
 
-    LaunchedEffect(currentUser?.uid) {
-        val uid = currentUser?.uid ?: return@LaunchedEffect
-        db?.collection("pivo_users")?.document(uid)?.get()?.addOnSuccessListener { doc ->
-            if (doc != null && doc.exists()) {
-                currentUser = currentUser?.copy(
-                    username = doc.getString("username") ?: currentUser!!.username,
-                    fullName = doc.getString("fullName") ?: currentUser!!.fullName,
-                    bio = doc.getString("bio") ?: currentUser!!.bio,
-                    website = doc.getString("website") ?: currentUser!!.website,
-                    avatarUri = doc.getString("avatarUri") ?: currentUser!!.avatarUri,
-                    followers = (doc.getLong("followers") ?: 128L).toInt(),
-                    following = (doc.getLong("following") ?: 64L).toInt(),
-                    coins = (doc.getLong("coins") ?: 0L).toInt(),
-                    isPrivate = doc.getBoolean("isPrivate") ?: false,
-                    boundUpi = doc.getString("boundUpi") ?: "",
-                    lastSpinTimestamp = doc.getLong("lastSpinTimestamp") ?: 0L,
-                    dailyRewardedPosts = (doc.getLong("dailyRewardedPosts") ?: 0L).toInt()
-                )
+    // Real-time listener on current user's Firestore document
+    DisposableEffect(currentUser?.uid) {
+        val uid = currentUser?.uid
+        if (uid.isNullOrBlank() || db == null) {
+            onDispose { }
+        } else {
+            val reg = db.collection("pivo_users").document(uid).addSnapshotListener { doc, _ ->
+                if (doc != null && doc.exists()) {
+                    @Suppress("UNCHECKED_CAST")
+                    val followers = (doc.get("followersList") as? List<String>) ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val following = (doc.get("followingList") as? List<String>) ?: emptyList()
+
+                    currentUser = currentUser?.copy(
+                        username = doc.getString("username") ?: currentUser!!.username,
+                        fullName = doc.getString("fullName") ?: currentUser!!.fullName,
+                        bio = doc.getString("bio") ?: "",
+                        website = doc.getString("website") ?: "",
+                        avatarUri = doc.getString("avatarUri") ?: "",
+                        followersList = followers,
+                        followingList = following,
+                        coins = (doc.getLong("coins") ?: 0L).toInt(),
+                        isPrivate = doc.getBoolean("isPrivate") ?: false,
+                        boundUpi = doc.getString("boundUpi") ?: "",
+                        lastSpinTimestamp = doc.getLong("lastSpinTimestamp") ?: 0L,
+                        dailyRewardedPosts = (doc.getLong("dailyRewardedPosts") ?: 0L).toInt()
+                    )
+                }
             }
+            onDispose { reg.remove() }
         }
     }
 
@@ -236,8 +245,8 @@ fun PivoCosmicApp() {
                             "bio" to updated.bio,
                             "website" to updated.website,
                             "avatarUri" to updated.avatarUri,
-                            "followers" to updated.followers,
-                            "following" to updated.following,
+                            "followersList" to updated.followersList,
+                            "followingList" to updated.followingList,
                             "coins" to updated.coins,
                             "isPrivate" to updated.isPrivate,
                             "deviceId" to updated.deviceId,
@@ -301,7 +310,7 @@ fun CosmicStarfieldBackground() {
     }
 }
 
-// --- ANTI-FRAUD LOGIN / SIGNUP SCREEN ---
+// --- ANTI-FRAUD LOGIN / SIGNUP SCREEN (0 COINS, 0 FOLLOWERS ON START) ---
 @Composable
 fun CosmicAuthScreen(
     auth: FirebaseAuth?,
@@ -341,7 +350,7 @@ fun CosmicAuthScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
         Text("✦ PIVO", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary, letterSpacing = 4.sp)
-        Text("Your people, your moments. • Made in India 🇮🇳", fontSize = 12.sp, color = TextMuted)
+        Text("Made in India 🇮🇳", fontSize = 12.sp, color = TextMuted)
 
         Spacer(modifier = Modifier.height(28.dp))
 
@@ -353,7 +362,7 @@ fun CosmicAuthScreen(
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    if (isSignUp) "Create Verified Creator Account" else "Welcome Back",
+                    if (isSignUp) "Create Real Account" else "Welcome Back",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -402,15 +411,7 @@ fun CosmicAuthScreen(
                             return@Button
                         }
                         if (auth == null) {
-                            onAuthenticated(
-                                PivoUser(
-                                    uid = UUID.randomUUID().toString(),
-                                    username = email.substringBefore("@"),
-                                    fullName = email.substringBefore("@"),
-                                    coins = 0,
-                                    deviceId = deviceId
-                                )
-                            )
+                            Toast.makeText(context, "Firebase Auth not configured", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         loading = true
@@ -432,11 +433,15 @@ fun CosmicAuthScreen(
                                                 loading = false
                                                 if (res.isSuccessful) {
                                                     val u = res.result?.user
-                                                    val uname = email.substringBefore("@")
+                                                    val uname = email.substringBefore("@").lowercase()
                                                     val newUser = PivoUser(
                                                         uid = u?.uid ?: UUID.randomUUID().toString(),
                                                         username = uname,
                                                         fullName = uname,
+                                                        bio = "",
+                                                        website = "",
+                                                        followersList = emptyList(),
+                                                        followingList = emptyList(),
                                                         coins = 0,
                                                         deviceId = deviceId
                                                     )
@@ -445,9 +450,12 @@ fun CosmicAuthScreen(
                                                             "uid" to newUser.uid,
                                                             "username" to newUser.username,
                                                             "fullName" to newUser.fullName,
+                                                            "bio" to "",
+                                                            "website" to "",
+                                                            "avatarUri" to "",
+                                                            "followersList" to emptyList<String>(),
+                                                            "followingList" to emptyList<String>(),
                                                             "coins" to 0,
-                                                            "followers" to 128,
-                                                            "following" to 64,
                                                             "deviceId" to deviceId,
                                                             "createdAt" to System.currentTimeMillis()
                                                         )
@@ -469,7 +477,7 @@ fun CosmicAuthScreen(
                                     loading = false
                                     if (res.isSuccessful) {
                                         val u = res.result?.user
-                                        val uname = email.substringBefore("@")
+                                        val uname = email.substringBefore("@").lowercase()
                                         onAuthenticated(
                                             PivoUser(
                                                 uid = u?.uid ?: UUID.randomUUID().toString(),
@@ -493,7 +501,7 @@ fun CosmicAuthScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (loading) "Verifying Device..." else if (isSignUp) "Create Account" else "Login",
+                            if (loading) "Verifying..." else if (isSignUp) "Create Account" else "Login",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
@@ -517,7 +525,7 @@ fun CosmicAuthScreen(
     }
 }
 
-// --- REUSABLE DP AVATAR WITH COSMIC RING ---
+// --- REUSABLE DP AVATAR ---
 @Composable
 fun CosmicAvatar(
     name: String,
@@ -558,7 +566,7 @@ fun CosmicAvatar(
     }
 }
 
-// --- MAIN INSTAGRAM-STYLE EXPERIENCE ---
+// --- MAIN 100% REAL EXPERIENCE ---
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PivoMainExperience(
@@ -571,99 +579,93 @@ fun PivoMainExperience(
     var showSettings by remember { mutableStateOf(false) }
     var showWallet by remember { mutableStateOf(false) }
     var showDMs by remember { mutableStateOf(false) }
-    var activeStoryUser by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var directChatPeer by remember { mutableStateOf<PivoUser?>(null) }
+    var activeStoryPost by remember { mutableStateOf<PivoPost?>(null) }
     var activeCommentPost by remember { mutableStateOf<PivoPost?>(null) }
     var followModalTitle by remember { mutableStateOf<String?>(null) }
 
-    val followingSet = remember {
-        mutableStateListOf("pivo.app", "anu_official", "vishu_07")
-    }
-    val savedPostIds = remember {
-        mutableStateListOf<String>()
-    }
-    val withdrawals = remember {
-        mutableStateListOf<WithdrawalItem>()
-    }
+    val savedPostIds = remember { mutableStateListOf<String>() }
+    val withdrawals = remember { mutableStateListOf<WithdrawalItem>() }
+    val allRealUsers = remember { mutableStateListOf<PivoUser>() }
+    val posts = remember { mutableStateListOf<PivoPost>() }
 
-    val suggestedCreators = remember {
-        listOf(
-            CreatorSuggestion("pivo.app", "Official PIVO India", verified = true),
-            CreatorSuggestion("anu_official", "Digital Creator • Agra", verified = true),
-            CreatorSuggestion("vishu_07", "Night Rider & Moto", verified = false),
-            CreatorSuggestion("rahul_fx", "Beats & Sound Lab", verified = false),
-            CreatorSuggestion("khushi260_", "Lifestyle & Reels", verified = false),
-            CreatorSuggestion("tech_firozabad", "Gadgets & Builds", verified = true)
-        )
-    }
-
-    val posts = remember {
-        mutableStateListOf(
-            PivoPost(
-                author = "pivo.app",
-                location = "New Delhi • HQ",
-                caption = "Instagram + Snapchat + Reels + PIVO Coins (100 Coins = ₹1) ab ek hi Made-in-India app mein! 🚀💜 #PIVO",
-                isReel = false,
-                likes = 390,
-                gradientIndex = 0,
-                comments = mutableStateListOf(
-                    PostComment(username = "anu_official", text = "Best Indian social app UI! 🔥"),
-                    PostComment(username = "vishu_07", text = "Cosmic dark mode next level hai 💜")
-                )
-            ),
-            PivoPost(
-                author = "anu_official",
-                location = "Agra • Taj View",
-                caption = "Late night cosmic reels on PIVO ✨🌌 #MadeInIndia #PIVO",
-                isReel = true,
-                likes = 542,
-                gradientIndex = 1,
-                comments = mutableStateListOf(
-                    PostComment(username = "rahulshankhwar421", text = "Awesome vibe! 🚀")
-                )
-            ),
-            PivoPost(
-                author = "vishu_07",
-                location = "Firozabad • Highway",
-                caption = "Midnight ride + bass boosted tracks 🏍️🔊 #NightRide #PIVO",
-                isReel = true,
-                likes = 289,
-                gradientIndex = 2
-            )
-        )
-    }
-
-    LaunchedEffect(db) {
-        db?.collection("pivo_posts")
-            ?.orderBy("timestamp", Query.Direction.DESCENDING)
-            ?.limit(35)
-            ?.addSnapshotListener { snap, _ ->
-                if (snap != null && !snap.isEmpty) {
-                    val remote = snap.documents.map { doc ->
-                        PivoPost(
-                            id = doc.id,
-                            author = doc.getString("author") ?: "creator",
-                            location = doc.getString("location") ?: "India",
-                            caption = doc.getString("caption") ?: "",
-                            mediaUri = doc.getString("mediaUri") ?: "",
-                            isReel = doc.getBoolean("isReel") ?: false,
-                            likes = (doc.getLong("likes") ?: 1L).toInt(),
-                            gradientIndex = (doc.getLong("gradientIndex") ?: 0L).toInt()
+    // Fetch ONLY real registered users from Firestore
+    DisposableEffect(db) {
+        if (db == null) {
+            onDispose { }
+        } else {
+            val reg = db.collection("pivo_users").limit(100).addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    val users = snap.documents.mapNotNull { doc ->
+                        val uid = doc.getString("uid") ?: doc.id
+                        val uname = doc.getString("username") ?: return@mapNotNull null
+                        @Suppress("UNCHECKED_CAST")
+                        val followers = (doc.get("followersList") as? List<String>) ?: emptyList()
+                        @Suppress("UNCHECKED_CAST")
+                        val following = (doc.get("followingList") as? List<String>) ?: emptyList()
+                        PivoUser(
+                            uid = uid,
+                            username = uname,
+                            fullName = doc.getString("fullName") ?: uname,
+                            bio = doc.getString("bio") ?: "",
+                            website = doc.getString("website") ?: "",
+                            avatarUri = doc.getString("avatarUri") ?: "",
+                            followersList = followers,
+                            followingList = following
                         )
                     }
-                    posts.clear()
-                    posts.addAll(remote)
+                    allRealUsers.clear()
+                    allRealUsers.addAll(users)
                 }
             }
+            onDispose { reg.remove() }
+        }
     }
 
-    fun toggleFollow(targetUsername: String) {
-        if (targetUsername == user.username) return
-        if (followingSet.contains(targetUsername)) {
-            followingSet.remove(targetUsername)
-            onUpdateUser(user.copy(following = (user.following - 1).coerceAtLeast(0)))
+    // Fetch ONLY real posts from Firestore
+    DisposableEffect(db) {
+        if (db == null) {
+            onDispose { }
         } else {
-            followingSet.add(targetUsername)
-            onUpdateUser(user.copy(following = user.following + 1))
+            val reg = db.collection("pivo_posts")
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(50)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null) {
+                        val remote = snap.documents.map { doc ->
+                            PivoPost(
+                                id = doc.id,
+                                authorUid = doc.getString("authorUid") ?: "",
+                                author = doc.getString("author") ?: "user",
+                                location = doc.getString("location") ?: "India",
+                                caption = doc.getString("caption") ?: "",
+                                mediaUri = doc.getString("mediaUri") ?: "",
+                                isReel = doc.getBoolean("isReel") ?: false,
+                                likes = (doc.getLong("likes") ?: 0L).toInt(),
+                                gradientIndex = (doc.getLong("gradientIndex") ?: 0L).toInt()
+                            )
+                        }
+                        posts.clear()
+                        posts.addAll(remote)
+                    }
+                }
+            onDispose { reg.remove() }
+        }
+    }
+
+    // Real two-way Follow / Unfollow in Firestore
+    fun toggleFollowRealUser(targetUid: String) {
+        if (targetUid.isBlank() || targetUid == user.uid || db == null) return
+        val currentlyFollowing = user.followingList.contains(targetUid)
+        val myRef = db.collection("pivo_users").document(user.uid)
+        val targetRef = db.collection("pivo_users").document(targetUid)
+
+        if (currentlyFollowing) {
+            myRef.update("followingList", FieldValue.arrayRemove(targetUid))
+            targetRef.update("followersList", FieldValue.arrayRemove(user.uid))
+        } else {
+            myRef.update("followingList", FieldValue.arrayUnion(targetUid))
+            targetRef.update("followersList", FieldValue.arrayUnion(user.uid))
         }
     }
 
@@ -671,17 +673,14 @@ fun PivoMainExperience(
         if (savedPostIds.contains(postId)) savedPostIds.remove(postId) else savedPostIds.add(postId)
     }
 
-    // Story Full-Screen Viewer
-    if (activeStoryUser != null) {
+    if (activeStoryPost != null) {
         StoryViewerOverlay(
-            username = activeStoryUser!!.first,
-            caption = activeStoryUser!!.second,
-            onClose = { activeStoryUser = null }
+            post = activeStoryPost!!,
+            onClose = { activeStoryPost = null }
         )
         return
     }
 
-    // Comments Bottom Sheet
     if (activeCommentPost != null) {
         val post = activeCommentPost!!
         var commentText by remember { mutableStateOf("") }
@@ -729,7 +728,11 @@ fun PivoMainExperience(
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(onClick = {
                         if (commentText.isNotBlank()) {
-                            post.comments.add(PostComment(username = user.username, text = commentText.trim()))
+                            val txt = commentText.trim()
+                            post.comments.add(PostComment(username = user.username, text = txt))
+                            db?.collection("pivo_posts")?.document(post.id)
+                                ?.collection("comments")
+                                ?.add(mapOf("username" to user.username, "text" to txt, "timestamp" to System.currentTimeMillis()))
                             commentText = ""
                         }
                     }) {
@@ -740,29 +743,35 @@ fun PivoMainExperience(
         }
     }
 
-    // Followers / Following List Dialog
     if (followModalTitle != null) {
-        val listToShow = if (followModalTitle == "Following") followingSet.toList() else suggestedCreators.map { it.username }
+        val targetUids = if (followModalTitle == "Following") user.followingList else user.followersList
+        val usersToShow = allRealUsers.filter { targetUids.contains(it.uid) }
         AlertDialog(
             onDismissRequest = { followModalTitle = null },
             containerColor = CosmicCard,
             title = { Text(followModalTitle!!, color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 300.dp)) {
-                    items(listToShow) { uname ->
-                        val isFollowing = followingSet.contains(uname)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CosmicAvatar(name = uname, sizeDp = 36)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(uname, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (uname != user.username) {
-                                TextButton(onClick = { toggleFollow(uname) }) {
+                if (usersToShow.isEmpty()) {
+                    Text(
+                        if (followModalTitle == "Following") "You are not following anyone yet." else "No followers yet.",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(usersToShow) { u ->
+                            val isFollowing = user.followingList.contains(u.uid)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CosmicAvatar(name = u.username, avatarUri = u.avatarUri, sizeDp = 36)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(u.username, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(onClick = { toggleFollowRealUser(u.uid) }) {
                                     Text(
                                         if (isFollowing) "Following" else "Follow",
                                         color = if (isFollowing) TextMuted else ElectricBlue,
@@ -785,7 +794,7 @@ fun PivoMainExperience(
     if (showWallet) {
         PivoWalletAndWithdrawalScreen(
             user = user,
-            userPostsCount = posts.count { it.author == user.username },
+            userPostsCount = posts.count { it.authorUid == user.uid },
             withdrawals = withdrawals,
             db = db,
             onUpdateUser = onUpdateUser,
@@ -804,11 +813,16 @@ fun PivoMainExperience(
         return
     }
 
-    if (showDMs) {
+    if (showDMs || directChatPeer != null) {
         DirectMessagesAndGroupsScreen(
             currentUser = user,
+            realUsers = allRealUsers.filter { it.uid != user.uid },
+            initialPeer = directChatPeer,
             db = db,
-            onBack = { showDMs = false }
+            onBack = {
+                showDMs = false
+                directChatPeer = null
+            }
         )
         return
     }
@@ -829,12 +843,11 @@ fun PivoMainExperience(
                 0 -> HomeFeedScreen(
                     user = user,
                     posts = posts,
-                    followingSet = followingSet,
                     savedPostIds = savedPostIds,
-                    onToggleFollow = { toggleFollow(it) },
+                    onToggleFollow = { toggleFollowRealUser(it) },
                     onToggleSave = { toggleSavePost(it) },
                     onOpenComments = { activeCommentPost = it },
-                    onOpenStory = { name, text -> activeStoryUser = Pair(name, text) },
+                    onOpenStory = { activeStoryPost = it },
                     onOpenCamera = { selectedTab = 2 },
                     onOpenDMs = { showDMs = true },
                     onOpenWallet = { showWallet = true }
@@ -842,16 +855,15 @@ fun PivoMainExperience(
                 1 -> ExploreAndSearchScreen(
                     currentUser = user,
                     posts = posts,
-                    creators = suggestedCreators,
-                    followingSet = followingSet,
-                    onToggleFollow = { toggleFollow(it) },
+                    realUsers = allRealUsers.filter { it.uid != user.uid },
+                    onToggleFollow = { toggleFollowRealUser(it) },
+                    onMessageUser = { peer -> directChatPeer = peer },
                     onOpenPost = { selectedTab = 0 }
                 )
                 2 -> RealCameraAndUploadScreen(
                     user = user,
                     db = db,
-                    onPostCreated = { newPost, earnedCoins ->
-                        posts.add(0, newPost)
+                    onPostCreated = { earnedCoins ->
                         if (earnedCoins > 0) {
                             onUpdateUser(
                                 user.copy(
@@ -860,20 +872,20 @@ fun PivoMainExperience(
                                 )
                             )
                         }
-                        selectedTab = if (newPost.isReel) 3 else 0
+                        selectedTab = 0
                     },
                     onClose = { selectedTab = 0 }
                 )
                 3 -> ReelsScreen(
-                    reels = posts.filter { it.isReel }.ifEmpty { posts },
-                    followingSet = followingSet,
-                    onToggleFollow = { toggleFollow(it) },
+                    currentUser = user,
+                    reels = posts.filter { it.isReel },
+                    onToggleFollow = { toggleFollowRealUser(it) },
                     onOpenComments = { activeCommentPost = it },
                     onCreateReel = { selectedTab = 2 }
                 )
                 4 -> ProfileScreen(
                     user = user,
-                    userPosts = posts.filter { it.author == user.username }.ifEmpty { posts.take(2) },
+                    userPosts = posts.filter { it.authorUid == user.uid },
                     savedPosts = posts.filter { savedPostIds.contains(it.id) },
                     onUpdateUser = onUpdateUser,
                     onOpenSettings = { showSettings = true },
@@ -886,7 +898,7 @@ fun PivoMainExperience(
     }
 }
 
-// --- INSTAGRAM 5-TAB BOTTOM NAVIGATION (HOME, SEARCH, CAMERA, REELS, DP PROFILE) ---
+// --- BOTTOM NAVIGATION ---
 @Composable
 fun CosmicBottomBar(
     selectedTab: Int,
@@ -959,7 +971,7 @@ fun NavIconItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
 
 // --- STORY FULL-SCREEN VIEWER ---
 @Composable
-fun StoryViewerOverlay(username: String, caption: String, onClose: () -> Unit) {
+fun StoryViewerOverlay(post: PivoPost, onClose: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -976,16 +988,16 @@ fun StoryViewerOverlay(username: String, caption: String, onClose: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                CosmicAvatar(name = username, sizeDp = 38)
+                CosmicAvatar(name = post.author, sizeDp = 38)
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(username, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(post.author, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose) {
                     Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
                 }
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                caption,
+                post.caption,
                 color = Color.White,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -996,29 +1008,22 @@ fun StoryViewerOverlay(username: String, caption: String, onClose: () -> Unit) {
     }
 }
 
-// --- HOME FEED + STORIES + FOLLOW BUTTONS + COMMENTS + SAVED ---
+// --- 100% REAL HOME FEED + REAL STORIES ---
 @Composable
 fun HomeFeedScreen(
     user: PivoUser,
-    posts: MutableList<PivoPost>,
-    followingSet: List<String>,
+    posts: List<PivoPost>,
     savedPostIds: List<String>,
     onToggleFollow: (String) -> Unit,
     onToggleSave: (String) -> Unit,
     onOpenComments: (PivoPost) -> Unit,
-    onOpenStory: (String, String) -> Unit,
+    onOpenStory: (PivoPost) -> Unit,
     onOpenCamera: () -> Unit,
     onOpenDMs: () -> Unit,
     onOpenWallet: () -> Unit
 ) {
     val context = LocalContext.current
-    val stories = listOf(
-        Triple("Your story", user.avatarUri, "Add to your cosmic story ✨"),
-        Triple("pivo.app", "", "Welcome to PIVO! Earn 100 Coins = ₹1 & withdraw via UPI 🚀"),
-        Triple("anu_official", "", "Night vibes in Agra 🌌✨"),
-        Triple("vishu_07", "", "New reel dropping tonight 🔥"),
-        Triple("rahul_fx", "", "Studio session live in Firozabad 🎧")
-    )
+    val recentStoryPosts = posts.distinctBy { it.authorUid }.take(10)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -1050,36 +1055,76 @@ fun HomeFeedScreen(
                 }
             }
 
+            // Real Stories Row (Your Story + Real Active Creators Only)
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(stories) { (name, avatar, storyText) ->
+                item {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(contentAlignment = Alignment.BottomEnd) {
                             CosmicAvatar(
-                                name = if (name == "Your story") user.username else name,
-                                avatarUri = avatar,
+                                name = user.username,
+                                avatarUri = user.avatarUri,
                                 sizeDp = 66,
-                                onClick = {
-                                    if (name == "Your story") onOpenCamera() else onOpenStory(name, storyText)
-                                }
+                                onClick = onOpenCamera
                             )
-                            if (name == "Your story") {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(ElectricBlue)
-                                        .border(2.dp, VoidBlack, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("+", color = VoidBlack, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(ElectricBlue)
+                                    .border(2.dp, VoidBlack, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("+", color = VoidBlack, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(name, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Your story", color = TextMuted, fontSize = 11.sp)
+                    }
+                }
+
+                items(recentStoryPosts) { sp ->
+                    if (sp.authorUid != user.uid) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CosmicAvatar(
+                                name = sp.author,
+                                sizeDp = 66,
+                                onClick = { onOpenStory(sp) }
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(sp.author, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (posts.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 64.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(54.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("No posts on PIVO yet", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Be the first creator to post a photo or reel and earn +25 PIVO Coins!",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onOpenCamera,
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
+                    ) {
+                        Text("Create First Post ✨", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1088,7 +1133,7 @@ fun HomeFeedScreen(
         items(posts, key = { it.id }) { post ->
             var liked by remember { mutableStateOf(false) }
             val isSaved = savedPostIds.contains(post.id)
-            val isFollowing = followingSet.contains(post.author)
+            val isFollowing = user.followingList.contains(post.authorUid)
             val cardGrad = when (post.gradientIndex % 3) {
                 0 -> Brush.linearGradient(listOf(Color(0xFF5A189A), Color(0xFFFF2A85)))
                 1 -> Brush.linearGradient(listOf(Color(0xFF3C096C), Color(0xFF9D4EDD)))
@@ -1107,21 +1152,17 @@ fun HomeFeedScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CosmicAvatar(
                             name = post.author,
-                            avatarUri = if (post.author == user.username) user.avatarUri else "",
+                            avatarUri = if (post.authorUid == user.uid) user.avatarUri else "",
                             sizeDp = 38
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(Icons.Filled.Verified, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(14.dp))
-                            }
+                            Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             Text(post.location, color = TextMuted, fontSize = 11.sp)
                         }
-                        if (post.author != user.username) {
+                        if (post.authorUid.isNotBlank() && post.authorUid != user.uid) {
                             OutlinedButton(
-                                onClick = { onToggleFollow(post.author) },
+                                onClick = { onToggleFollow(post.authorUid) },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp),
                                 border = BorderStroke(1.dp, if (isFollowing) TextMuted else ElectricBlue)
@@ -1216,19 +1257,19 @@ fun HomeFeedScreen(
     }
 }
 
-// --- INSTAGRAM EXPLORE & SEARCH TAB (DISCOVER CREATORS + FOLLOW/FOLLOWING) ---
+// --- REAL SEARCH & DISCOVER (ONLY REAL REGISTERED USERS) ---
 @Composable
 fun ExploreAndSearchScreen(
     currentUser: PivoUser,
     posts: List<PivoPost>,
-    creators: List<CreatorSuggestion>,
-    followingSet: List<String>,
+    realUsers: List<PivoUser>,
     onToggleFollow: (String) -> Unit,
+    onMessageUser: (PivoUser) -> Unit,
     onOpenPost: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filteredCreators = creators.filter {
-        it.username.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true)
+    val filteredUsers = realUsers.filter {
+        it.username.contains(query, ignoreCase = true) || it.fullName.contains(query, ignoreCase = true)
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
@@ -1236,7 +1277,7 @@ fun ExploreAndSearchScreen(
             value = query,
             onValueChange = { query = it },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = TextMuted) },
-            placeholder = { Text("Search creators, reels, #hashtags...", color = TextMuted) },
+            placeholder = { Text("Search real PIVO users...", color = TextMuted) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -1249,54 +1290,65 @@ fun ExploreAndSearchScreen(
         )
 
         Spacer(modifier = Modifier.height(14.dp))
-        Text("Suggested Creators to Follow", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Real People on PIVO (${filteredUsers.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(modifier = Modifier.height(8.dp))
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(filteredCreators) { creator ->
-                val isFollowing = followingSet.contains(creator.username)
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CosmicCard),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                    modifier = Modifier.width(148.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+        if (filteredUsers.isEmpty()) {
+            Text(
+                "Abhi koi aur user register nahi hua hai. Apne doston ko app share karo!",
+                color = TextMuted,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(filteredUsers) { u ->
+                    val isFollowing = currentUser.followingList.contains(u.uid)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CosmicCard),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                        modifier = Modifier.width(156.dp)
                     ) {
-                        CosmicAvatar(name = creator.username, sizeDp = 54)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CosmicAvatar(name = u.username, avatarUri = u.avatarUri, sizeDp = 54)
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                creator.username,
+                                u.username,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (creator.verified) {
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Icon(Icons.Filled.Verified, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(13.dp))
+                            Text("${u.followersList.size} followers", color = TextMuted, fontSize = 10.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onToggleFollow(u.uid) },
+                                    modifier = Modifier.weight(1f).height(30.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isFollowing) CosmicSurface else NeonPurple
+                                    )
+                                ) {
+                                    Text(
+                                        if (isFollowing) "Following" else "Follow",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMessageUser(u) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "DM", tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                                }
                             }
-                        }
-                        Text(creator.subtitle, color = TextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onToggleFollow(creator.username) },
-                            modifier = Modifier.fillMaxWidth().height(32.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFollowing) CosmicSurface else NeonPurple
-                            )
-                        ) {
-                            Text(
-                                if (isFollowing) "Following" else "Follow",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
                         }
                     }
                 }
@@ -1304,39 +1356,45 @@ fun ExploreAndSearchScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        Text("Explore Cosmic Posts", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("All Posts", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(modifier = Modifier.height(8.dp))
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(posts) { post ->
-                val grad = when (post.gradientIndex % 3) {
-                    0 -> Brush.linearGradient(listOf(Color(0xFF5A189A), Color(0xFFFF2A85)))
-                    1 -> Brush.linearGradient(listOf(Color(0xFF3C096C), Color(0xFF9D4EDD)))
-                    else -> Brush.linearGradient(listOf(Color(0xFF0077B6), Color(0xFF9D4EDD)))
-                }
-                Box(
-                    modifier = Modifier
-                        .height(115.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(grad)
-                        .clickable { onOpenPost() }
-                        .padding(8.dp),
-                    contentAlignment = Alignment.BottomStart
-                ) {
-                    if (post.mediaUri.isNotBlank()) {
-                        AsyncImage(
-                            model = post.mediaUri,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(post.caption, color = Color.White, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (posts.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No posts available yet", color = TextMuted, fontSize = 13.sp)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(posts) { post ->
+                    val grad = when (post.gradientIndex % 3) {
+                        0 -> Brush.linearGradient(listOf(Color(0xFF5A189A), Color(0xFFFF2A85)))
+                        1 -> Brush.linearGradient(listOf(Color(0xFF3C096C), Color(0xFF9D4EDD)))
+                        else -> Brush.linearGradient(listOf(Color(0xFF0077B6), Color(0xFF9D4EDD)))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(115.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(grad)
+                            .clickable { onOpenPost() }
+                            .padding(8.dp),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
+                        if (post.mediaUri.isNotBlank()) {
+                            AsyncImage(
+                                model = post.mediaUri,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(post.caption, color = Color.White, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -1479,7 +1537,7 @@ fun PivoWalletAndWithdrawalScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        "You will get: ₹$payoutInr • Posts: $userPostsCount / 3 required",
+                        "You will get: ₹$payoutInr • Your Posts: $userPostsCount / 3 required",
                         color = if (userPostsCount >= 3) EmeraldGreen else GoldCoin,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -1591,33 +1649,48 @@ fun PivoWalletAndWithdrawalScreen(
     }
 }
 
-// --- FULL-SCREEN VERTICAL REELS PLAYER ---
+// --- REELS PLAYER (ONLY REAL REELS) ---
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReelsScreen(
+    currentUser: PivoUser,
     reels: List<PivoPost>,
-    followingSet: List<String>,
     onToggleFollow: (String) -> Unit,
     onOpenComments: (PivoPost) -> Unit,
     onCreateReel: () -> Unit
 ) {
-    val pagerState = rememberPagerState(pageCount = { reels.size })
     val context = LocalContext.current
+
+    if (reels.isEmpty()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(Icons.Filled.MovieCreation, contentDescription = null, tint = CyberPink, modifier = Modifier.size(56.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("No Reels yet", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text("Create the first PIVO Reel and earn +25 Coins!", color = TextMuted, fontSize = 13.sp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = onCreateReel, colors = ButtonDefaults.buttonColors(containerColor = CyberPink)) {
+                Text("Create Reel 🚀", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        return
+    }
+
+    val pagerState = rememberPagerState(pageCount = { reels.size })
 
     Box(modifier = Modifier.fillMaxSize()) {
         VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             val reel = reels[page]
             var liked by remember { mutableStateOf(false) }
-            val isFollowing = followingSet.contains(reel.author)
+            val isFollowing = currentUser.followingList.contains(reel.authorUid)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF1A0933), Color(0xFF3C096C), VoidBlack)
-                        )
-                    )
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1A0933), Color(0xFF3C096C), VoidBlack)))
             ) {
                 if (reel.mediaUri.isNotBlank()) {
                     AsyncImage(
@@ -1675,14 +1748,16 @@ fun ReelsScreen(
                         CosmicAvatar(name = reel.author, sizeDp = 34)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("@${reel.author}", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        OutlinedButton(
-                            onClick = { onToggleFollow(reel.author) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp),
-                            border = BorderStroke(1.dp, Color.White)
-                        ) {
-                            Text(if (isFollowing) "Following" else "Follow", color = Color.White, fontSize = 11.sp)
+                        if (reel.authorUid.isNotBlank() && reel.authorUid != currentUser.uid) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            OutlinedButton(
+                                onClick = { onToggleFollow(reel.authorUid) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(26.dp),
+                                border = BorderStroke(1.dp, Color.White)
+                            ) {
+                                Text(if (isFollowing) "Following" else "Follow", color = Color.White, fontSize = 11.sp)
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1693,12 +1768,12 @@ fun ReelsScreen(
     }
 }
 
-// --- WORKING REAL CAMERAX + REEL / POST UPLOADER (+25 COINS PER POST, MAX 4/DAY) ---
+// --- REAL CAMERAX + POST / REEL PUBLISHER ---
 @Composable
 fun RealCameraAndUploadScreen(
     user: PivoUser,
     db: FirebaseFirestore?,
-    onPostCreated: (PivoPost, Int) -> Unit,
+    onPostCreated: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1740,7 +1815,7 @@ fun RealCameraAndUploadScreen(
     ) { uri ->
         if (uri != null) {
             selectedMediaUri = uri
-            Toast.makeText(context, "Photo/Media selected! Caption likh kar Share dabao", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Photo selected! Caption likh kar Share dabao", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1893,31 +1968,23 @@ fun RealCameraAndUploadScreen(
                     return@Button
                 }
                 val finalCaption = cleanCaption.ifBlank {
-                    if (isReelMode) "New PIVO Reel dropped! 🔥🚀 #PIVO" else "Captured on PIVO Cosmic Camera ✨"
+                    if (isReelMode) "New Reel on PIVO 🚀" else "Shared on PIVO ✨"
                 }
                 val earned = if (user.dailyRewardedPosts < 4 && finalCaption.length >= 5) 25 else 0
-                val newPost = PivoPost(
-                    author = user.username,
-                    location = "Firozabad • India",
-                    caption = finalCaption,
-                    mediaUri = selectedMediaUri?.toString() ?: "",
-                    isReel = isReelMode,
-                    likes = 1,
-                    gradientIndex = Random.nextInt(3)
-                )
                 db?.collection("pivo_posts")?.add(
                     mapOf(
-                        "author" to newPost.author,
-                        "location" to newPost.location,
-                        "caption" to newPost.caption,
-                        "mediaUri" to newPost.mediaUri,
-                        "isReel" to newPost.isReel,
-                        "likes" to 1,
-                        "gradientIndex" to newPost.gradientIndex,
+                        "authorUid" to user.uid,
+                        "author" to user.username,
+                        "location" to "India",
+                        "caption" to finalCaption,
+                        "mediaUri" to (selectedMediaUri?.toString() ?: ""),
+                        "isReel" to isReelMode,
+                        "likes" to 0,
+                        "gradientIndex" to Random.nextInt(3),
                         "timestamp" to System.currentTimeMillis()
                     )
                 )
-                onPostCreated(newPost, earned)
+                onPostCreated(earned)
                 val msg = if (earned > 0) "Published! +25 PIVO Coins earned 🪙" else "Published! (Daily 4-post coin limit reached)"
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             },
@@ -1940,123 +2007,80 @@ fun RealCameraAndUploadScreen(
     }
 }
 
-// --- INSTAGRAM DIRECT MESSAGES + GROUP CHAT ---
+// --- 100% REAL DIRECT MESSAGES (NO FAKE BOTS OR FAKE GROUPS) ---
 @Composable
 fun DirectMessagesAndGroupsScreen(
     currentUser: PivoUser,
+    realUsers: List<PivoUser>,
+    initialPeer: PivoUser?,
     db: FirebaseFirestore?,
     onBack: () -> Unit
 ) {
-    val threads = remember {
-        mutableStateListOf(
-            ChatThread("grp_pivo_creators", "PIVO Creators Squad 🚀", "Welcome to PIVO India Launch!", isGroup = true, membersCount = 14),
-            ChatThread("dm_anu", "anu_official", "App ka cosmic UI aur DP feature mast hai!", isGroup = false, membersCount = 2),
-            ChatThread("dm_vishu", "vishu_07", "Bhai kya haal hai?", isGroup = false, membersCount = 2)
-        )
-    }
-
-    var activeThread by remember { mutableStateOf<ChatThread?>(null) }
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
-    var newGroupName by remember { mutableStateOf("") }
-
-    if (activeThread != null) {
-        ChatConversationScreen(
-            thread = activeThread!!,
-            currentUser = currentUser,
-            db = db,
-            onBack = { activeThread = null }
-        )
-        return
-    }
-
-    if (showCreateGroupDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateGroupDialog = false },
-            containerColor = CosmicCard,
-            title = { Text("Create Group Chat", color = TextPrimary) },
-            text = {
-                OutlinedTextField(
-                    value = newGroupName,
-                    onValueChange = { newGroupName = it },
-                    placeholder = { Text("Group Name (e.g. Night Riders)", color = TextMuted) },
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (newGroupName.isNotBlank()) {
-                        threads.add(
-                            0,
-                            ChatThread(
-                                id = "grp_${System.currentTimeMillis()}",
-                                title = newGroupName.trim(),
-                                lastMessage = "Group created by @${currentUser.username}",
-                                isGroup = true,
-                                membersCount = 3
-                            )
-                        )
-                        newGroupName = ""
-                        showCreateGroupDialog = false
-                    }
-                }) {
-                    Text("Create")
-                }
+    var activeChat by remember {
+        mutableStateOf<ChatThread?>(
+            initialPeer?.let { peer ->
+                val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
+                ChatThread(id = roomId, peerUid = peer.uid, title = peer.username)
             }
         )
+    }
+
+    if (activeChat != null) {
+        ChatConversationScreen(
+            thread = activeChat!!,
+            currentUser = currentUser,
+            db = db,
+            onBack = { activeChat = null }
+        )
+        return
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
-                }
-                Text(currentUser.username, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-            FilledTonalButton(onClick = { showCreateGroupDialog = true }) {
-                Icon(Icons.Filled.GroupAdd, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("New Group")
-            }
+            Text(currentUser.username, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Text("Messages", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Direct Messages", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(modifier = Modifier.height(10.dp))
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(threads) { thread ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { activeThread = thread },
-                    colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.88f)),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, if (thread.isGroup) ElectricBlue.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.08f))
-                ) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(48.dp).clip(CircleShape).background(CosmicGradient),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                if (thread.isGroup) Icons.Filled.Groups else Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = Color.White
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                if (thread.isGroup) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("GROUP • ${thread.membersCount}", color = ElectricBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
+        if (realUsers.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Forum, contentDescription = null, tint = TextMuted, modifier = Modifier.size(48.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("No real users to message yet", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text("Jab aapke dost PIVO par account banayenge, wo yahan dikhenge.", color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(realUsers) { peer ->
+                    val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                activeChat = ChatThread(id = roomId, peerUid = peer.uid, title = peer.username)
+                            },
+                        colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.88f)),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                    ) {
+                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CosmicAvatar(name = peer.username, avatarUri = peer.avatarUri, sizeDp = 46)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(peer.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Tap to send message", color = TextMuted, fontSize = 12.sp)
                             }
-                            Text(thread.lastMessage, color = TextMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -2072,32 +2096,32 @@ fun ChatConversationScreen(
     db: FirebaseFirestore?,
     onBack: () -> Unit
 ) {
-    val messages = remember {
-        mutableStateListOf(
-            ChatMessage(sender = "system", text = "End-to-end Cosmic Chat active ✨"),
-            ChatMessage(sender = thread.title, text = thread.lastMessage)
-        )
-    }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
     var draft by remember { mutableStateOf("") }
 
-    LaunchedEffect(thread.id) {
-        db?.collection("pivo_chats")?.document(thread.id)
-            ?.collection("messages")
-            ?.orderBy("timestamp", Query.Direction.ASCENDING)
-            ?.addSnapshotListener { snap, _ ->
-                if (snap != null && !snap.isEmpty) {
-                    messages.clear()
-                    messages.addAll(
-                        snap.documents.map {
-                            ChatMessage(
-                                id = it.id,
-                                sender = it.getString("sender") ?: "",
-                                text = it.getString("text") ?: ""
-                            )
-                        }
-                    )
+    DisposableEffect(thread.id) {
+        if (db == null) {
+            onDispose { }
+        } else {
+            val reg = db.collection("pivo_chats").document(thread.id)
+                .collection("messages")
+                .orderBy("timestamp", Query.Direction.ASCENDING)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null) {
+                        messages.clear()
+                        messages.addAll(
+                            snap.documents.map {
+                                ChatMessage(
+                                    id = it.id,
+                                    sender = it.getString("sender") ?: "",
+                                    text = it.getString("text") ?: ""
+                                )
+                            }
+                        )
+                    }
                 }
-            }
+            onDispose { reg.remove() }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
@@ -2105,16 +2129,25 @@ fun ChatConversationScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-            Column {
-                Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(if (thread.isGroup) "${thread.membersCount} members online" else "Active now", color = ElectricBlue, fontSize = 11.sp)
-            }
+            CosmicAvatar(name = thread.title, sizeDp = 36)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (messages.isEmpty()) {
+                item {
+                    Text(
+                        "Say hi to @${thread.title}!",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
             items(messages) { msg ->
                 val isMe = msg.sender == currentUser.username
                 Row(
@@ -2127,9 +2160,6 @@ fun ChatConversationScreen(
                             .background(if (isMe) NeonPurple else CosmicCard)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        if (!isMe) {
-                            Text(msg.sender, color = ElectricBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
                         Text(msg.text, color = Color.White, fontSize = 14.sp)
                     }
                 }
@@ -2149,7 +2179,6 @@ fun ChatConversationScreen(
                 if (draft.isNotBlank()) {
                     val text = draft.trim()
                     draft = ""
-                    messages.add(ChatMessage(sender = currentUser.username, text = text))
                     db?.collection("pivo_chats")?.document(thread.id)
                         ?.collection("messages")
                         ?.add(
@@ -2167,7 +2196,7 @@ fun ChatConversationScreen(
     }
 }
 
-// --- COMPLETE INSTAGRAM PROFILE (REAL DP PICKER + FOLLOWERS/FOLLOWING + POSTS/SAVED TABS) ---
+// --- 100% REAL PROFILE (0 FOLLOWERS/FOLLOWING ON START, REAL DP, REAL POSTS) ---
 @Composable
 fun ProfileScreen(
     user: PivoUser,
@@ -2180,7 +2209,7 @@ fun ProfileScreen(
     onOpenFollowing: () -> Unit
 ) {
     val context = LocalContext.current
-    var profileSubTab by remember { mutableIntStateOf(0) } // 0 = Posts Grid, 1 = Saved Bookmarks
+    var profileSubTab by remember { mutableIntStateOf(0) }
 
     val dpPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -2249,19 +2278,16 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 StatColumn("${userPosts.size}", "posts") {}
-                StatColumn("${user.followers}", "followers", onOpenFollowers)
-                StatColumn("${user.following}", "following", onOpenFollowing)
+                StatColumn("${user.followersList.size}", "followers", onOpenFollowers)
+                StatColumn("${user.followingList.size}", "following", onOpenFollowing)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(user.fullName, color = TextPrimary, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(Icons.Filled.Verified, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+        Text(user.fullName, color = TextPrimary, fontWeight = FontWeight.Bold)
+        if (user.bio.isNotBlank()) {
+            Text(user.bio, color = TextPrimary, fontSize = 13.sp)
         }
-        Text("Creator", color = TextMuted, fontSize = 12.sp)
-        Text(user.bio, color = TextPrimary, fontSize = 13.sp)
         if (user.website.isNotBlank()) {
             Text("🔗 ${user.website}", color = ElectricBlue, fontSize = 12.sp)
         }
@@ -2278,7 +2304,7 @@ fun ProfileScreen(
             }
             OutlinedButton(
                 onClick = {
-                    Toast.makeText(context, "Profile link copied!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Username @${user.username} copied!", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.weight(1f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
@@ -2296,7 +2322,6 @@ fun ProfileScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Instagram Grid vs Saved Bookmarks Switcher
         Row(modifier = Modifier.fillMaxWidth()) {
             IconButton(
                 onClick = { profileSubTab = 0 },
@@ -2325,7 +2350,7 @@ fun ProfileScreen(
         if (gridItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (profileSubTab == 0) "No posts yet" else "No saved posts yet. Tap bookmark on any post!",
+                    if (profileSubTab == 0) "No posts yet. Share your first post!" else "No saved posts yet.",
                     color = TextMuted,
                     fontSize = 13.sp
                 )
@@ -2379,7 +2404,7 @@ fun StatColumn(count: String, label: String, onClick: () -> Unit) {
     }
 }
 
-// --- COMPLETE INSTAGRAM PROFILE & PRIVACY SETTINGS ---
+// --- SETTINGS SCREEN ---
 @Composable
 fun SettingsScreen(
     user: PivoUser,
@@ -2457,7 +2482,7 @@ fun SettingsScreen(
             OutlinedTextField(
                 value = bioInput,
                 onValueChange = { bioInput = it },
-                label = { Text("Bio", color = TextMuted) },
+                label = { Text("Bio (Optional)", color = TextMuted) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
             )
@@ -2467,7 +2492,7 @@ fun SettingsScreen(
             OutlinedTextField(
                 value = websiteInput,
                 onValueChange = { websiteInput = it },
-                label = { Text("Website / Link", color = TextMuted) },
+                label = { Text("Website / Link (Optional)", color = TextMuted) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
             )
