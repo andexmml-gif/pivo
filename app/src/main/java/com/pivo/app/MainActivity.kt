@@ -91,7 +91,7 @@ val EmeraldGreen = Color(0xFF06D6A0)
 val TextPrimary = Color(0xFFF8F9FA)
 val TextMuted = Color(0xFF9CA3AF)
 
-val CosmicGradient = Brush.linearGradient(listOf(NeonPurple, CyberPink))
+val CosmicGradient = Brush.linearGradient(listOf(NeonPurple, CyberPink, ElectricBlue))
 
 // --- Data Models ---
 data class PivoUser(
@@ -194,28 +194,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- Cosmic Planet & Twinkling Stars Graphics ---
+// --- Animated Cosmic Planet, Pulse Rings & Twinkling Stars ---
 @Composable
 fun CosmicStarfieldBackground() {
     val stars = remember {
         val rng = Random(42)
-        List(75) {
+        List(90) {
             Triple(
                 rng.nextFloat(),
                 rng.nextFloat(),
-                rng.nextFloat() * 2.2f + 0.8f
+                rng.nextFloat() * 2.4f + 0.8f
             )
         }
     }
-    val infiniteTransition = rememberInfiniteTransition(label = "stars")
+    val infiniteTransition = rememberInfiniteTransition(label = "cosmic_anim")
     val twinkle by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.25f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
+            animation = tween(2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "twinkle"
+    )
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
     )
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -223,16 +232,17 @@ fun CosmicStarfieldBackground() {
         val h = size.height
 
         val planetCenter = Offset(w * 0.5f, h * 0.48f)
-        val planetRadius = w * 0.44f
+        val planetRadius = w * 0.44f * pulseScale
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    NeonPurple.copy(alpha = 0.22f),
+                    NeonPurple.copy(alpha = 0.28f),
+                    CyberPink.copy(alpha = 0.14f),
                     ElectricBlue.copy(alpha = 0.12f),
-                    VoidBlack.copy(alpha = 0.92f)
+                    VoidBlack.copy(alpha = 0.94f)
                 ),
                 center = Offset(planetCenter.x - planetRadius * 0.25f, planetCenter.y - planetRadius * 0.25f),
-                radius = planetRadius * 1.15f
+                radius = planetRadius * 1.2f
             ),
             radius = planetRadius,
             center = planetCenter
@@ -240,34 +250,34 @@ fun CosmicStarfieldBackground() {
 
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(ElectricBlue.copy(alpha = 0.25f), Color.Transparent),
+                colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
                 center = Offset(w * 0.82f, h * 0.72f),
-                radius = w * 0.14f
+                radius = w * 0.16f * pulseScale
             ),
-            radius = w * 0.14f,
+            radius = w * 0.16f * pulseScale,
             center = Offset(w * 0.82f, h * 0.72f)
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(CyberPink.copy(alpha = 0.2f), Color.Transparent),
+                colors = listOf(CyberPink.copy(alpha = 0.24f), Color.Transparent),
                 center = Offset(w * 0.22f, h * 0.34f),
-                radius = w * 0.12f
+                radius = w * 0.14f * pulseScale
             ),
-            radius = w * 0.12f,
+            radius = w * 0.14f * pulseScale,
             center = Offset(w * 0.22f, h * 0.34f)
         )
 
         stars.forEachIndexed { idx, (nx, ny, r) ->
-            val alpha = if (idx % 2 == 0) twinkle else (1.3f - twinkle).coerceIn(0.25f, 1f)
+            val alpha = if (idx % 2 == 0) twinkle else (1.3f - twinkle).coerceIn(0.2f, 1f)
             val starColor = when (idx % 5) {
                 0 -> ElectricBlue.copy(alpha = alpha)
                 1 -> CyberPink.copy(alpha = alpha)
-                2 -> GoldCoin.copy(alpha = alpha * 0.8f)
+                2 -> GoldCoin.copy(alpha = alpha * 0.85f)
                 else -> Color.White.copy(alpha = alpha)
             }
             drawCircle(
                 color = starColor,
-                radius = r.dp.toPx() * 0.45f,
+                radius = r.dp.toPx() * 0.5f,
                 center = Offset(w * nx, h * ny)
             )
         }
@@ -601,6 +611,10 @@ fun PivoMainExperience(
                                 val likedBy = (doc.get("likedBy") as? List<String>) ?: emptyList()
                                 @Suppress("UNCHECKED_CAST")
                                 val savedBy = (doc.get("savedBy") as? List<String>) ?: emptyList()
+                                val mUrl = doc.getString("mediaUrl") ?: ""
+                                val rawIsVideo = doc.getBoolean("isVideo") ?: false
+                                val rawIsReel = doc.getBoolean("isReel") ?: false
+                                val looksLikeVideoUrl = mUrl.contains("/video/") || mUrl.endsWith(".mp4") || mUrl.endsWith(".mov") || mUrl.endsWith(".webm")
                                 PivoPost(
                                     id = doc.id,
                                     authorUid = doc.getString("authorUid") ?: "",
@@ -608,9 +622,9 @@ fun PivoMainExperience(
                                     authorAvatar = doc.getString("authorAvatar") ?: "",
                                     isVerified = doc.getBoolean("isVerified") ?: false,
                                     caption = doc.getString("caption") ?: "",
-                                    mediaUrl = doc.getString("mediaUrl") ?: "",
-                                    isVideo = doc.getBoolean("isVideo") ?: false,
-                                    isReel = doc.getBoolean("isReel") ?: false,
+                                    mediaUrl = mUrl,
+                                    isVideo = rawIsVideo || looksLikeVideoUrl,
+                                    isReel = rawIsReel || looksLikeVideoUrl,
                                     likedBy = likedBy,
                                     savedBy = savedBy,
                                     createdAt = doc.getLong("createdAt") ?: 0L
@@ -1228,22 +1242,25 @@ fun PivoMainExperience(
                     posts = posts,
                     onOpenUserProfile = { viewingProfileUser = it }
                 )
-                3 -> ReelsScreen(
-                    currentUser = user,
-                    userMap = userMap,
-                    reels = posts.filter { it.isReel || it.isVideo },
-                    onToggleLike = { reel ->
-                        val ref = db?.collection("pivo_posts")?.document(reel.id)
-                        if (reel.likedBy.contains(user.uid)) {
-                            ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
-                        } else {
-                            ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
-                        }
-                    },
-                    onOpenComments = { commentSheetPost = it },
-                    onShareReel = { shareToDmPost = it },
-                    onOpenUserProfile = { viewingProfileUser = it }
-                )
+                3 -> {
+                    val dedicatedReels = posts.filter { it.isReel || it.isVideo }
+                    ReelsScreen(
+                        currentUser = user,
+                        userMap = userMap,
+                        reels = if (dedicatedReels.isNotEmpty()) dedicatedReels else posts.filter { it.mediaUrl.isNotBlank() },
+                        onToggleLike = { reel ->
+                            val ref = db?.collection("pivo_posts")?.document(reel.id)
+                            if (reel.likedBy.contains(user.uid)) {
+                                ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
+                            } else {
+                                ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
+                            }
+                        },
+                        onOpenComments = { commentSheetPost = it },
+                        onShareReel = { shareToDmPost = it },
+                        onOpenUserProfile = { viewingProfileUser = it }
+                    )
+                }
                 4 -> ProfileScreen(
                     user = user,
                     myPosts = posts.filter { it.authorUid == user.uid },
@@ -2838,7 +2855,6 @@ fun ChatConversationScreen(
     }
 }
 
-// --- Instagram-Style In-App Gallery Picker ---
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InstagramGalleryBottomSheet(
@@ -2978,7 +2994,6 @@ fun InstagramGalleryBottomSheet(
     }
 }
 
-// --- Compile-Safe Chat Text Input ---
 @Composable
 fun StickerCapableMessageInput(
     text: String,
@@ -3011,7 +3026,6 @@ fun StickerCapableMessageInput(
     )
 }
 
-// --- Reusable UI Helpers ---
 @Composable
 fun CosmicAvatar(name: String, avatarUrl: String, sizeDp: Int) {
     Box(
@@ -3057,7 +3071,6 @@ fun StatColumn(count: String, label: String, onClick: () -> Unit) {
     }
 }
 
-// --- MediaStore Device Gallery Loader ---
 fun loadDeviceGalleryMedia(context: Context): List<LocalGalleryMedia> {
     val result = mutableListOf<LocalGalleryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
@@ -3097,7 +3110,6 @@ fun loadDeviceGalleryMedia(context: Context): List<LocalGalleryMedia> {
     return result
 }
 
-// --- Cloudinary Permanent Media Uploader ---
 suspend fun uploadPermanentMedia(context: Context, uri: Uri, folder: String): String = withContext(Dispatchers.IO) {
     runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext ""
