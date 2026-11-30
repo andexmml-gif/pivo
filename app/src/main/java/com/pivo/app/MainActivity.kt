@@ -29,7 +29,10 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -59,12 +62,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -86,19 +92,29 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.Query
-import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.DataOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
-// --- APP VERSION & ADMIN CONFIG ---
+// --- APP VERSION, ADMIN & CLOUDINARY CONFIG ---
 const val CURRENT_APP_VERSION_CODE = 2
 const val ADMIN_USERNAME = "rahul"
+const val CLOUDINARY_CLOUD_NAME = "ucynovvt"
+const val CLOUDINARY_UPLOAD_PRESET = "pivo_preset"
 
 // --- COSMIC GALAXY PALETTE ---
-val VoidBlack = Color(0xFF05050A)
+val VoidBlack = Color(0xFF04040A)
 val CosmicSurface = Color(0xFF0E0E1A)
 val CosmicCard = Color(0xFF151526)
 val NeonPurple = Color(0xFF9D4EDD)
@@ -217,19 +233,45 @@ fun getDeviceFingerprint(context: Context): String {
     }.getOrDefault("unknown_device")
 }
 
-// --- PERMANENT FIREBASE STORAGE UPLOADER (NEVER EXPIRES OR DISAPPEARS) ---
+// --- 100% FREE PERMANENT CLOUDINARY UPLOADER (NEVER EXPIRES OR DISAPPEARS) ---
 suspend fun uploadPermanentMedia(
     context: Context,
     uri: Uri,
     folder: String
-): String {
-    return runCatching {
-        val storageRef = FirebaseStorage.getInstance().reference
-            .child("pivo_media/$folder/${UUID.randomUUID()}")
-        storageRef.putFile(uri).await()
-        storageRef.downloadUrl.await().toString()
+): String = withContext(Dispatchers.IO) {
+    runCatching {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return@withContext uri.toString()
+
+        val boundary = "Boundary-${System.currentTimeMillis()}"
+        val url = URL("https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/auto/upload")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 30000
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        }
+
+        DataOutputStream(conn.outputStream).use { out ->
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"upload_preset\"\r\n\r\n")
+            out.writeBytes("$CLOUDINARY_UPLOAD_PRESET\r\n")
+
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"folder\"\r\n\r\n")
+            out.writeBytes("pivo/$folder\r\n")
+
+            out.writeBytes("--$boundary\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"pivo_${System.currentTimeMillis()}\"\r\n")
+            out.writeBytes("Content-Type: application/octet-stream\r\n\r\n")
+            out.write(bytes)
+            out.writeBytes("\r\n--$boundary--\r\n")
+        }
+
+        val response = conn.inputStream.bufferedReader().use { it.readText() }
+        JSONObject(response).getString("secure_url")
     }.getOrElse {
-        // Fallback: copy to permanent app filesDir so local media never clears with cache
         runCatching {
             val dest = File(context.filesDir, "perm_${System.currentTimeMillis()}")
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -238,6 +280,22 @@ suspend fun uploadPermanentMedia(
             Uri.fromFile(dest).toString()
         }.getOrDefault(uri.toString())
     }
+}
+
+// --- CHECK & CLAIM PRIMARY EARNING LOCK FOR THIS DEVICE ---
+suspend fun canDeviceEarnCoins(db: FirebaseFirestore?, deviceId: String, uid: String): Boolean {
+    if (db == null) return true
+    return runCatching {
+        val lockRef = db.collection("device_earning_locks").document(deviceId)
+        val snap = lockRef.get().await()
+        if (!snap.exists()) {
+            lockRef.set(mapOf("primaryUid" to uid, "lockedAt" to System.currentTimeMillis())).await()
+            true
+        } else {
+            val primaryUid = snap.getString("primaryUid") ?: ""
+            primaryUid == uid
+        }
+    }.getOrDefault(true)
 }
 
 // --- DIRECT IN-APP APK DOWNLOADER & INSTALLER ---
@@ -291,14 +349,14 @@ fun downloadAndInstallApk(context: Context, apkUrl: String, versionName: String)
 
 fun getFilterColorMatrix(index: Int): ColorFilter? {
     return when (index) {
-        1 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.65f) }) // Neon Pop
+        1 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.65f) })
         2 -> ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
             1.15f, 0.1f, 0f, 0f, 12f,
             0f, 1.05f, 0f, 0f, 6f,
             0f, 0f, 0.85f, 0f, 0f,
             0f, 0f, 0f, 1f, 0f
-        ))) // Warm Sunset
-        3 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) // Classic B&W
+        )))
+        3 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
         else -> null
     }
 }
@@ -319,6 +377,155 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// --- HEAVY ORBITAL PIVO LAUNCH SPLASH ANIMATION ---
+@Composable
+fun PivoOrbitalSplashAnimation(onFinished: () -> Unit) {
+    val infinite = rememberInfiniteTransition(label = "splash")
+    val ring1Angle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
+        label = "r1"
+    )
+    val ring2Angle by infinite.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "r2"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val warpProgress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "warp"
+    )
+
+    var showText by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(350)
+        showText = true
+        delay(1900)
+        onFinished()
+    }
+
+    val warpAngles = remember { List(36) { it * 10f } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBlack),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(NeonPurple.copy(alpha = 0.35f), CyberPink.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(cx, cy),
+                    radius = size.width * 0.72f
+                ),
+                radius = size.width * 0.72f,
+                center = Offset(cx, cy)
+            )
+
+            warpAngles.forEachIndexed { idx, deg ->
+                val rad = Math.toRadians(deg.toDouble())
+                val offsetFactor = ((warpProgress + (idx % 5) * 0.2f) % 1f)
+                val innerR = 90f + offsetFactor * (size.width * 0.45f)
+                val outerR = innerR + 38f * offsetFactor
+                drawLine(
+                    color = if (idx % 2 == 0) ElectricBlue.copy(alpha = 0.7f * offsetFactor) else CyberPink.copy(alpha = 0.7f * offsetFactor),
+                    start = Offset(cx + (cos(rad) * innerR).toFloat(), cy + (sin(rad) * innerR).toFloat()),
+                    end = Offset(cx + (cos(rad) * outerR).toFloat(), cy + (sin(rad) * outerR).toFloat()),
+                    strokeWidth = 2.5f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            drawArc(
+                brush = Brush.sweepGradient(listOf(Color.Transparent, ElectricBlue, NeonPurple, Color.Transparent)),
+                startAngle = ring1Angle,
+                sweepAngle = 240f,
+                useCenter = false,
+                topLeft = Offset(cx - 175f, cy - 175f),
+                size = androidx.compose.ui.geometry.Size(350f, 350f),
+                style = Stroke(width = 6f, cap = StrokeCap.Round)
+            )
+
+            drawArc(
+                brush = Brush.sweepGradient(listOf(Color.Transparent, CyberPink, GoldCoin, Color.Transparent)),
+                startAngle = ring2Angle,
+                sweepAngle = 220f,
+                useCenter = false,
+                topLeft = Offset(cx - 140f, cy - 140f),
+                size = androidx.compose.ui.geometry.Size(280f, 280f),
+                style = Stroke(width = 5f, cap = StrokeCap.Round)
+            )
+
+            val satRad = Math.toRadians(ring1Angle.toDouble())
+            drawCircle(
+                color = ElectricBlue,
+                radius = 9f,
+                center = Offset(cx + (cos(satRad) * 175f).toFloat(), cy + (sin(satRad) * 175f).toFloat())
+            )
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .scale(pulse)
+                    .shadow(24.dp, CircleShape, ambientColor = CyberPink, spotColor = ElectricBlue)
+                    .clip(CircleShape)
+                    .background(CosmicGradient)
+                    .padding(3.5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize().clip(CircleShape).background(VoidBlack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("P", fontSize = 46.sp, fontWeight = FontWeight.ExtraBold, color = CyberPink)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(34.dp))
+
+            AnimatedVisibility(
+                visible = showText,
+                enter = fadeIn(tween(600)) + scaleIn(initialScale = 0.8f)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "✦ P I V O ✦",
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary,
+                        letterSpacing = 6.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "COSMIC SOCIAL • MADE IN INDIA 🇮🇳",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ElectricBlue,
+                        letterSpacing = 2.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PivoCosmicApp() {
     val context = LocalContext.current
@@ -326,7 +533,7 @@ fun PivoCosmicApp() {
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     val db = remember { runCatching { FirebaseFirestore.getInstance() }.getOrNull() }
 
-    // 0 = Cosmic Galaxy, 1 = Cyberpunk Aurora, 2 = Pure AMOLED Dark
+    var showSplash by remember { mutableStateOf(true) }
     var bgThemeIndex by remember { mutableIntStateOf(0) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var dismissUpdateDialog by remember { mutableStateOf(false) }
@@ -400,10 +607,14 @@ fun PivoCosmicApp() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
-        InteractiveLiveBackground(themeIndex = bgThemeIndex)
+    if (showSplash) {
+        PivoOrbitalSplashAnimation(onFinished = { showSplash = false })
+        return
+    }
 
-        // Direct In-App Update Popup
+    Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
+        HeavyLiveInteractiveBackground(themeIndex = bgThemeIndex)
+
         if (availableUpdate != null && !dismissUpdateDialog) {
             val upd = availableUpdate!!
             AlertDialog(
@@ -487,41 +698,54 @@ fun PivoCosmicApp() {
     }
 }
 
-// --- INTERACTIVE LIVE PARALLAX BACKGROUND ---
+// --- HEAVY 60FPS LIVE GRAPHICS BACKGROUND ---
 @Composable
-fun InteractiveLiveBackground(themeIndex: Int) {
-    if (themeIndex == 2) return // Pure AMOLED Dark
+fun HeavyLiveInteractiveBackground(themeIndex: Int) {
+    if (themeIndex == 2) return
 
     var parallaxOffset by remember { mutableStateOf(Offset.Zero) }
     var tapSparkle by remember { mutableStateOf<Offset?>(null) }
 
     val stars = remember {
-        List(95) {
-            Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat() * 2.5f + 0.8f)
+        List(120) {
+            Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat() * 2.8f + 0.8f)
         }
     }
-    val infiniteTransition = rememberInfiniteTransition(label = "live_bg")
+    val orbs = remember {
+        List(8) {
+            Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat() * 34f + 16f)
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "heavy_bg")
     val twinkle by infiniteTransition.animateFloat(
         initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        targetValue = 0.98f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "twinkle"
     )
     val drift by infiniteTransition.animateFloat(
-        initialValue = -18f,
-        targetValue = 18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        initialValue = -35f,
+        targetValue = 35f,
+        animationSpec = infiniteRepeatable(tween(5500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "drift"
+    )
+    val meteorProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing)),
+        label = "meteor"
+    )
+    val orbPulse by infiniteTransition.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(tween(3000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "orb"
     )
 
     val glow1 = if (themeIndex == 1) ElectricBlue else NeonPurple
     val glow2 = if (themeIndex == 1) EmeraldGreen else CyberPink
+    val glow3 = if (themeIndex == 1) NeonPurple else ElectricBlue
 
     Canvas(
         modifier = Modifier
@@ -529,8 +753,8 @@ fun InteractiveLiveBackground(themeIndex: Int) {
             .pointerInput(Unit) {
                 detectDragGestures { _, drag ->
                     parallaxOffset = Offset(
-                        (parallaxOffset.x + drag.x * 0.25f).coerceIn(-60f, 60f),
-                        (parallaxOffset.y + drag.y * 0.25f).coerceIn(-60f, 60f)
+                        (parallaxOffset.x + drag.x * 0.3f).coerceIn(-80f, 80f),
+                        (parallaxOffset.y + drag.y * 0.3f).coerceIn(-80f, 80f)
                     )
                 }
             }
@@ -540,37 +764,85 @@ fun InteractiveLiveBackground(themeIndex: Int) {
     ) {
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(glow1.copy(alpha = 0.22f), Color.Transparent),
-                center = Offset(size.width * 0.82f + drift + parallaxOffset.x, size.height * 0.14f + parallaxOffset.y),
-                radius = size.width * 0.8f
+                colors = listOf(glow1.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset(size.width * 0.85f + drift + parallaxOffset.x, size.height * 0.14f + parallaxOffset.y),
+                radius = size.width * 0.85f
             )
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(glow2.copy(alpha = 0.16f), Color.Transparent),
-                center = Offset(size.width * 0.18f - drift + parallaxOffset.x, size.height * 0.78f + parallaxOffset.y),
-                radius = size.width * 0.8f
+                colors = listOf(glow2.copy(alpha = 0.20f), Color.Transparent),
+                center = Offset(size.width * 0.15f - drift + parallaxOffset.x, size.height * 0.76f + parallaxOffset.y),
+                radius = size.width * 0.85f
             )
         )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glow3.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(size.width * 0.5f + parallaxOffset.x * 0.5f, size.height * 0.45f - drift),
+                radius = size.width * 0.7f
+            )
+        )
+
+        orbs.forEachIndexed { idx, (ox, oy, baseR) ->
+            val r = baseR * orbPulse
+            val cx = (ox * size.width + drift * (if (idx % 2 == 0) 0.8f else -0.8f) + parallaxOffset.x)
+            val cy = (oy * size.height + parallaxOffset.y)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        (if (idx % 2 == 0) glow1 else glow2).copy(alpha = 0.24f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = r
+                ),
+                radius = r,
+                center = Offset(cx, cy)
+            )
+        }
+
         stars.forEachIndexed { idx, (x, y, radius) ->
-            val alpha = if (idx % 2 == 0) twinkle else (1.15f - twinkle).coerceIn(0.2f, 0.9f)
-            val depth = (idx % 3 + 1) * 0.35f
+            val alpha = if (idx % 2 == 0) twinkle else (1.18f - twinkle).coerceIn(0.2f, 0.95f)
+            val depth = (idx % 3 + 1) * 0.4f
             val px = ((x * size.width) + parallaxOffset.x * depth + size.width) % size.width
             val py = ((y * size.height) + parallaxOffset.y * depth + size.height) % size.height
             drawCircle(
-                color = Color.White.copy(alpha = alpha),
+                color = if (idx % 7 == 0) ElectricBlue.copy(alpha = alpha) else Color.White.copy(alpha = alpha),
                 radius = radius,
                 center = Offset(px, py)
             )
         }
+
+        val m1Start = Offset(size.width * (1.1f - meteorProgress * 1.3f), size.height * (0.05f + meteorProgress * 0.45f))
+        val m1End = Offset(m1Start.x + 85f, m1Start.y - 45f)
+        drawLine(
+            brush = Brush.linearGradient(listOf(ElectricBlue, Color.Transparent), start = m1Start, end = m1End),
+            start = m1Start,
+            end = m1End,
+            strokeWidth = 3f,
+            cap = StrokeCap.Round
+        )
+
+        val m2Prog = (meteorProgress + 0.5f) % 1f
+        val m2Start = Offset(size.width * (1.05f - m2Prog * 1.2f), size.height * (0.45f + m2Prog * 0.45f))
+        val m2End = Offset(m2Start.x + 70f, m2Start.y - 38f)
+        drawLine(
+            brush = Brush.linearGradient(listOf(CyberPink, Color.Transparent), start = m2Start, end = m2End),
+            start = m2Start,
+            end = m2End,
+            strokeWidth = 2.5f,
+            cap = StrokeCap.Round
+        )
+
         tapSparkle?.let { spark ->
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(ElectricBlue.copy(alpha = 0.45f), Color.Transparent),
+                    colors = listOf(ElectricBlue.copy(alpha = 0.5f), CyberPink.copy(alpha = 0.2f), Color.Transparent),
                     center = spark,
-                    radius = 90f
+                    radius = 120f
                 ),
-                radius = 90f,
+                radius = 120f,
                 center = spark
             )
         }
@@ -628,7 +900,7 @@ fun CosmicAvatar(
     }
 }
 
-// --- ANTI-FRAUD LOGIN / SIGNUP ---
+// --- LOGIN / SIGNUP SCREEN (MULTIPLE ACCOUNTS ALLOWED ON 1 PHONE) ---
 @Composable
 fun CosmicAuthScreen(
     auth: FirebaseAuth?,
@@ -680,13 +952,13 @@ fun CosmicAuthScreen(
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    if (isSignUp) "Create Real Account" else "Welcome Back",
+                    if (isSignUp) "Create Account" else "Welcome Back",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("1 Device = 1 Account Security Active 🛡️", color = ElectricBlue, fontSize = 11.sp)
+                Text("Multi-Account Supported • 1 Primary Earning ID per Phone 🛡️", color = ElectricBlue, fontSize = 10.sp)
                 Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedTextField(
@@ -734,60 +1006,42 @@ fun CosmicAuthScreen(
                         }
                         loading = true
                         if (isSignUp) {
-                            db?.collection("pivo_users")
-                                ?.whereEqualTo("deviceId", deviceId)
-                                ?.get()
-                                ?.addOnSuccessListener { existing ->
-                                    if (existing != null && !existing.isEmpty) {
-                                        loading = false
-                                        Toast.makeText(
-                                            context,
-                                            "Is phone se pehle hi ek account bana hua hai! Purane account se login karein.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    } else {
-                                        auth.createUserWithEmailAndPassword(email.trim(), password)
-                                            .addOnCompleteListener { res ->
-                                                loading = false
-                                                if (res.isSuccessful) {
-                                                    val u = res.result?.user
-                                                    val uname = email.substringBefore("@").lowercase()
-                                                    val isAdmin = (uname == ADMIN_USERNAME)
-                                                    val newUser = PivoUser(
-                                                        uid = u?.uid ?: UUID.randomUUID().toString(),
-                                                        username = uname,
-                                                        fullName = uname,
-                                                        isVerified = isAdmin,
-                                                        coins = 0,
-                                                        deviceId = deviceId
-                                                    )
-                                                    db.collection("pivo_users").document(newUser.uid).set(
-                                                        mapOf(
-                                                            "uid" to newUser.uid,
-                                                            "username" to newUser.username,
-                                                            "fullName" to newUser.fullName,
-                                                            "bio" to "",
-                                                            "website" to "",
-                                                            "avatarUrl" to "",
-                                                            "isVerified" to isAdmin,
-                                                            "verificationRequested" to false,
-                                                            "followersList" to emptyList<String>(),
-                                                            "followingList" to emptyList<String>(),
-                                                            "coins" to 0,
-                                                            "deviceId" to deviceId,
-                                                            "createdAt" to System.currentTimeMillis()
-                                                        )
-                                                    )
-                                                    onAuthenticated(newUser)
-                                                } else {
-                                                    Toast.makeText(context, res.exception?.localizedMessage ?: "Signup failed", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                    }
-                                }
-                                ?.addOnFailureListener {
+                            auth.createUserWithEmailAndPassword(email.trim(), password)
+                                .addOnCompleteListener { res ->
                                     loading = false
-                                    Toast.makeText(context, "Network error, try again", Toast.LENGTH_SHORT).show()
+                                    if (res.isSuccessful) {
+                                        val u = res.result?.user
+                                        val uname = email.substringBefore("@").lowercase()
+                                        val isAdmin = (uname == ADMIN_USERNAME)
+                                        val newUser = PivoUser(
+                                            uid = u?.uid ?: UUID.randomUUID().toString(),
+                                            username = uname,
+                                            fullName = uname,
+                                            isVerified = isAdmin,
+                                            coins = 0,
+                                            deviceId = deviceId
+                                        )
+                                        db?.collection("pivo_users")?.document(newUser.uid)?.set(
+                                            mapOf(
+                                                "uid" to newUser.uid,
+                                                "username" to newUser.username,
+                                                "fullName" to newUser.fullName,
+                                                "bio" to "",
+                                                "website" to "",
+                                                "avatarUrl" to "",
+                                                "isVerified" to isAdmin,
+                                                "verificationRequested" to false,
+                                                "followersList" to emptyList<String>(),
+                                                "followingList" to emptyList<String>(),
+                                                "coins" to 0,
+                                                "deviceId" to deviceId,
+                                                "createdAt" to System.currentTimeMillis()
+                                            )
+                                        )
+                                        onAuthenticated(newUser)
+                                    } else {
+                                        Toast.makeText(context, res.exception?.localizedMessage ?: "Signup failed", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                         } else {
                             auth.signInWithEmailAndPassword(email.trim(), password)
@@ -820,7 +1074,7 @@ fun CosmicAuthScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (loading) "Verifying..." else if (isSignUp) "Create Account" else "Login",
+                            if (loading) "Entering Cosmos..." else if (isSignUp) "Create Account" else "Login",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
@@ -835,7 +1089,7 @@ fun CosmicAuthScreen(
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
                     Text(
-                        if (isSignUp) "Already have an account? Login" else "New to PIVO? Sign Up",
+                        if (isSignUp) "Already have an account? Login" else "Create New / Extra Account",
                         color = ElectricBlue
                     )
                 }
@@ -855,6 +1109,7 @@ fun PivoMainExperience(
     onUpdateUser: (PivoUser) -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showWallet by remember { mutableStateOf(false) }
@@ -874,14 +1129,12 @@ fun PivoMainExperience(
     val notifications = remember { mutableStateListOf<PivoNotification>() }
     val withdrawals = remember { mutableStateListOf<WithdrawalItem>() }
 
-    // Live map of uid -> user so updated DP & Blue Tick never disappear on old posts
     val userMap = remember(allRealUsers.size, user.avatarUrl, user.isVerified) {
         val m = allRealUsers.associateBy { it.uid }.toMutableMap()
         m[user.uid] = user
         m
     }
 
-    // 1. Real Users Listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").limit(150).addSnapshotListener { snap, _ ->
@@ -914,7 +1167,6 @@ fun PivoMainExperience(
         }
     }
 
-    // 2. Permanent Posts & Reels Listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_posts")
@@ -949,7 +1201,6 @@ fun PivoMainExperience(
         }
     }
 
-    // 3. 24-Hour Stories Listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val now = System.currentTimeMillis()
@@ -979,7 +1230,6 @@ fun PivoMainExperience(
         }
     }
 
-    // 4. Notifications Listener
     DisposableEffect(user.uid, db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").document(user.uid)
@@ -1005,7 +1255,6 @@ fun PivoMainExperience(
         }
     }
 
-    // 5. Withdrawals Listener (User sees own, Admin `rahul` sees ALL)
     DisposableEffect(user.uid, user.username, db) {
         if (db == null) onDispose { } else {
             val query = if (user.username == ADMIN_USERNAME) {
@@ -1073,7 +1322,6 @@ fun PivoMainExperience(
         if (savedPostIds.contains(postId)) savedPostIds.remove(postId) else savedPostIds.add(postId)
     }
 
-    // Story Viewer Overlay with Story Reply & Quick Reactions
     if (activeStory != null) {
         val st = activeStory!!
         LaunchedEffect(st.id) {
@@ -1108,7 +1356,6 @@ fun PivoMainExperience(
         return
     }
 
-    // Share Post/Reel to DM Bottom Sheet
     if (shareToDmPost != null) {
         val postToShare = shareToDmPost!!
         val friends = allRealUsers.filter { it.uid != user.uid }
@@ -1165,7 +1412,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Comments Bottom Sheet
     if (activeCommentPost != null) {
         val post = activeCommentPost!!
         val liveComments = remember { mutableStateListOf<PostComment>() }
@@ -1450,7 +1696,7 @@ fun PivoMainExperience(
     }
 }
 
-// --- ADMIN CONTROL PANEL (`rahul` ONLY: OTA UPDATE + MANUAL BLUE TICK + PAYOUTS) ---
+// --- ADMIN CONTROL PANEL (`rahul` ONLY) ---
 @Composable
 fun AdminControlPanelScreen(
     allUsers: List<PivoUser>,
@@ -1485,7 +1731,6 @@ fun AdminControlPanelScreen(
             }
         }
 
-        // 1. Push In-App Direct Update
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = CosmicCard),
@@ -1558,7 +1803,6 @@ fun AdminControlPanelScreen(
             }
         }
 
-        // 2. Manual Blue Tick Manager (Sabke liye nahi, sirf jise Rahul approve kare)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = CosmicCard),
@@ -1617,7 +1861,6 @@ fun AdminControlPanelScreen(
             }
         }
 
-        // 3. Pending User Withdrawals
         item {
             Text("💸 User Withdrawal Requests (${withdrawals.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
@@ -1726,7 +1969,7 @@ fun NavIconItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-// --- STORY FULL-SCREEN VIEWER WITH DIRECT REPLY & QUICK REACTIONS ---
+// --- STORY VIEWER ---
 @Composable
 fun StoryViewerOverlay(
     story: PivoStory,
@@ -1792,7 +2035,6 @@ fun StoryViewerOverlay(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // Story Reply & Emoji Reactions (Insta Style)
             if (story.authorUid != currentUser.uid) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1844,7 +2086,7 @@ fun StoryViewerOverlay(
     }
 }
 
-// --- NOTIFICATIONS SCREEN ---
+// --- NOTIFICATIONS ---
 @Composable
 fun NotificationsScreen(notifications: List<PivoNotification>, onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
@@ -2028,7 +2270,7 @@ fun HomeFeedScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.9f)),
+                colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.88f)),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f))
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -2307,7 +2549,7 @@ fun ExploreAndSearchScreen(
     }
 }
 
-// --- PIVO WALLET + ADMIN LINK ---
+// --- PIVO WALLET WITH 1-PRIMARY-EARNING-ACCOUNT-PER-DEVICE LOCK ---
 @Composable
 fun PivoWalletAndWithdrawalScreen(
     user: PivoUser,
@@ -2319,6 +2561,7 @@ fun PivoWalletAndWithdrawalScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var upiInput by remember { mutableStateOf(user.boundUpi) }
     var coinsToRedeem by remember { mutableStateOf("1000") }
     val isAdmin = user.username == ADMIN_USERNAME
@@ -2373,7 +2616,7 @@ fun PivoWalletAndWithdrawalScreen(
                         Text("≈ ₹$inrValue INR", color = EmeraldGreen, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("Rate: 100 PIVO Coins = ₹1 • Min Withdraw: 1,000 Coins (₹10)", color = TextMuted, fontSize = 11.sp)
+                    Text("100 Coins = ₹1 • Min Withdraw: 1,000 Coins (₹10) • 1 Earning ID/Phone", color = TextMuted, fontSize = 11.sp)
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -2383,9 +2626,20 @@ fun PivoWalletAndWithdrawalScreen(
                                 Toast.makeText(context, "Daily Spin 24 ghante mein sirf 1 baar milta hai!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            val bonus = listOf(50, 100, 150).random()
-                            onUpdateUser(user.copy(coins = user.coins + bonus, lastSpinTimestamp = System.currentTimeMillis()))
-                            Toast.makeText(context, "Daily Spin: +$bonus PIVO Coins Credited!", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val allowed = canDeviceEarnCoins(db, user.deviceId, user.uid)
+                                if (!allowed) {
+                                    Toast.makeText(
+                                        context,
+                                        "⚠️ Is phone par earning pehle se aapke main account par locked hai!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    val bonus = listOf(50, 100, 150).random()
+                                    onUpdateUser(user.copy(coins = user.coins + bonus, lastSpinTimestamp = System.currentTimeMillis()))
+                                    Toast.makeText(context, "Daily Spin: +$bonus PIVO Coins Credited!", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
@@ -2558,7 +2812,7 @@ fun PivoWalletAndWithdrawalScreen(
     }
 }
 
-// --- REELS PLAYER (PLAYS PERMANENT VIDEO & PHOTO REELS) ---
+// --- REELS PLAYER ---
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReelsScreen(
@@ -2717,7 +2971,6 @@ fun InstaStyleCameraScreen(
         )
     }
     var useFrontCamera by remember { mutableStateOf(false) }
-    // 0 = POST, 1 = STORY, 2 = REEL
     var publishMode by remember { mutableIntStateOf(0) }
     var filterIndex by remember { mutableIntStateOf(0) }
     val filterNames = listOf("Normal", "Neon", "Warm", "B&W")
@@ -2909,7 +3162,6 @@ fun InstaStyleCameraScreen(
             }
         }
 
-        // Insta-style Mode Selector Tabs (POST | STORY | REEL)
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -2995,7 +3247,8 @@ fun InstaStyleCameraScreen(
                         onPostCreated(0)
                         Toast.makeText(context, "24h Story Published Permanently! ✨", Toast.LENGTH_SHORT).show()
                     } else {
-                        val earned = if (user.dailyRewardedPosts < 4 && finalCaption.length >= 5) 25 else 0
+                        val canEarn = canDeviceEarnCoins(db, user.deviceId, user.uid)
+                        val earned = if (canEarn && user.dailyRewardedPosts < 4 && finalCaption.length >= 5) 25 else 0
                         db?.collection("pivo_posts")?.add(
                             mapOf(
                                 "authorUid" to user.uid,
@@ -3015,7 +3268,11 @@ fun InstaStyleCameraScreen(
                         )
                         uploading = false
                         onPostCreated(earned)
-                        val msg = if (earned > 0) "Published! +25 PIVO Coins earned 🪙" else "Published!"
+                        val msg = when {
+                            earned > 0 -> "Published! +25 PIVO Coins earned 🪙"
+                            !canEarn -> "Published! (Coins locked to primary account on this phone)"
+                            else -> "Published!"
+                        }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -3476,7 +3733,7 @@ fun ChatConversationScreen(
     }
 }
 
-// --- PROFILE SCREEN WITH PERMANENT DP UPLOAD ---
+// --- PROFILE SCREEN ---
 @Composable
 fun ProfileScreen(
     user: PivoUser,
@@ -3710,7 +3967,7 @@ fun StatColumn(count: String, label: String, onClick: () -> Unit) {
     }
 }
 
-// --- SETTINGS SCREEN (LIVE THEME SWITCHER + BLUE TICK REQUEST + ADMIN ENTRY) ---
+// --- SETTINGS SCREEN ---
 @Composable
 fun SettingsScreen(
     user: PivoUser,
@@ -3771,11 +4028,10 @@ fun SettingsScreen(
             }
         }
 
-        // Live Background Theme Selector
         item {
-            Text("Live Interactive Background Theme", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("Heavy Live Background Theme", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                listOf("Cosmic Galaxy", "Cyber Aurora", "AMOLED Dark").forEachIndexed { idx, name ->
+                listOf("Cosmic Nebula", "Cyber Aurora", "AMOLED Dark").forEachIndexed { idx, name ->
                     FilterChip(
                         selected = bgThemeIndex == idx,
                         onClick = { onChangeBgTheme(idx) },
@@ -3785,7 +4041,6 @@ fun SettingsScreen(
             }
         }
 
-        // Blue Tick Verification Request (Not automatic for everyone)
         item {
             if (user.username == ADMIN_USERNAME) {
                 Button(
