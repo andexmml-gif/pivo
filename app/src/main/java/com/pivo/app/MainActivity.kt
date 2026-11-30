@@ -8,6 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -15,6 +22,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.Surface
+import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.Toast
@@ -24,18 +33,35 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -47,10 +73,67 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +144,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -93,7 +175,6 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
 
-// --- PIVO Palette ---
 val VoidBlack = Color(0xFF07060C)
 val CosmicSurface = Color(0xFF110F1D)
 val CosmicCard = Color(0xFF191629)
@@ -113,12 +194,11 @@ private val PROTECTED_HANDLES = setOf(
     "mod", "moderator", "security", "help", "official", "rahul"
 )
 
-// --- Data Models ---
 data class PivoUser(
     val uid: String = "",
     val username: String = "",
     val fullName: String = "",
-    val bio: String = "Creator • Storyteller • Made in India 🇮🇳",
+    val bio: String = "Creator • Storyteller • Made in India",
     val website: String = "pivo.in",
     val avatarUrl: String = "",
     val coins: Int = 25,
@@ -335,7 +415,7 @@ fun PivoAppRoot() {
                         uid = fbUser.uid,
                         username = snap.getString("username") ?: (fbUser.email?.substringBefore("@") ?: "pivo_user"),
                         fullName = snap.getString("fullName") ?: "PIVO Creator",
-                        bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India 🇮🇳",
+                        bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India",
                         website = snap.getString("website") ?: "pivo.in",
                         avatarUrl = snap.getString("avatarUrl") ?: "",
                         coins = (snap.getLong("coins") ?: 25L).toInt(),
@@ -513,7 +593,7 @@ fun PivoAuthScreen(
                                     uid = uid,
                                     username = snap.getString("username") ?: email.substringBefore("@"),
                                     fullName = snap.getString("fullName") ?: "PIVO User",
-                                    bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India 🇮🇳",
+                                    bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India",
                                     website = snap.getString("website") ?: "pivo.in",
                                     avatarUrl = snap.getString("avatarUrl") ?: "",
                                     coins = (snap.getLong("coins") ?: 25L).toInt(),
@@ -564,7 +644,7 @@ fun PivoMainShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf(initialUser) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Search, 2: Camera/Create, 3: Reels, 4: Profile
+    var selectedTab by remember { mutableIntStateOf(0) }
     var showDmScreen by remember { mutableStateOf(false) }
     var showLiveStreamOverlay by remember { mutableStateOf(false) }
     var showBroadcastChannel by remember { mutableStateOf(false) }
@@ -577,19 +657,26 @@ fun PivoMainShell(
     var activeStory by remember { mutableStateOf<PivoStory?>(null) }
     var viewingProfileUser by remember { mutableStateOf<PivoUser?>(null) }
 
-    // In-App Update state
     var releaseInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
 
     val currentVersionCode = remember {
         runCatching {
             val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
             } else {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pInfo.longVersionCode.toInt() else @Suppress("DEPRECATION") pInfo.versionCode
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode
+            }
         }.getOrDefault(1)
     }
 
@@ -599,7 +686,6 @@ fun PivoMainShell(
     val userMap = remember { mutableStateMapOf<String, PivoUser>() }
     val pendingVerificationReqs = remember { mutableStateListOf<VerificationReq>() }
 
-    // Check for In-App Update from Firestore app_config/latest_release
     LaunchedEffect(db) {
         if (db == null) return@LaunchedEffect
         runCatching {
@@ -620,7 +706,6 @@ fun PivoMainShell(
         }
     }
 
-    // Real-time current user listener
     DisposableEffect(db, initialUser.uid) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").document(initialUser.uid)
@@ -653,7 +738,6 @@ fun PivoMainShell(
         }
     }
 
-    // All users listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").addSnapshotListener { snap, _ ->
@@ -688,7 +772,6 @@ fun PivoMainShell(
         }
     }
 
-    // Posts & Reels listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_posts")
@@ -731,7 +814,6 @@ fun PivoMainShell(
         }
     }
 
-    // Stories listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_stories").addSnapshotListener { snap, _ ->
@@ -760,7 +842,6 @@ fun PivoMainShell(
         }
     }
 
-    // Pending Blue Tick requests listener (for Admin)
     DisposableEffect(db, user.isAdmin) {
         if (db == null || !user.isAdmin) onDispose { } else {
             val reg = db.collection("verification_requests")
@@ -790,7 +871,13 @@ fun PivoMainShell(
         AlertDialog(
             onDismissRequest = { if (!info.forceUpdate) showUpdateDialog = false },
             containerColor = CosmicCard,
-            title = { Text("PIVO Update Available (${info.latestVersionName})", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = ElectricBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("PIVO Update (${info.latestVersionName})", color = TextPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
             text = {
                 Text(info.releaseNotes.ifBlank { "New features and improvements are ready." }, color = TextMuted, fontSize = 13.sp)
             },
@@ -953,7 +1040,6 @@ fun PivoMainShell(
         return
     }
 
-    // Comments Sheet
     if (commentTargetPost != null) {
         val post = commentTargetPost!!
         val comments = remember { mutableStateListOf<PivoComment>() }
@@ -1009,7 +1095,6 @@ fun PivoMainShell(
         }
     }
 
-    // Share / Repost / Story Sheet
     if (shareTargetPost != null) {
         val post = shareTargetPost!!
         ModalBottomSheet(onDismissRequest = { shareTargetPost = null }, containerColor = CosmicSurface) {
@@ -1081,7 +1166,6 @@ fun PivoMainShell(
         }
     }
 
-    // Anti-Spam Spin & Wallet Dialog (Max 2 spins/day; 25-50 coins most frequent)
     if (showWalletSpinDialog) {
         val today = todayKey()
         val spinsToday = if (user.spinDate == today) user.dailySpinsUsed else 0
@@ -1146,7 +1230,6 @@ fun PivoMainShell(
         )
     }
 
-    // Edit Profile + Premium Username Lock
     if (showEditProfileDialog) {
         var name by remember { mutableStateOf(user.fullName) }
         var handleInput by remember { mutableStateOf(user.username) }
@@ -1226,7 +1309,6 @@ fun PivoMainShell(
         )
     }
 
-    // Admin Panel (Blue Tick Approval + Verify Users + Reserve Handles)
     if (showAdminDialog && user.isAdmin) {
         var reserveHandle by remember { mutableStateOf("") }
         AlertDialog(
@@ -1721,11 +1803,10 @@ fun PivoCameraStudioScreen(
     onPublished: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var mode by remember { mutableStateOf("REEL") } // POST, STORY, REEL, LIVE
-    var lensSelector by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
+    var mode by remember { mutableStateOf("REEL") }
+    var useFrontCamera by remember { mutableStateOf(false) }
     var flashEnabled by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf("Normal") }
     var caption by remember { mutableStateOf("") }
@@ -1735,9 +1816,14 @@ fun PivoCameraStudioScreen(
     var showGalleryPicker by remember { mutableStateOf(false) }
     var isUploading by remember { mutableStateOf(false) }
 
-    val imageCapture = remember { ImageCapture.Builder().build() }
+    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    var cameraDeviceRef by remember { mutableStateOf<CameraDevice?>(null) }
+    var captureSessionRef by remember { mutableStateOf<CameraCaptureSession?>(null) }
+
     var hasCameraPerm by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
     }
     val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPerm = granted
@@ -1747,32 +1833,113 @@ fun PivoCameraStudioScreen(
         if (!hasCameraPerm) camPermLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    fun closeCameraSession() {
+        runCatching { captureSessionRef?.close() }
+        captureSessionRef = null
+        runCatching { cameraDeviceRef?.close() }
+        cameraDeviceRef = null
+    }
+
+    fun startCamera2Preview(tv: TextureView) {
+        if (!hasCameraPerm || !tv.isAvailable) return
+        closeCameraSession()
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        runCatching {
+            val targetFacing = if (useFrontCamera) {
+                CameraCharacteristics.LENS_FACING_FRONT
+            } else {
+                CameraCharacteristics.LENS_FACING_BACK
+            }
+            val chosenId = manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == targetFacing
+            } ?: manager.cameraIdList.firstOrNull() ?: return
+
+            manager.openCamera(chosenId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    cameraDeviceRef = camera
+                    val surfaceTexture = tv.surfaceTexture ?: return
+                    surfaceTexture.setDefaultBufferSize(1280, 720)
+                    val previewSurface = Surface(surfaceTexture)
+                    val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                        addTarget(previewSurface)
+                        if (!useFrontCamera) {
+                            set(
+                                CaptureRequest.CONTROL_AE_MODE,
+                                if (flashEnabled) {
+                                    CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                                } else {
+                                    CaptureRequest.CONTROL_AE_MODE_ON
+                                }
+                            )
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    camera.createCaptureSession(
+                        listOf(previewSurface),
+                        object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(session: CameraCaptureSession) {
+                                captureSessionRef = session
+                                runCatching {
+                                    session.setRepeatingRequest(reqBuilder.build(), null, null)
+                                }
+                            }
+                            override fun onConfigureFailed(session: CameraCaptureSession) {}
+                        },
+                        null
+                    )
+                }
+                override fun onDisconnected(camera: CameraDevice) {
+                    runCatching { camera.close() }
+                }
+                override fun onError(camera: CameraDevice, error: Int) {
+                    runCatching { camera.close() }
+                }
+            }, null)
+        }
+    }
+
+    DisposableEffect(useFrontCamera, flashEnabled, hasCameraPerm, pickedUri) {
+        val tv = textureViewRef
+        if (pickedUri == null && hasCameraPerm && tv != null && tv.isAvailable) {
+            startCamera2Preview(tv)
+        }
+        onDispose {
+            if (pickedUri != null) closeCameraSession()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { closeCameraSession() }
+    }
+
+    fun capturePhotoFromTexture() {
+        val bmp = textureViewRef?.bitmap
+        if (bmp == null) {
+            Toast.makeText(context, "Camera preview not ready yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            val file = File(context.cacheDir, "pivo_cam_${System.currentTimeMillis()}.jpg")
+            file.outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            closeCameraSession()
+            pickedUri = Uri.fromFile(file)
+            pickedIsVideo = false
+            Toast.makeText(context, "Photo captured", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(context, it.localizedMessage ?: "Capture failed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     if (showGalleryPicker) {
         PivoGalleryPickerSheet(
             onDismiss = { showGalleryPicker = false },
             onPick = { uri, isVid ->
+                closeCameraSession()
                 pickedUri = uri
                 pickedIsVideo = isVid
                 if (isVid) mode = "REEL"
-            }
-        )
-    }
-
-    fun capturePhotoFromCamera() {
-        val file = File(context.cacheDir, "pivo_cam_${System.currentTimeMillis()}.jpg")
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
-        imageCapture.takePicture(
-            outputOptions,
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    pickedUri = Uri.fromFile(file)
-                    pickedIsVideo = false
-                    Toast.makeText(context, "Photo captured", Toast.LENGTH_SHORT).show()
-                }
-                override fun onError(exception: ImageCaptureException) {
-                    Toast.makeText(context, "Capture failed: ${exception.message}", Toast.LENGTH_SHORT).show()
-                }
             }
         )
     }
@@ -1862,7 +2029,11 @@ fun PivoCameraStudioScreen(
                     IconButton(onClick = { pickedUri = null }) {
                         Icon(Icons.Filled.Close, contentDescription = "Back", tint = TextPrimary)
                     }
-                    Text(if (mode == "REEL") "New Reel (+75 Coins)" else "New Post (+25 Coins)", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (mode == "REEL") "New Reel (+75 Coins)" else "New Post (+25 Coins)",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
                     Button(
                         enabled = !isUploading,
                         onClick = { publishContent() },
@@ -1912,38 +2083,24 @@ fun PivoCameraStudioScreen(
             if (hasCameraPerm) {
                 AndroidView(
                     factory = { ctx ->
-                        androidx.camera.view.PreviewView(ctx).apply {
+                        TextureView(ctx).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            val providerFuture = ProcessCameraProvider.getInstance(ctx)
-                            providerFuture.addListener({
-                                runCatching {
-                                    val provider = providerFuture.get()
-                                    val preview = Preview.Builder().build().also {
-                                        it.setSurfaceProvider(surfaceProvider)
-                                    }
-                                    imageCapture.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                                    provider.unbindAll()
-                                    provider.bindToLifecycle(lifecycleOwner, lensSelector, preview, imageCapture)
+                            textureViewRef = this
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                    startCamera2Preview(this@apply)
                                 }
-                            }, ContextCompat.getMainExecutor(ctx))
-                        }
-                    },
-                    update = { view ->
-                        val providerFuture = ProcessCameraProvider.getInstance(context)
-                        providerFuture.addListener({
-                            runCatching {
-                                val provider = providerFuture.get()
-                                val preview = Preview.Builder().build().also {
-                                    it.setSurfaceProvider(view.surfaceProvider)
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    closeCameraSession()
+                                    return true
                                 }
-                                imageCapture.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                                provider.unbindAll()
-                                provider.bindToLifecycle(lifecycleOwner, lensSelector, preview, imageCapture)
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                             }
-                        }, ContextCompat.getMainExecutor(context))
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1982,7 +2139,11 @@ fun PivoCameraStudioScreen(
             }
 
             Column(
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(VoidBlack.copy(alpha = 0.72f)).padding(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(VoidBlack.copy(alpha = 0.72f))
+                    .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -2001,7 +2162,7 @@ fun PivoCameraStudioScreen(
                             .background(PivoBrandGradient)
                             .clickable {
                                 if (mode == "LIVE") onOpenLive()
-                                else if (hasCameraPerm) capturePhotoFromCamera()
+                                else if (hasCameraPerm) capturePhotoFromTexture()
                                 else showGalleryPicker = true
                             },
                         contentAlignment = Alignment.Center
@@ -2013,13 +2174,7 @@ fun PivoCameraStudioScreen(
                             modifier = Modifier.size(30.dp)
                         )
                     }
-                    IconButton(onClick = {
-                        lensSelector = if (lensSelector == CameraSelector.DEFAULT_BACK_CAMERA) {
-                            CameraSelector.DEFAULT_FRONT_CAMERA
-                        } else {
-                            CameraSelector.DEFAULT_BACK_CAMERA
-                        }
-                    }) {
+                    IconButton(onClick = { useFrontCamera = !useFrontCamera }) {
                         Icon(Icons.Filled.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(28.dp))
                     }
                 }
@@ -2038,7 +2193,12 @@ fun PivoCameraStudioScreen(
                                 }
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
-                            Text(m, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, fontSize = 12.sp)
+                            Text(
+                                m,
+                                color = Color.White,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
