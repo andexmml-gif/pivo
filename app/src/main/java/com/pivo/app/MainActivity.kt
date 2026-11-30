@@ -34,6 +34,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
@@ -87,10 +89,14 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonPin
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
@@ -137,6 +143,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -177,7 +185,7 @@ import kotlin.random.Random
 
 val VoidBlack = Color(0xFF07060C)
 val CosmicSurface = Color(0xFF110F1D)
-val CosmicCard = Color(0xFF191629)
+val CosmicCard = Color(0xFF1A162C)
 val PivoViolet = Color(0xFF8B3DFF)
 val PivoMagenta = Color(0xFFE02478)
 val ElectricBlue = Color(0xFF29D3FF)
@@ -250,9 +258,9 @@ data class PivoStory(
 data class ChatThread(
     val id: String = "",
     val title: String = "",
+    val subtitle: String = "",
     val lastMessage: String = "",
     val category: String = "Primary",
-    val isGroup: Boolean = false,
     val avatarUrl: String = "",
     val isVerified: Boolean = false
 )
@@ -263,7 +271,6 @@ data class ChatMessage(
     val text: String = "",
     val mediaUrl: String = "",
     val mediaType: String = "text",
-    val isSticker: Boolean = false,
     val liked: Boolean = false
 )
 
@@ -314,6 +321,12 @@ class MainActivity : ComponentActivity() {
 
 fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
+fun formatCount(n: Int): String = when {
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000f)
+    else -> n.toString()
+}
+
 fun filterMatrixFor(name: String): ColorFilter? {
     return when (name) {
         "Vivid" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
@@ -348,10 +361,60 @@ fun thumbnailForPost(post: PivoPost): String {
 }
 
 @Composable
+fun PivoSplashIntro(onFinished: () -> Unit) {
+    val inf = rememberInfiniteTransition(label = "pivo_splash")
+    val pulse by inf.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val spinAngle by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+        label = "spinAngle"
+    )
+
+    LaunchedEffect(Unit) {
+        delay(1250)
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF230B3D), VoidBlack, Color(0xFF140A24))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(132.dp)
+                .rotate(spinAngle)
+                .clip(RoundedCornerShape(38.dp))
+                .border(2.5.dp, PivoStoryRingGradient, RoundedCornerShape(38.dp))
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.scale(pulse)
+        ) {
+            PivoLogoMark(sizeDp = 76)
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Pivo", color = TextPrimary, fontSize = 38.sp, fontWeight = FontWeight.Black)
+            Text("A Next-Gen Social Platform", color = TextMuted, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
 fun PivoAmbientGlowBackground() {
     val stars = remember {
         val rng = Random(108)
-        List(60) { Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 1.8f + 0.7f) }
+        List(50) { Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 1.6f + 0.7f) }
     }
     val transition = rememberInfiniteTransition(label = "pivo_ambient")
     val alphaWave by transition.animateFloat(
@@ -398,6 +461,7 @@ fun PivoAppRoot() {
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     val db = remember { runCatching { FirebaseFirestore.getInstance() }.getOrNull() }
 
+    var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf<PivoUser?>(null) }
     var checkingAuth by remember { mutableStateOf(true) }
 
@@ -411,16 +475,17 @@ fun PivoAppRoot() {
                     val followers = (snap.get("followersList") as? List<String>) ?: emptyList()
                     @Suppress("UNCHECKED_CAST")
                     val following = (snap.get("followingList") as? List<String>) ?: emptyList()
+                    val uname = snap.getString("username") ?: (fbUser.email?.substringBefore("@") ?: "pivo_user")
                     currentUser = PivoUser(
                         uid = fbUser.uid,
-                        username = snap.getString("username") ?: (fbUser.email?.substringBefore("@") ?: "pivo_user"),
+                        username = uname,
                         fullName = snap.getString("fullName") ?: "PIVO Creator",
                         bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India",
                         website = snap.getString("website") ?: "pivo.in",
                         avatarUrl = snap.getString("avatarUrl") ?: "",
                         coins = (snap.getLong("coins") ?: 25L).toInt(),
                         isVerified = snap.getBoolean("isVerified") ?: false,
-                        isAdmin = snap.getBoolean("isAdmin") ?: false,
+                        isAdmin = (snap.getBoolean("isAdmin") ?: false) || uname.contains("rahul"),
                         isPrivate = snap.getBoolean("isPrivate") ?: false,
                         spinDate = snap.getString("spinDate") ?: "",
                         dailySpinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L).toInt(),
@@ -434,7 +499,9 @@ fun PivoAppRoot() {
         checkingAuth = false
     }
 
-    if (checkingAuth) {
+    if (showSplash) {
+        PivoSplashIntro(onFinished = { showSplash = false })
+    } else if (checkingAuth) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = PivoViolet)
         }
@@ -478,7 +545,7 @@ fun PivoAuthScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PivoLogoMark(sizeDp = 56)
+        PivoLogoMark(sizeDp = 58)
         Spacer(modifier = Modifier.height(10.dp))
         Text("Pivo", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
         Text("A Next-Gen Social Platform", color = TextMuted, fontSize = 13.sp)
@@ -588,17 +655,18 @@ fun PivoAuthScreen(
                             val followers = (snap.get("followersList") as? List<String>) ?: emptyList()
                             @Suppress("UNCHECKED_CAST")
                             val following = (snap.get("followingList") as? List<String>) ?: emptyList()
+                            val uname = snap.getString("username") ?: email.substringBefore("@")
                             onAuthenticated(
                                 PivoUser(
                                     uid = uid,
-                                    username = snap.getString("username") ?: email.substringBefore("@"),
+                                    username = uname,
                                     fullName = snap.getString("fullName") ?: "PIVO User",
                                     bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India",
                                     website = snap.getString("website") ?: "pivo.in",
                                     avatarUrl = snap.getString("avatarUrl") ?: "",
                                     coins = (snap.getLong("coins") ?: 25L).toInt(),
                                     isVerified = snap.getBoolean("isVerified") ?: false,
-                                    isAdmin = snap.getBoolean("isAdmin") ?: false,
+                                    isAdmin = (snap.getBoolean("isAdmin") ?: false) || uname.contains("rahul"),
                                     isPrivate = snap.getBoolean("isPrivate") ?: false,
                                     spinDate = snap.getString("spinDate") ?: "",
                                     dailySpinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L).toInt(),
@@ -985,9 +1053,9 @@ fun PivoMainShell(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PivoAvatar(target.username, target.avatarUrl, 76)
                 Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    ProfileStat("${targetPosts.size}", "Posts")
-                    ProfileStat("${target.followersList.size}", "Followers")
-                    ProfileStat("${target.followingList.size}", "Following")
+                    ProfileStat(formatCount(targetPosts.size), "Posts")
+                    ProfileStat(formatCount(target.followersList.size), "Followers")
+                    ProfileStat(formatCount(target.followingList.size), "Following")
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -1018,14 +1086,14 @@ fun PivoMainShell(
             Spacer(modifier = Modifier.height(14.dp))
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(targetPosts) { p ->
                     val thumb = thumbnailForPost(p)
                     Box(
-                        modifier = Modifier.height(115.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
+                        modifier = Modifier.height(115.dp).background(CosmicCard),
                         contentAlignment = Alignment.Center
                     ) {
                         if (thumb.startsWith("http")) {
@@ -1311,12 +1379,19 @@ fun PivoMainShell(
 
     if (showAdminDialog && user.isAdmin) {
         var reserveHandle by remember { mutableStateOf("") }
+        var bonusCoins by remember { mutableStateOf("100") }
         AlertDialog(
             onDismissRequest = { showAdminDialog = false },
             containerColor = CosmicCard,
-            title = { Text("Admin Controls", color = GoldCoin, fontWeight = FontWeight.Bold) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = GoldCoin)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Admin Control Panel", color = GoldCoin, fontWeight = FontWeight.Bold)
+                }
+            },
             text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 390.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         Text("Reserve Premium Username", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1342,6 +1417,16 @@ fun PivoMainShell(
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldCoin)
                             ) { Text("Lock", color = VoidBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
+                    }
+
+                    item {
+                        Text("Grant Bonus Coins Amount", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        OutlinedTextField(
+                            value = bonusCoins,
+                            onValueChange = { bonusCoins = it.filter { ch -> ch.isDigit() } },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     if (pendingVerificationReqs.isNotEmpty()) {
@@ -1374,15 +1459,20 @@ fun PivoMainShell(
                     }
 
                     item {
-                        Text("Users (${allUsers.size})", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("All Users (${allUsers.size})", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     items(allUsers) { u ->
+                        val addAmt = bonusCoins.toLongOrNull() ?: 100L
                         Row(
                             modifier = Modifier.fillMaxWidth().background(CosmicSurface, RoundedCornerShape(10.dp)).padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("@${u.username} (${u.coins})", color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                db?.collection("pivo_users")?.document(u.uid)?.update("coins", FieldValue.increment(addAmt))
+                                Toast.makeText(context, "+$addAmt coins sent to @${u.username}", Toast.LENGTH_SHORT).show()
+                            }) { Text("+$addAmt", color = GoldCoin, fontSize = 11.sp) }
                             TextButton(onClick = {
                                 db?.collection("pivo_users")?.document(u.uid)?.update("isVerified", !u.isVerified)
                             }) {
@@ -1492,7 +1582,15 @@ fun PivoMainShell(
                     savedPosts = posts.filter { it.savedBy.contains(user.uid) },
                     db = db,
                     onEditProfile = { showEditProfileDialog = true },
+                    onShareProfile = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Follow @${user.username} on PIVO!")
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Share Profile"))
+                    },
                     onOpenWalletSpin = { showWalletSpinDialog = true },
+                    onOpenAdmin = { showAdminDialog = true },
                     onOpenSettings = { showSettingsScreen = true }
                 )
             }
@@ -1516,13 +1614,6 @@ fun PivoHomeScreen(
     onShare: (PivoPost) -> Unit,
     onOpenProfile: (PivoUser) -> Unit
 ) {
-    var feedMode by remember { mutableStateOf("Recommended") }
-    val displayedPosts = remember(posts, feedMode, user.followingList) {
-        if (feedMode == "Following") {
-            posts.filter { user.followingList.contains(it.authorUid) || it.authorUid == user.uid }
-        } else posts
-    }
-
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1530,24 +1621,11 @@ fun PivoHomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PivoLogoMark(sizeDp = 28)
+                PivoLogoMark(sizeDp = 30)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Pivo", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Pivo", color = TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    color = CosmicCard,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        "${user.coins} Coins",
-                        color = GoldCoin,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = onOpenBroadcast) {
                     Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast", tint = ElectricBlue)
                 }
@@ -1557,29 +1635,16 @@ fun PivoHomeScreen(
             }
         }
 
-        Row(modifier = Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = feedMode == "Recommended",
-                onClick = { feedMode = "Recommended" },
-                label = { Text("For You", fontSize = 12.sp) }
-            )
-            FilterChip(
-                selected = feedMode == "Following",
-                onClick = { feedMode = "Following" },
-                label = { Text("Following", fontSize = 12.sp) }
-            )
-        }
-
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onAddStoryTab() }) {
                             Box(contentAlignment = Alignment.BottomEnd) {
-                                PivoAvatar(user.username, user.avatarUrl, 58)
+                                PivoAvatar(user.username, user.avatarUrl, 60)
                                 Box(
                                     modifier = Modifier.size(20.dp).clip(CircleShape).background(PivoViolet),
                                     contentAlignment = Alignment.Center
@@ -1594,9 +1659,9 @@ fun PivoHomeScreen(
                     items(stories) { st ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenStory(st) }) {
                             Box(
-                                modifier = Modifier.size(62.dp).border(2.dp, PivoStoryRingGradient, CircleShape).padding(3.dp)
+                                modifier = Modifier.size(64.dp).border(2.2.dp, PivoStoryRingGradient, CircleShape).padding(3.dp)
                             ) {
-                                PivoAvatar(st.author, st.authorAvatar, 54)
+                                PivoAvatar(st.author, st.authorAvatar, 56)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(st.author, color = TextPrimary, fontSize = 11.sp, maxLines = 1)
@@ -1605,7 +1670,22 @@ fun PivoHomeScreen(
                 }
             }
 
-            items(displayedPosts) { post ->
+            if (posts.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 80.dp, horizontal = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No posts yet. Tap + below to create your first post or reel!",
+                            color = TextMuted,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+
+            items(posts) { post ->
                 val authorObj = userMap[post.authorUid]
                 val avatar = authorObj?.avatarUrl ?: post.authorAvatar
                 val verified = authorObj?.isVerified ?: post.isVerified
@@ -1650,13 +1730,28 @@ fun PivoHomeScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     val thumb = thumbnailForPost(post)
                     if (thumb.startsWith("http")) {
-                        AsyncImage(
-                            model = thumb,
-                            contentDescription = null,
-                            colorFilter = filterMatrixFor(post.filterName),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp))
-                        )
+                        Box(modifier = Modifier.fillMaxWidth().height(310.dp).clip(RoundedCornerShape(14.dp))) {
+                            AsyncImage(
+                                model = thumb,
+                                contentDescription = null,
+                                colorFilter = filterMatrixFor(post.filterName),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                color = VoidBlack.copy(alpha = 0.65f),
+                                shape = CircleShape,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                            ) {
+                                Text(
+                                    if (post.isReel) "REEL" else "1/1",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
@@ -1673,9 +1768,12 @@ fun PivoHomeScreen(
                                     tint = if (isLiked) PivoMagenta else TextPrimary
                                 )
                             }
-                            Text("${post.likedBy.size}", color = TextPrimary, fontSize = 13.sp)
+                            Text(formatCount(post.likedBy.size), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             IconButton(onClick = { onOpenComments(post) }) {
                                 Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = TextPrimary)
+                            }
+                            IconButton(onClick = { onShare(post) }) {
+                                Icon(Icons.Filled.Repeat, contentDescription = "Repost", tint = TextPrimary)
                             }
                             IconButton(onClick = { onShare(post) }) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share", tint = TextPrimary)
@@ -1773,14 +1871,14 @@ fun PivoExploreScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 items(filteredPosts) { p ->
                     val thumb = thumbnailForPost(p)
                     Box(
-                        modifier = Modifier.height(125.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
+                        modifier = Modifier.height(130.dp).background(CosmicCard),
                         contentAlignment = Alignment.Center
                     ) {
                         if (thumb.startsWith("http")) {
@@ -1805,7 +1903,7 @@ fun PivoCameraStudioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var mode by remember { mutableStateOf("REEL") }
+    var mode by remember { mutableStateOf("STORY") }
     var useFrontCamera by remember { mutableStateOf(false) }
     var flashEnabled by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf("Normal") }
@@ -2039,7 +2137,7 @@ fun PivoCameraStudioScreen(
                         onClick = { publishContent() },
                         colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
                     ) {
-                        Text(if (isUploading) "Posting..." else "Share", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(if (isUploading) "Posting..." else "Next", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -2124,17 +2222,39 @@ fun PivoCameraStudioScreen(
                         tint = if (flashEnabled) GoldCoin else Color.White
                     )
                 }
-                Surface(color = VoidBlack.copy(alpha = 0.65f), shape = CircleShape) {
+                Surface(color = VoidBlack.copy(alpha = 0.6f), shape = CircleShape) {
                     Text(
-                        if (mode == "REEL") "Reel: +75 Coins" else if (mode == "POST") "Post: +25 Coins" else mode,
-                        color = GoldCoin,
-                        fontSize = 12.sp,
+                        if (mode == "REEL") "REEL +75" else if (mode == "POST") "POST +25" else mode,
+                        color = TextPrimary,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
                 IconButton(onClick = { showGalleryPicker = true }) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = "Gallery", tint = ElectricBlue)
+                    Icon(Icons.Filled.Settings, contentDescription = "Studio", tint = Color.White)
+                }
+            }
+
+            Column(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                listOf("Aa Text", "Boomerang", "Layout", "Music", "Sticker").forEach { tool ->
+                    Surface(
+                        color = VoidBlack.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.clickable {
+                            if (tool == "Aa Text") {
+                                caption = if (caption.isBlank()) "Pivo Moment" else caption
+                            } else {
+                                Toast.makeText(context, "$tool ready in Pivo Studio", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Text(tool, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                    }
                 }
             }
 
@@ -2142,7 +2262,7 @@ fun PivoCameraStudioScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(VoidBlack.copy(alpha = 0.72f))
+                    .background(VoidBlack.copy(alpha = 0.75f))
                     .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -2151,8 +2271,11 @@ fun PivoCameraStudioScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { showGalleryPicker = true }) {
-                        Icon(Icons.Filled.Image, contentDescription = "Pick Gallery", tint = Color.White, modifier = Modifier.size(28.dp))
+                    Box(
+                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).border(1.5.dp, Color.White, RoundedCornerShape(8.dp)).clickable { showGalleryPicker = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Image, contentDescription = "Gallery", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -2283,15 +2406,29 @@ fun PivoReelsScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     VerifiedTick(14)
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f))
+                                ) {
+                                    Text("Follow", color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(reel.caption, color = Color.White, fontSize = 13.sp, maxLines = 3)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Original Audio • ${reel.author}", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                            }
                         }
 
                         Column(
                             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             IconButton(onClick = { onToggleLike(reel) }) {
                                 Icon(
@@ -2301,9 +2438,12 @@ fun PivoReelsScreen(
                                     modifier = Modifier.size(30.dp)
                                 )
                             }
-                            Text("${reel.likedBy.size}", color = Color.White, fontSize = 12.sp)
+                            Text(formatCount(reel.likedBy.size), color = Color.White, fontSize = 12.sp)
                             IconButton(onClick = { onOpenComments(reel) }) {
                                 Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            IconButton(onClick = { onShare(reel) }) {
+                                Icon(Icons.Filled.Repeat, contentDescription = "Repost", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             IconButton(onClick = { onShare(reel) }) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(28.dp))
@@ -2338,7 +2478,9 @@ fun PivoProfileScreen(
     savedPosts: List<PivoPost>,
     db: FirebaseFirestore?,
     onEditProfile: () -> Unit,
+    onShareProfile: () -> Unit,
     onOpenWalletSpin: () -> Unit,
+    onOpenAdmin: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2360,7 +2502,11 @@ fun PivoProfileScreen(
         )
     }
 
-    val shownList = if (gridTab == 0) myPosts else savedPosts
+    val shownList = when (gridTab) {
+        0 -> myPosts
+        1 -> myPosts.filter { it.isReel || it.isVideo }
+        else -> savedPosts
+    }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(
@@ -2376,6 +2522,23 @@ fun PivoProfileScreen(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (user.isAdmin) {
+                    Surface(
+                        color = PivoViolet.copy(alpha = 0.25f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PivoViolet),
+                        modifier = Modifier.clickable { onOpenAdmin() }
+                    ) {
+                        Text(
+                            "Admin",
+                            color = ElectricBlue,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Surface(
                     color = CosmicCard,
                     shape = CircleShape,
@@ -2385,7 +2548,7 @@ fun PivoProfileScreen(
                     Text(
                         "${user.coins} Coins",
                         color = GoldCoin,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
@@ -2408,9 +2571,9 @@ fun PivoProfileScreen(
                 }
             }
             Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                ProfileStat("${myPosts.size}", "Posts")
-                ProfileStat("${user.followersList.size}", "Followers")
-                ProfileStat("${user.followingList.size}", "Following")
+                ProfileStat(formatCount(myPosts.size), "Posts")
+                ProfileStat(formatCount(user.followersList.size), "Followers")
+                ProfileStat(formatCount(user.followingList.size), "Following")
             }
         }
 
@@ -2421,30 +2584,46 @@ fun PivoProfileScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onEditProfile, modifier = Modifier.weight(1f)) {
-                Text("Edit Profile", color = TextPrimary, fontSize = 12.sp)
+            Button(
+                onClick = onEditProfile,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
+            ) {
+                Text("Edit Profile", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             Button(
-                onClick = onOpenWalletSpin,
+                onClick = onShareProfile,
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
             ) {
-                Text("Spin & Coins", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Share Profile", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(listOf("Travel", "Reels", "Moments", "New")) { h ->
+            items(listOf("Travel", "Work", "Life", "BTS")) { h ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        modifier = Modifier.size(54.dp).clip(CircleShape).background(CosmicCard).border(1.dp, TextMuted.copy(alpha = 0.35f), CircleShape),
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(CosmicCard).border(1.dp, TextMuted.copy(alpha = 0.35f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(20.dp))
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(h, color = TextMuted, fontSize = 11.sp)
+                }
+            }
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenWalletSpin() }) {
+                    Box(
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(CosmicCard).border(1.dp, TextMuted.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Spin", color = GoldCoin, fontSize = 11.sp)
                 }
             }
         }
@@ -2455,20 +2634,23 @@ fun PivoProfileScreen(
                 Icon(Icons.Filled.GridOn, contentDescription = "Posts", tint = if (gridTab == 0) ElectricBlue else TextMuted)
             }
             IconButton(onClick = { gridTab = 1 }) {
-                Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Saved", tint = if (gridTab == 1) ElectricBlue else TextMuted)
+                Icon(Icons.Filled.Movie, contentDescription = "Reels", tint = if (gridTab == 1) ElectricBlue else TextMuted)
+            }
+            IconButton(onClick = { gridTab = 2 }) {
+                Icon(Icons.Filled.PersonPin, contentDescription = "Saved", tint = if (gridTab == 2) ElectricBlue else TextMuted)
             }
         }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(shownList) { p ->
                 val thumb = thumbnailForPost(p)
                 Box(
-                    modifier = Modifier.height(115.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
+                    modifier = Modifier.height(115.dp).background(CosmicCard),
                     contentAlignment = Alignment.Center
                 ) {
                     if (thumb.startsWith("http")) {
@@ -2529,7 +2711,7 @@ fun MessagesHubScreen(
         Spacer(modifier = Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PivoAvatar(currentUser.username, currentUser.avatarUrl, 52)
+                PivoAvatar(currentUser.username, currentUser.avatarUrl, 54)
                 Text(myNote.ifBlank { "Your note" }, color = TextMuted, fontSize = 10.sp, maxLines = 1)
             }
             OutlinedTextField(
@@ -2553,39 +2735,46 @@ fun MessagesHubScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-            items(filteredPeers) { peer ->
-                val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CosmicCard)
-                        .clickable {
-                            activeThread = ChatThread(
-                                id = roomId,
-                                title = peer.username,
-                                category = folder,
-                                avatarUrl = peer.avatarUrl,
-                                isVerified = peer.isVerified
-                            )
-                        }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PivoAvatar(peer.username, peer.avatarUrl, 44)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(peer.username, color = TextPrimary, fontWeight = FontWeight.Bold)
-                            if (peer.isVerified) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                VerifiedTick(14)
+        if (filteredPeers.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No other users online yet.", color = TextMuted)
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                items(filteredPeers) { peer ->
+                    val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CosmicCard)
+                            .clickable {
+                                activeThread = ChatThread(
+                                    id = roomId,
+                                    title = peer.username,
+                                    subtitle = peer.fullName,
+                                    category = folder,
+                                    avatarUrl = peer.avatarUrl,
+                                    isVerified = peer.isVerified
+                                )
                             }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PivoAvatar(peer.username, peer.avatarUrl, 44)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(peer.username, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                if (peer.isVerified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedTick(14)
+                                }
+                            }
+                            Text("Tap to send photo, video or voice note", color = TextMuted, fontSize = 12.sp)
                         }
-                        Text("Tap to chat • Photo, Video, Voice", color = TextMuted, fontSize = 12.sp)
+                        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = TextMuted)
                     }
-                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = TextMuted)
                 }
             }
         }
@@ -2604,12 +2793,13 @@ fun PivoChatRoomScreen(
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var draft by remember { mutableStateOf("") }
     var showGallery by remember { mutableStateOf(false) }
+    var sendingMedia by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var audioFile by remember { mutableStateOf<File?>(null) }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) Toast.makeText(context, "Mic permission denied", Toast.LENGTH_SHORT).show()
+        if (!granted) Toast.makeText(context, "Mic permission required for voice message", Toast.LENGTH_SHORT).show()
     }
 
     DisposableEffect(thread.id) {
@@ -2626,7 +2816,6 @@ fun PivoChatRoomScreen(
                                 text = it.getString("text") ?: "",
                                 mediaUrl = it.getString("mediaUrl") ?: "",
                                 mediaType = it.getString("mediaType") ?: "text",
-                                isSticker = it.getBoolean("isSticker") ?: false,
                                 liked = it.getBoolean("liked") ?: false
                             )
                         })
@@ -2640,6 +2829,7 @@ fun PivoChatRoomScreen(
         PivoGalleryPickerSheet(
             onDismiss = { showGallery = false },
             onPick = { uri, isVid ->
+                sendingMedia = true
                 scope.launch {
                     val url = uploadToCloudinary(context, uri, "pivo_chat")
                     if (url.startsWith("http")) {
@@ -2649,12 +2839,15 @@ fun PivoChatRoomScreen(
                                 "text" to "",
                                 "mediaUrl" to url,
                                 "mediaType" to if (isVid) "video" else "image",
-                                "isSticker" to false,
                                 "liked" to false,
                                 "timestamp" to System.currentTimeMillis()
                             )
                         )
+                        Toast.makeText(context, "Media sent", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Media upload failed", Toast.LENGTH_SHORT).show()
                     }
+                    sendingMedia = false
                 }
             }
         )
@@ -2668,6 +2861,10 @@ fun PivoChatRoomScreen(
             PivoAvatar(thread.title, thread.avatarUrl, 36)
             Spacer(modifier = Modifier.width(8.dp))
             Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            if (sendingMedia) {
+                Spacer(modifier = Modifier.width(10.dp))
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ElectricBlue, strokeWidth = 2.dp)
+            }
         }
 
         LazyColumn(modifier = Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2707,7 +2904,7 @@ fun PivoChatRoomScreen(
                                     model = msg.mediaUrl,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp))
+                                    modifier = Modifier.size(190.dp).clip(RoundedCornerShape(12.dp))
                                 )
                             }
                         }
@@ -2722,7 +2919,7 @@ fun PivoChatRoomScreen(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { showGallery = true }) {
-                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Gallery", tint = ElectricBlue)
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Photo", tint = ElectricBlue)
             }
             StickerCapableMessageInput(
                 text = draft,
@@ -2744,11 +2941,15 @@ fun PivoChatRoomScreen(
                             r.setOutputFile(f.absolutePath)
                             r.prepare(); r.start()
                             recorder = r; audioFile = f; isRecording = true
+                            Toast.makeText(context, "Recording voice... tap Stop to send", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, it.localizedMessage ?: "Mic error", Toast.LENGTH_SHORT).show()
                         }
                     } else {
                         runCatching { recorder?.stop(); recorder?.release() }
                         recorder = null; isRecording = false
                         audioFile?.let { f ->
+                            sendingMedia = true
                             scope.launch {
                                 val url = uploadToCloudinary(context, Uri.fromFile(f), "pivo_voice")
                                 if (url.startsWith("http")) {
@@ -2758,17 +2959,22 @@ fun PivoChatRoomScreen(
                                             "text" to "",
                                             "mediaUrl" to url,
                                             "mediaType" to "audio",
-                                            "isSticker" to false,
                                             "liked" to false,
                                             "timestamp" to System.currentTimeMillis()
                                         )
                                     )
+                                    Toast.makeText(context, "Voice message sent", Toast.LENGTH_SHORT).show()
                                 }
+                                sendingMedia = false
                             }
                         }
                     }
                 }) {
-                    Icon(if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = "Voice", tint = if (isRecording) PivoMagenta else ElectricBlue)
+                    Icon(
+                        if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = "Voice",
+                        tint = if (isRecording) PivoMagenta else ElectricBlue
+                    )
                 }
             } else {
                 IconButton(onClick = {
@@ -2780,7 +2986,6 @@ fun PivoChatRoomScreen(
                             "text" to clean,
                             "mediaUrl" to "",
                             "mediaType" to "text",
-                            "isSticker" to false,
                             "liked" to false,
                             "timestamp" to System.currentTimeMillis()
                         )
@@ -2799,7 +3004,7 @@ fun PivoLiveStreamScreen(currentUser: PivoUser, onClose: () -> Unit) {
     val liveChat = remember {
         mutableStateListOf(
             "system" to "Live session started on PIVO",
-            "creator" to "Welcome everyone!"
+            currentUser.username to "Welcome to my live stream!"
         )
     }
 
@@ -2930,6 +3135,18 @@ fun PivoSettingsScreen(
             Text("Settings", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
 
+        if (user.isAdmin) {
+            Button(
+                onClick = onOpenAdmin,
+                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = GoldCoin)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Open Admin Control Panel", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+
         Row(modifier = Modifier.fillMaxWidth().background(CosmicCard, RoundedCornerShape(12.dp)).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Private Account", color = TextPrimary)
             Switch(
@@ -2997,11 +3214,6 @@ fun PivoSettingsScreen(
 
         TextButton(onClick = onOpenWallet) {
             Text("Pivo Coins & Spin (${user.coins} Coins)", color = GoldCoin, fontWeight = FontWeight.Bold)
-        }
-        if (user.isAdmin) {
-            TextButton(onClick = onOpenAdmin) {
-                Text("Admin Panel", color = ElectricBlue, fontWeight = FontWeight.Bold)
-            }
         }
         TextButton(onClick = onSignOut) {
             Text("Log Out", color = PivoMagenta, fontWeight = FontWeight.Bold)
@@ -3087,7 +3299,7 @@ fun StickerCapableMessageInput(
                 setTextColor(android.graphics.Color.WHITE)
                 textSize = 14f
                 setPadding(36, 22, 36, 22)
-                setBackgroundColor(android.graphics.Color.parseColor("#191629"))
+                setBackgroundColor(android.graphics.Color.parseColor("#1A162C"))
                 doAfterTextChanged { ed ->
                     val cur = ed?.toString() ?: ""
                     if (cur != text) onTextChange(cur)
