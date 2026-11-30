@@ -1,6 +1,5 @@
 package com.pivo.app
 
-
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -14,7 +13,6 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.Toast
 import android.widget.VideoView
@@ -60,8 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.view.inputmethod.EditorInfoCompat
-import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.widget.doAfterTextChanged
 import coil.compose.AsyncImage
 import com.google.firebase.FirebaseApp
@@ -198,7 +194,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- Original Cosmic Planet & Twinkling Stars Graphics ---
+// --- Cosmic Planet & Twinkling Stars Graphics ---
 @Composable
 fun CosmicStarfieldBackground() {
     val stars = remember {
@@ -226,7 +222,6 @@ fun CosmicStarfieldBackground() {
         val w = size.width
         val h = size.height
 
-        // Central Nebula Planet Sphere
         val planetCenter = Offset(w * 0.5f, h * 0.48f)
         val planetRadius = w * 0.44f
         drawCircle(
@@ -243,7 +238,6 @@ fun CosmicStarfieldBackground() {
             center = planetCenter
         )
 
-        // Glowing Mini Nebula Orbs
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(ElectricBlue.copy(alpha = 0.25f), Color.Transparent),
@@ -263,7 +257,6 @@ fun CosmicStarfieldBackground() {
             center = Offset(w * 0.22f, h * 0.34f)
         )
 
-        // Twinkling Starfield
         stars.forEachIndexed { idx, (nx, ny, r) ->
             val alpha = if (idx % 2 == 0) twinkle else (1.3f - twinkle).coerceIn(0.25f, 1f)
             val starColor = when (idx % 5) {
@@ -533,7 +526,6 @@ fun PivoMainExperience(
     val allRealUsers = remember { mutableStateListOf<PivoUser>() }
     val userMap = remember { mutableStateMapOf<String, PivoUser>() }
 
-    // Live listener for current user (Coins, Bio, Verified, Followers)
     DisposableEffect(db, initialUser.uid) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").document(initialUser.uid)
@@ -563,7 +555,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Live listener for all real users
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").addSnapshotListener { snap, _ ->
@@ -597,7 +588,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Live listener for Posts & Reels
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_posts")
@@ -633,7 +623,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Live listener for 24h Stories
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_stories").addSnapshotListener { snap, _ ->
@@ -679,7 +668,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Admin Dashboard Modal
     if (showAdminDashboard) {
         AdminControlSheet(
             allUsers = allRealUsers,
@@ -689,7 +677,6 @@ fun PivoMainExperience(
         )
     }
 
-    // Hamburger Menu Sheet (≡)
     if (showMenuSheet) {
         ModalBottomSheet(onDismissRequest = { showMenuSheet = false }, containerColor = CosmicSurface) {
             Column(modifier = Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -720,7 +707,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Add Story via Custom Instagram Gallery
     if (showAddStoryGallery) {
         val scope = rememberCoroutineScope()
         InstagramGalleryBottomSheet(
@@ -751,7 +737,6 @@ fun PivoMainExperience(
         )
     }
 
-    // Fullscreen Story Viewer
     if (activeStory != null) {
         val st = activeStory!!
         LaunchedEffect(st.id) {
@@ -806,7 +791,6 @@ fun PivoMainExperience(
         return
     }
 
-    // Create Post / Reel Screen (with Custom Instagram Gallery + Direct +25 Coins)
     if (showCreateScreen) {
         CreatePostOrReelScreen(
             currentUser = user,
@@ -816,7 +800,6 @@ fun PivoMainExperience(
         return
     }
 
-    // Direct Messages & Private Groups Screen
     if (showDmScreen || directChatPeer != null) {
         val peers = allRealUsers.filter { it.uid != user.uid }
         DirectMessagesAndGroupsScreen(
@@ -832,7 +815,6 @@ fun PivoMainExperience(
         return
     }
 
-    // Public User Profile Screen (Triggered from Reel or Feed @username tap)
     if (viewingProfileUser != null) {
         val target = userMap[viewingProfileUser!!.uid] ?: viewingProfileUser!!
         val isFollowingTarget = user.followingList.contains(target.uid)
@@ -930,7 +912,6 @@ fun PivoMainExperience(
         return
     }
 
-    // Comments Bottom Sheet
     if (commentSheetPost != null) {
         val targetPost = commentSheetPost!!
         val comments = remember { mutableStateListOf<PivoComment>() }
@@ -1006,7 +987,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Enhanced Share Sheet (Add to Story + Share to WhatsApp/Other Apps + PIVO DM)
     if (shareToDmPost != null) {
         val postToShare = shareToDmPost!!
         val friends = allRealUsers.filter { it.uid != user.uid }
@@ -1117,7 +1097,6 @@ fun PivoMainExperience(
         }
     }
 
-    // Edit Profile Dialog
     if (showEditProfileDialog) {
         var editFullName by remember { mutableStateOf(user.fullName) }
         var editBio by remember { mutableStateOf(user.bio) }
@@ -1154,7 +1133,6 @@ fun PivoMainExperience(
         )
     }
 
-    // Wallet & Daily Spin Dialog
     if (showWalletDialog) {
         AlertDialog(
             onDismissRequest = { showWalletDialog = false },
@@ -1598,7 +1576,6 @@ fun ReelsScreen(
                     )
                 }
 
-                // Bottom-Left Author Info (Tapping opens Public Profile!)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -1630,7 +1607,6 @@ fun ReelsScreen(
                     Text(reel.caption, color = Color.White, fontSize = 13.sp, maxLines = 3)
                 }
 
-                // Right-Side Action Buttons (Like, Comment, Share to Story/WhatsApp/DM)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1802,7 +1778,6 @@ fun CreatePostOrReelScreen(
                             )
                         )?.await()
 
-                        // Direct +25 Coins Reward on every Post/Reel publish!
                         db?.collection("pivo_users")?.document(currentUser.uid)?.update(
                             mapOf(
                                 "coins" to FieldValue.increment(25L),
@@ -1907,7 +1882,6 @@ fun ProfileScreen(
     val gridItems = if (selectedGridTab == 0) myPosts else savedPosts
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
-        // Top Header with Coins Pill + Hamburger Menu (≡)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1966,7 +1940,6 @@ fun ProfileScreen(
         if (user.website.isNotBlank()) Text("🔗 ${user.website}", color = ElectricBlue, fontSize = 12.sp)
 
         Spacer(modifier = Modifier.height(12.dp))
-        // 3 Action Buttons: Edit profile | ✨ Admin | Wallet ₹
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = onEditProfile,
@@ -2081,7 +2054,6 @@ fun DirectMessagesAndGroupsScreen(
         )
     }
 
-    // Load ONLY private groups where currentUser.uid is in memberUids
     DisposableEffect(db, currentUser.uid) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_groups")
@@ -2313,7 +2285,6 @@ fun ChatConversationScreen(
     var showQuickStickers by remember { mutableStateOf(false) }
     var showGroupSettings by remember { mutableStateOf(false) }
 
-    // DM Gallery & Voice Note states
     var showDmGallery by remember { mutableStateOf(false) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -2366,7 +2337,6 @@ fun ChatConversationScreen(
         }
     }
 
-    // Instagram-style Gallery Picker for sending Photo/Video in DM
     if (showDmGallery) {
         InstagramGalleryBottomSheet(
             title = "Send Photo or Video",
@@ -2397,7 +2367,6 @@ fun ChatConversationScreen(
         )
     }
 
-    // Telegram / Instagram Style Group Admin & Members Dialog
     if (showGroupSettings && thread.isGroup) {
         val allUsersIncludingMe = (allRealUsers + currentUser).distinctBy { it.uid }
         val currentMembers = allUsersIncludingMe.filter { thread.memberUids.contains(it.uid) }
@@ -2516,7 +2485,6 @@ fun ChatConversationScreen(
         )
     }
 
-    // imePadding() moves the message bar cleanly above the open keyboard
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3010,32 +2978,17 @@ fun InstagramGalleryBottomSheet(
     }
 }
 
-// --- Keyboard Sticker & Rich Text Input ---
+// --- Compile-Safe Chat Text Input ---
 @Composable
 fun StickerCapableMessageInput(
     text: String,
     onTextChange: (String) -> Unit,
-    onKeyboardStickerCommitted: (Uri) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onKeyboardStickerCommitted: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
         factory = { ctx ->
-            object : EditText(ctx) {
-                override fun onCreateInputConnection(outAttrs: EditorInfo): android.view.inputmethod.InputConnection? {
-                    val ic = super.onCreateInputConnection(outAttrs) ?: return null
-                    EditorInfoCompat.setContentMimeTypes(outAttrs, arrayOf("image/png", "image/gif", "image/webp", "image/jpeg"))
-                    val callback = InputConnectionCompat.OnCommitContentListener { inputContentInfo, flags, _ ->
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 &&
-                            (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
-                        ) {
-                            runCatching { inputContentInfo.requestPermission() }.onFailure { return@OnCommitContentListener false }
-                        }
-                        onKeyboardStickerCommitted(inputContentInfo.contentUri)
-                        true
-                    }
-                    return InputConnectionCompat.createWrapper(this, ic, outAttrs, callback)
-                }
-            }.apply {
+            EditText(ctx).apply {
                 hint = "Message or sticker..."
                 setHintTextColor(android.graphics.Color.GRAY)
                 setTextColor(android.graphics.Color.WHITE)
@@ -3144,7 +3097,7 @@ fun loadDeviceGalleryMedia(context: Context): List<LocalGalleryMedia> {
     return result
 }
 
-// --- Cloudinary Permanent Media Uploader (Supports Image, Video & Audio) ---
+// --- Cloudinary Permanent Media Uploader ---
 suspend fun uploadPermanentMedia(context: Context, uri: Uri, folder: String): String = withContext(Dispatchers.IO) {
     runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext ""
