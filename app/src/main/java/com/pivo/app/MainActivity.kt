@@ -1,4 +1,5 @@
-package com.syntax.pivo
+package com.pivo.app
+
 
 import android.Manifest
 import android.content.ContentUris
