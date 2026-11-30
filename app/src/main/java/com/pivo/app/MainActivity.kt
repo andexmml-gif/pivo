@@ -1,17 +1,20 @@
 package com.pivo.app
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
-import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.Toast
@@ -21,6 +24,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -49,15 +57,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.widget.doAfterTextChanged
 import coil.compose.AsyncImage
 import com.google.firebase.FirebaseApp
@@ -76,36 +87,47 @@ import java.io.DataOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
 
-// --- VoidBlack / NeonPurple Cosmic Palette ---
-val VoidBlack = Color(0xFF07070D)
-val CosmicSurface = Color(0xFF10101C)
-val CosmicCard = Color(0xFF171728)
-val NeonPurple = Color(0xFF9D4EDD)
-val CyberPink = Color(0xFFFF2A85)
-val ElectricBlue = Color(0xFF00E5FF)
+// --- PIVO Palette ---
+val VoidBlack = Color(0xFF07060C)
+val CosmicSurface = Color(0xFF110F1D)
+val CosmicCard = Color(0xFF191629)
+val PivoViolet = Color(0xFF8B3DFF)
+val PivoMagenta = Color(0xFFE02478)
+val ElectricBlue = Color(0xFF29D3FF)
 val GoldCoin = Color(0xFFFFD166)
 val EmeraldGreen = Color(0xFF06D6A0)
-val TextPrimary = Color(0xFFF8F9FA)
-val TextMuted = Color(0xFF9CA3AF)
+val TextPrimary = Color(0xFFF9FAFB)
+val TextMuted = Color(0xFF9E9BB0)
 
-val CosmicGradient = Brush.linearGradient(listOf(NeonPurple, CyberPink, ElectricBlue))
+val PivoBrandGradient = Brush.linearGradient(listOf(PivoViolet, PivoMagenta))
+val PivoStoryRingGradient = Brush.linearGradient(listOf(ElectricBlue, PivoViolet, PivoMagenta))
+
+private val PROTECTED_HANDLES = setOf(
+    "pivo", "pivo_official", "admin", "administrator", "support",
+    "mod", "moderator", "security", "help", "official", "rahul"
+)
 
 // --- Data Models ---
 data class PivoUser(
     val uid: String = "",
     val username: String = "",
     val fullName: String = "",
-    val bio: String = "Your people, your moments. • Made in India 🇮🇳",
-    val website: String = "andexmml-gif.github.io/Pivo-web/",
+    val bio: String = "Creator • Storyteller • Made in India 🇮🇳",
+    val website: String = "pivo.in",
     val avatarUrl: String = "",
     val coins: Int = 25,
     val isVerified: Boolean = false,
     val isAdmin: Boolean = false,
-    val deviceId: String = "",
-    val dailyRewardedPosts: Int = 0,
+    val isPrivate: Boolean = false,
+    val spinDate: String = "",
+    val dailySpinsUsed: Int = 0,
+    val lastUploadAt: Long = 0L,
     val followersList: List<String> = emptyList(),
     val followingList: List<String> = emptyList()
 )
@@ -116,10 +138,13 @@ data class PivoPost(
     val author: String = "",
     val authorAvatar: String = "",
     val isVerified: Boolean = false,
+    val location: String = "",
     val caption: String = "",
     val mediaUrl: String = "",
+    val filterName: String = "Normal",
     val isVideo: Boolean = false,
     val isReel: Boolean = false,
+    val isRepost: Boolean = false,
     val likedBy: List<String> = emptyList(),
     val savedBy: List<String> = emptyList(),
     val createdAt: Long = 0L
@@ -139,7 +164,6 @@ data class PivoStory(
     val authorAvatar: String = "",
     val mediaUrl: String = "",
     val caption: String = "",
-    val viewedBy: List<String> = emptyList(),
     val expiresAt: Long = 0L
 )
 
@@ -147,12 +171,10 @@ data class ChatThread(
     val id: String = "",
     val title: String = "",
     val lastMessage: String = "",
+    val category: String = "Primary",
     val isGroup: Boolean = false,
     val avatarUrl: String = "",
-    val isVerified: Boolean = false,
-    val creatorUid: String = "",
-    val adminUids: List<String> = emptyList(),
-    val memberUids: List<String> = emptyList()
+    val isVerified: Boolean = false
 )
 
 data class ChatMessage(
@@ -171,6 +193,22 @@ data class LocalGalleryMedia(
     val durationMs: Long = 0L
 )
 
+data class AppReleaseInfo(
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String = "1.0",
+    val apkUrl: String = "",
+    val releaseNotes: String = "",
+    val forceUpdate: Boolean = false
+)
+
+data class VerificationReq(
+    val id: String = "",
+    val uid: String = "",
+    val username: String = "",
+    val note: String = "",
+    val status: String = "pending"
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,12 +219,12 @@ class MainActivity : ComponentActivity() {
                 colorScheme = darkColorScheme(
                     background = VoidBlack,
                     surface = CosmicSurface,
-                    primary = NeonPurple,
+                    primary = PivoViolet,
                     secondary = ElectricBlue
                 )
             ) {
                 Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
-                    CosmicStarfieldBackground()
+                    PivoAmbientGlowBackground()
                     PivoAppRoot()
                 }
             }
@@ -194,90 +232,80 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- Animated Cosmic Planet, Pulse Rings & Twinkling Stars ---
-@Composable
-fun CosmicStarfieldBackground() {
-    val stars = remember {
-        val rng = Random(42)
-        List(90) {
-            Triple(
-                rng.nextFloat(),
-                rng.nextFloat(),
-                rng.nextFloat() * 2.4f + 0.8f
+fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+
+fun filterMatrixFor(name: String): ColorFilter? {
+    return when (name) {
+        "Vivid" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
+        "Warm" -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    1.15f, 0f, 0f, 0f, 10f,
+                    0f, 1.03f, 0f, 0f, 4f,
+                    0f, 0f, 0.88f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
             )
-        }
+        )
+        "Cool" -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.90f, 0f, 0f, 0f, 0f,
+                    0f, 1.0f, 0f, 0f, 4f,
+                    0f, 0f, 1.18f, 0f, 12f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        else -> null
     }
-    val infiniteTransition = rememberInfiniteTransition(label = "cosmic_anim")
-    val twinkle by infiniteTransition.animateFloat(
+}
+
+fun thumbnailForPost(post: PivoPost): String {
+    return if (post.isVideo && post.mediaUrl.contains("/video/upload/")) {
+        post.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
+    } else post.mediaUrl
+}
+
+@Composable
+fun PivoAmbientGlowBackground() {
+    val stars = remember {
+        val rng = Random(108)
+        List(60) { Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 1.8f + 0.7f) }
+    }
+    val transition = rememberInfiniteTransition(label = "pivo_ambient")
+    val alphaWave by transition.animateFloat(
         initialValue = 0.25f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "twinkle"
-    )
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "alphaWave"
     )
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-
-        val planetCenter = Offset(w * 0.5f, h * 0.48f)
-        val planetRadius = w * 0.44f * pulseScale
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    NeonPurple.copy(alpha = 0.28f),
-                    CyberPink.copy(alpha = 0.14f),
-                    ElectricBlue.copy(alpha = 0.12f),
-                    VoidBlack.copy(alpha = 0.94f)
-                ),
-                center = Offset(planetCenter.x - planetRadius * 0.25f, planetCenter.y - planetRadius * 0.25f),
-                radius = planetRadius * 1.2f
+                colors = listOf(PivoViolet.copy(alpha = 0.22f), Color.Transparent),
+                center = Offset(w * 0.15f, h * 0.12f),
+                radius = w * 0.55f
             ),
-            radius = planetRadius,
-            center = planetCenter
-        )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
-                center = Offset(w * 0.82f, h * 0.72f),
-                radius = w * 0.16f * pulseScale
-            ),
-            radius = w * 0.16f * pulseScale,
-            center = Offset(w * 0.82f, h * 0.72f)
+            radius = w * 0.55f,
+            center = Offset(w * 0.15f, h * 0.12f)
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(CyberPink.copy(alpha = 0.24f), Color.Transparent),
-                center = Offset(w * 0.22f, h * 0.34f),
-                radius = w * 0.14f * pulseScale
+                colors = listOf(PivoMagenta.copy(alpha = 0.16f), Color.Transparent),
+                center = Offset(w * 0.88f, h * 0.55f),
+                radius = w * 0.48f
             ),
-            radius = w * 0.14f * pulseScale,
-            center = Offset(w * 0.22f, h * 0.34f)
+            radius = w * 0.48f,
+            center = Offset(w * 0.88f, h * 0.55f)
         )
-
-        stars.forEachIndexed { idx, (nx, ny, r) ->
-            val alpha = if (idx % 2 == 0) twinkle else (1.3f - twinkle).coerceIn(0.2f, 1f)
-            val starColor = when (idx % 5) {
-                0 -> ElectricBlue.copy(alpha = alpha)
-                1 -> CyberPink.copy(alpha = alpha)
-                2 -> GoldCoin.copy(alpha = alpha * 0.85f)
-                else -> Color.White.copy(alpha = alpha)
-            }
+        stars.forEachIndexed { i, (nx, ny, r) ->
             drawCircle(
-                color = starColor,
-                radius = r.dp.toPx() * 0.5f,
+                color = Color.White.copy(alpha = if (i % 2 == 0) alphaWave else 1.1f - alphaWave),
+                radius = r.dp.toPx() * 0.4f,
                 center = Offset(w * nx, h * ny)
             )
         }
@@ -289,14 +317,9 @@ fun PivoAppRoot() {
     val context = LocalContext.current
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     val db = remember { runCatching { FirebaseFirestore.getInstance() }.getOrNull() }
-    val deviceId = remember {
-        runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
-        }.getOrDefault("unknown_device")
-    }
 
     var currentUser by remember { mutableStateOf<PivoUser?>(null) }
-    var isLoadingAuth by remember { mutableStateOf(true) }
+    var checkingAuth by remember { mutableStateOf(true) }
 
     LaunchedEffect(auth) {
         val fbUser = auth?.currentUser
@@ -312,36 +335,40 @@ fun PivoAppRoot() {
                         uid = fbUser.uid,
                         username = snap.getString("username") ?: (fbUser.email?.substringBefore("@") ?: "pivo_user"),
                         fullName = snap.getString("fullName") ?: "PIVO Creator",
-                        bio = snap.getString("bio") ?: "Your people, your moments. • Made in India 🇮🇳",
-                        website = snap.getString("website") ?: "andexmml-gif.github.io/Pivo-web/",
+                        bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India 🇮🇳",
+                        website = snap.getString("website") ?: "pivo.in",
                         avatarUrl = snap.getString("avatarUrl") ?: "",
                         coins = (snap.getLong("coins") ?: 25L).toInt(),
                         isVerified = snap.getBoolean("isVerified") ?: false,
                         isAdmin = snap.getBoolean("isAdmin") ?: false,
-                        deviceId = snap.getString("deviceId") ?: deviceId,
-                        dailyRewardedPosts = (snap.getLong("dailyRewardedPosts") ?: 0L).toInt(),
+                        isPrivate = snap.getBoolean("isPrivate") ?: false,
+                        spinDate = snap.getString("spinDate") ?: "",
+                        dailySpinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L).toInt(),
+                        lastUploadAt = snap.getLong("lastUploadAt") ?: 0L,
                         followersList = followers,
                         followingList = following
                     )
                 }
             }
         }
-        isLoadingAuth = false
+        checkingAuth = false
     }
 
-    if (isLoadingAuth) {
+    if (checkingAuth) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = NeonPurple)
+            CircularProgressIndicator(color = PivoViolet)
         }
     } else if (currentUser == null) {
         PivoAuthScreen(
             auth = auth,
             db = db,
-            deviceId = deviceId,
-            onAuthenticated = { currentUser = it }
+            onAuthenticated = {
+                currentUser = it
+                Toast.makeText(context, "Welcome to PIVO!", Toast.LENGTH_SHORT).show()
+            }
         )
     } else {
-        PivoMainExperience(
+        PivoMainShell(
             initialUser = currentUser!!,
             db = db,
             onSignOut = {
@@ -356,7 +383,6 @@ fun PivoAppRoot() {
 fun PivoAuthScreen(
     auth: FirebaseAuth?,
     db: FirebaseFirestore?,
-    deviceId: String,
     onAuthenticated: (PivoUser) -> Unit
 ) {
     val context = LocalContext.current
@@ -368,26 +394,15 @@ fun PivoAuthScreen(
     var loading by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(24.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            "PIVO",
-            fontSize = 44.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = NeonPurple
-        )
-        Text(
-            "Your people, your moments. • Made in India 🇮🇳",
-            color = TextMuted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(28.dp))
+        PivoLogoMark(sizeDp = 56)
+        Spacer(modifier = Modifier.height(10.dp))
+        Text("Pivo", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+        Text("A Next-Gen Social Platform", color = TextMuted, fontSize = 13.sp)
+        Spacer(modifier = Modifier.height(24.dp))
 
         if (isSignUp) {
             OutlinedTextField(
@@ -422,44 +437,69 @@ fun PivoAuthScreen(
             enabled = !loading && email.isNotBlank() && password.length >= 6,
             onClick = {
                 if (auth == null || db == null) {
-                    Toast.makeText(context, "Firebase not initialized", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Firebase not ready", Toast.LENGTH_SHORT).show()
                     return@Button
                 }
                 loading = true
                 scope.launch {
                     runCatching {
                         if (isSignUp) {
+                            val cleanUser = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
+                            if (cleanUser.length < 3) throw IllegalStateException("Username must be at least 3 chars")
+                            val isOwnerAdmin = cleanUser.contains("rahul") || email.lowercase().contains("rahul")
+                            if (PROTECTED_HANDLES.contains(cleanUser) && !isOwnerAdmin) {
+                                throw IllegalStateException("'$cleanUser' is a protected/premium username")
+                            }
                             val res = auth.createUserWithEmailAndPassword(email, password).await()
                             val uid = res.user!!.uid
-                            val cleanUser = username.ifBlank { email.substringBefore("@") }
-                            val isOwnerAdmin = cleanUser.contains("rahul") || email.contains("rahul")
-                            val newUser = PivoUser(
+                            val handleRef = db.collection("reserved_usernames").document(cleanUser)
+                            db.runTransaction { tx ->
+                                val hSnap = tx.get(handleRef)
+                                val existingOwner = hSnap.getString("ownerUid") ?: ""
+                                if (existingOwner.isNotBlank() && existingOwner != uid && !isOwnerAdmin) {
+                                    throw IllegalStateException("Username @$cleanUser is already taken or reserved")
+                                }
+                                tx.set(
+                                    handleRef,
+                                    mapOf(
+                                        "handle" to cleanUser,
+                                        "ownerUid" to uid,
+                                        "isReserved" to (cleanUser.length <= 4 || PROTECTED_HANDLES.contains(cleanUser)),
+                                        "updatedAt" to System.currentTimeMillis()
+                                    )
+                                )
+                            }.await()
+
+                            val u = PivoUser(
                                 uid = uid,
                                 username = cleanUser,
                                 fullName = cleanUser,
                                 coins = 25,
                                 isVerified = isOwnerAdmin,
                                 isAdmin = isOwnerAdmin,
-                                deviceId = deviceId
+                                spinDate = todayKey(),
+                                dailySpinsUsed = 0
                             )
                             db.collection("pivo_users").document(uid).set(
                                 mapOf(
                                     "uid" to uid,
                                     "username" to cleanUser,
                                     "fullName" to cleanUser,
-                                    "bio" to newUser.bio,
-                                    "website" to newUser.website,
+                                    "bio" to u.bio,
+                                    "website" to u.website,
                                     "avatarUrl" to "",
                                     "coins" to 25,
                                     "isVerified" to isOwnerAdmin,
                                     "isAdmin" to isOwnerAdmin,
-                                    "deviceId" to deviceId,
-                                    "dailyRewardedPosts" to 0,
+                                    "isPrivate" to false,
+                                    "spinDate" to todayKey(),
+                                    "dailySpinsUsed" to 0,
+                                    "lastUploadAt" to 0L,
                                     "followersList" to emptyList<String>(),
                                     "followingList" to emptyList<String>()
                                 )
                             ).await()
-                            onAuthenticated(newUser)
+                            onAuthenticated(u)
                         } else {
                             val res = auth.signInWithEmailAndPassword(email, password).await()
                             val uid = res.user!!.uid
@@ -473,35 +513,41 @@ fun PivoAuthScreen(
                                     uid = uid,
                                     username = snap.getString("username") ?: email.substringBefore("@"),
                                     fullName = snap.getString("fullName") ?: "PIVO User",
-                                    bio = snap.getString("bio") ?: "Your people, your moments. • Made in India 🇮🇳",
-                                    website = snap.getString("website") ?: "andexmml-gif.github.io/Pivo-web/",
+                                    bio = snap.getString("bio") ?: "Creator • Storyteller • Made in India 🇮🇳",
+                                    website = snap.getString("website") ?: "pivo.in",
                                     avatarUrl = snap.getString("avatarUrl") ?: "",
                                     coins = (snap.getLong("coins") ?: 25L).toInt(),
                                     isVerified = snap.getBoolean("isVerified") ?: false,
                                     isAdmin = snap.getBoolean("isAdmin") ?: false,
-                                    deviceId = deviceId,
-                                    dailyRewardedPosts = (snap.getLong("dailyRewardedPosts") ?: 0L).toInt(),
+                                    isPrivate = snap.getBoolean("isPrivate") ?: false,
+                                    spinDate = snap.getString("spinDate") ?: "",
+                                    dailySpinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L).toInt(),
+                                    lastUploadAt = snap.getLong("lastUploadAt") ?: 0L,
                                     followersList = followers,
                                     followingList = following
                                 )
                             )
                         }
                     }.onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "Auth failed", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, it.localizedMessage ?: "Auth error", Toast.LENGTH_LONG).show()
                     }
                     loading = false
                 }
             },
             modifier = Modifier.fillMaxWidth().height(50.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
+            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
         ) {
-            Text(if (loading) "Please wait..." else if (isSignUp) "Create PIVO Account" else "Login to PIVO", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                if (loading) "Please wait..." else if (isSignUp) "Sign Up" else "Log In",
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         TextButton(onClick = { isSignUp = !isSignUp }) {
             Text(
-                if (isSignUp) "Already have an account? Login" else "New to PIVO? Create Account",
+                if (isSignUp) "Have an account? Log In" else "Create new PIVO account",
                 color = ElectricBlue
             )
         }
@@ -510,32 +556,71 @@ fun PivoAuthScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PivoMainExperience(
+fun PivoMainShell(
     initialUser: PivoUser,
     db: FirebaseFirestore?,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf(initialUser) }
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showCreateScreen by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Search, 2: Camera/Create, 3: Reels, 4: Profile
     var showDmScreen by remember { mutableStateOf(false) }
-    var directChatPeer by remember { mutableStateOf<PivoUser?>(null) }
-    var activeStory by remember { mutableStateOf<PivoStory?>(null) }
-    var showAddStoryGallery by remember { mutableStateOf(false) }
-    var commentSheetPost by remember { mutableStateOf<PivoPost?>(null) }
-    var shareToDmPost by remember { mutableStateOf<PivoPost?>(null) }
-    var viewingProfileUser by remember { mutableStateOf<PivoUser?>(null) }
+    var showLiveStreamOverlay by remember { mutableStateOf(false) }
+    var showBroadcastChannel by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
+    var showWalletSpinDialog by remember { mutableStateOf(false) }
+    var showAdminDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showWalletDialog by remember { mutableStateOf(false) }
-    var showAdminDashboard by remember { mutableStateOf(false) }
-    var showMenuSheet by remember { mutableStateOf(false) }
+    var commentTargetPost by remember { mutableStateOf<PivoPost?>(null) }
+    var shareTargetPost by remember { mutableStateOf<PivoPost?>(null) }
+    var activeStory by remember { mutableStateOf<PivoStory?>(null) }
+    var viewingProfileUser by remember { mutableStateOf<PivoUser?>(null) }
+
+    // In-App Update state
+    var releaseInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    val currentVersionCode = remember {
+        runCatching {
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pInfo.longVersionCode.toInt() else @Suppress("DEPRECATION") pInfo.versionCode
+        }.getOrDefault(1)
+    }
 
     val posts = remember { mutableStateListOf<PivoPost>() }
     val stories = remember { mutableStateListOf<PivoStory>() }
-    val allRealUsers = remember { mutableStateListOf<PivoUser>() }
+    val allUsers = remember { mutableStateListOf<PivoUser>() }
     val userMap = remember { mutableStateMapOf<String, PivoUser>() }
+    val pendingVerificationReqs = remember { mutableStateListOf<VerificationReq>() }
 
+    // Check for In-App Update from Firestore app_config/latest_release
+    LaunchedEffect(db) {
+        if (db == null) return@LaunchedEffect
+        runCatching {
+            val relDoc = db.collection("app_config").document("latest_release").get().await()
+            if (relDoc.exists()) {
+                val info = AppReleaseInfo(
+                    latestVersionCode = (relDoc.getLong("latestVersionCode") ?: currentVersionCode.toLong()).toInt(),
+                    latestVersionName = relDoc.getString("latestVersionName") ?: "1.0",
+                    apkUrl = relDoc.getString("apkUrl") ?: "",
+                    releaseNotes = relDoc.getString("releaseNotes") ?: "",
+                    forceUpdate = relDoc.getBoolean("forceUpdate") ?: false
+                )
+                releaseInfo = info
+                if (info.latestVersionCode > currentVersionCode && info.apkUrl.startsWith("http")) {
+                    showUpdateDialog = true
+                }
+            }
+        }
+    }
+
+    // Real-time current user listener
     DisposableEffect(db, initialUser.uid) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").document(initialUser.uid)
@@ -555,7 +640,10 @@ fun PivoMainExperience(
                             coins = (snap.getLong("coins") ?: user.coins.toLong()).toInt(),
                             isVerified = snap.getBoolean("isVerified") ?: user.isVerified,
                             isAdmin = (snap.getBoolean("isAdmin") ?: false) || uname.contains("rahul"),
-                            dailyRewardedPosts = (snap.getLong("dailyRewardedPosts") ?: 0L).toInt(),
+                            isPrivate = snap.getBoolean("isPrivate") ?: user.isPrivate,
+                            spinDate = snap.getString("spinDate") ?: "",
+                            dailySpinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L).toInt(),
+                            lastUploadAt = snap.getLong("lastUploadAt") ?: 0L,
                             followersList = followers,
                             followingList = following
                         )
@@ -565,11 +653,12 @@ fun PivoMainExperience(
         }
     }
 
+    // All users listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_users").addSnapshotListener { snap, _ ->
                 if (snap != null) {
-                    allRealUsers.clear()
+                    allUsers.clear()
                     userMap.clear()
                     snap.documents.forEach { doc ->
                         @Suppress("UNCHECKED_CAST")
@@ -586,10 +675,11 @@ fun PivoMainExperience(
                             coins = (doc.getLong("coins") ?: 0L).toInt(),
                             isVerified = doc.getBoolean("isVerified") ?: false,
                             isAdmin = doc.getBoolean("isAdmin") ?: false,
+                            isPrivate = doc.getBoolean("isPrivate") ?: false,
                             followersList = followers,
                             followingList = following
                         )
-                        allRealUsers.add(u)
+                        allUsers.add(u)
                         userMap[u.uid] = u
                     }
                 }
@@ -598,6 +688,7 @@ fun PivoMainExperience(
         }
     }
 
+    // Posts & Reels listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_posts")
@@ -612,19 +703,22 @@ fun PivoMainExperience(
                                 @Suppress("UNCHECKED_CAST")
                                 val savedBy = (doc.get("savedBy") as? List<String>) ?: emptyList()
                                 val mUrl = doc.getString("mediaUrl") ?: ""
-                                val rawIsVideo = doc.getBoolean("isVideo") ?: false
-                                val rawIsReel = doc.getBoolean("isReel") ?: false
-                                val looksLikeVideoUrl = mUrl.contains("/video/") || mUrl.endsWith(".mp4") || mUrl.endsWith(".mov") || mUrl.endsWith(".webm")
+                                val rawVideo = doc.getBoolean("isVideo") ?: false
+                                val rawReel = doc.getBoolean("isReel") ?: false
+                                val looksVideo = mUrl.contains("/video/") || mUrl.endsWith(".mp4") || mUrl.endsWith(".mov")
                                 PivoPost(
                                     id = doc.id,
                                     authorUid = doc.getString("authorUid") ?: "",
                                     author = doc.getString("author") ?: "user",
                                     authorAvatar = doc.getString("authorAvatar") ?: "",
                                     isVerified = doc.getBoolean("isVerified") ?: false,
+                                    location = doc.getString("location") ?: "",
                                     caption = doc.getString("caption") ?: "",
                                     mediaUrl = mUrl,
-                                    isVideo = rawIsVideo || looksLikeVideoUrl,
-                                    isReel = rawIsReel || looksLikeVideoUrl,
+                                    filterName = doc.getString("filterName") ?: "Normal",
+                                    isVideo = rawVideo || looksVideo,
+                                    isReel = rawReel || looksVideo,
+                                    isRepost = doc.getBoolean("isRepost") ?: false,
                                     likedBy = likedBy,
                                     savedBy = savedBy,
                                     createdAt = doc.getLong("createdAt") ?: 0L
@@ -637,6 +731,7 @@ fun PivoMainExperience(
         }
     }
 
+    // Stories listener
     DisposableEffect(db) {
         if (db == null) onDispose { } else {
             val reg = db.collection("pivo_stories").addSnapshotListener { snap, _ ->
@@ -647,8 +742,6 @@ fun PivoMainExperience(
                         snap.documents.mapNotNull { doc ->
                             val exp = doc.getLong("expiresAt") ?: 0L
                             if (exp > now) {
-                                @Suppress("UNCHECKED_CAST")
-                                val viewedBy = (doc.get("viewedBy") as? List<String>) ?: emptyList()
                                 PivoStory(
                                     id = doc.id,
                                     authorUid = doc.getString("authorUid") ?: "",
@@ -656,7 +749,6 @@ fun PivoMainExperience(
                                     authorAvatar = doc.getString("authorAvatar") ?: "",
                                     mediaUrl = doc.getString("mediaUrl") ?: "",
                                     caption = doc.getString("caption") ?: "",
-                                    viewedBy = viewedBy,
                                     expiresAt = exp
                                 )
                             } else null
@@ -668,230 +760,175 @@ fun PivoMainExperience(
         }
     }
 
-    fun toggleFollowRealUser(targetUid: String) {
-        if (db == null || targetUid == user.uid) return
-        val isFollowing = user.followingList.contains(targetUid)
-        val myRef = db.collection("pivo_users").document(user.uid)
-        val targetRef = db.collection("pivo_users").document(targetUid)
-        if (isFollowing) {
-            myRef.update("followingList", FieldValue.arrayRemove(targetUid))
-            targetRef.update("followersList", FieldValue.arrayRemove(user.uid))
-        } else {
-            myRef.update("followingList", FieldValue.arrayUnion(targetUid))
-            targetRef.update("followersList", FieldValue.arrayUnion(user.uid))
-        }
-    }
-
-    if (showAdminDashboard) {
-        AdminControlSheet(
-            allUsers = allRealUsers,
-            posts = posts,
-            db = db,
-            onDismiss = { showAdminDashboard = false }
-        )
-    }
-
-    if (showMenuSheet) {
-        ModalBottomSheet(onDismissRequest = { showMenuSheet = false }, containerColor = CosmicSurface) {
-            Column(modifier = Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("PIVO Menu • Made in India 🇮🇳", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                TextButton(onClick = { showMenuSheet = false; showWalletDialog = true }) {
-                    Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldCoin)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Creator Wallet & Spin (${user.coins} Coins)", color = TextPrimary)
-                }
-                if (user.isAdmin) {
-                    TextButton(onClick = { showMenuSheet = false; showAdminDashboard = true }) {
-                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = ElectricBlue)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Owner Admin Panel (Verify / Manage Users)", color = ElectricBlue)
+    // Pending Blue Tick requests listener (for Admin)
+    DisposableEffect(db, user.isAdmin) {
+        if (db == null || !user.isAdmin) onDispose { } else {
+            val reg = db.collection("verification_requests")
+                .whereEqualTo("status", "pending")
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null) {
+                        pendingVerificationReqs.clear()
+                        pendingVerificationReqs.addAll(
+                            snap.documents.map { d ->
+                                VerificationReq(
+                                    id = d.id,
+                                    uid = d.getString("uid") ?: "",
+                                    username = d.getString("username") ?: "",
+                                    note = d.getString("note") ?: "",
+                                    status = d.getString("status") ?: "pending"
+                                )
+                            }
+                        )
                     }
                 }
-                TextButton(onClick = { showMenuSheet = false; showEditProfileDialog = true }) {
-                    Icon(Icons.Filled.Edit, contentDescription = null, tint = NeonPurple)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Edit Profile & Bio", color = TextPrimary)
-                }
-                TextButton(onClick = { showMenuSheet = false; onSignOut() }) {
-                    Icon(Icons.Filled.Logout, contentDescription = null, tint = CyberPink)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Log Out", color = CyberPink)
-                }
-            }
+            onDispose { reg.remove() }
         }
     }
 
-    if (showAddStoryGallery) {
-        val scope = rememberCoroutineScope()
-        InstagramGalleryBottomSheet(
-            title = "Add to Story",
-            onDismiss = { showAddStoryGallery = false },
-            onMediaSelected = { uri, isVideo ->
-                Toast.makeText(context, "Uploading Story...", Toast.LENGTH_SHORT).show()
-                scope.launch {
-                    val uploadedUrl = uploadPermanentMedia(context, uri, "pivo_stories")
-                    val finalThumb = if (isVideo && uploadedUrl.contains("/video/upload/")) {
-                        uploadedUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                    } else uploadedUrl
-
-                    db?.collection("pivo_stories")?.add(
-                        mapOf(
-                            "authorUid" to user.uid,
-                            "author" to user.username,
-                            "authorAvatar" to user.avatarUrl,
-                            "mediaUrl" to finalThumb,
-                            "caption" to "New moment on PIVO ✨",
-                            "viewedBy" to emptyList<String>(),
-                            "expiresAt" to (System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
-                        )
-                    )
-                    Toast.makeText(context, "Story Published!", Toast.LENGTH_SHORT).show()
+    if (showUpdateDialog && releaseInfo != null) {
+        val info = releaseInfo!!
+        AlertDialog(
+            onDismissRequest = { if (!info.forceUpdate) showUpdateDialog = false },
+            containerColor = CosmicCard,
+            title = { Text("PIVO Update Available (${info.latestVersionName})", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(info.releaseNotes.ifBlank { "New features and improvements are ready." }, color = TextMuted, fontSize = 13.sp)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        downloadAndInstallApk(context, info.apkUrl, "pivo_update_${info.latestVersionCode}.apk")
+                        if (!info.forceUpdate) showUpdateDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                ) {
+                    Text("Update Now", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                if (!info.forceUpdate) {
+                    TextButton(onClick = { showUpdateDialog = false }) { Text("Later", color = TextMuted) }
                 }
             }
         )
+    }
+
+    if (showSettingsScreen) {
+        PivoSettingsScreen(
+            user = user,
+            db = db,
+            currentVersionCode = currentVersionCode,
+            releaseInfo = releaseInfo,
+            onBack = { showSettingsScreen = false },
+            onOpenWallet = { showSettingsScreen = false; showWalletSpinDialog = true },
+            onOpenAdmin = { showSettingsScreen = false; showAdminDialog = true },
+            onSignOut = { showSettingsScreen = false; onSignOut() }
+        )
+        return
+    }
+
+    if (showBroadcastChannel) {
+        PivoBroadcastChannelScreen(
+            currentUser = user,
+            onBack = { showBroadcastChannel = false }
+        )
+        return
+    }
+
+    if (showLiveStreamOverlay) {
+        PivoLiveStreamScreen(
+            currentUser = user,
+            onClose = { showLiveStreamOverlay = false }
+        )
+        return
+    }
+
+    if (showDmScreen) {
+        MessagesHubScreen(
+            currentUser = user,
+            peers = allUsers.filter { it.uid != user.uid },
+            db = db,
+            onBack = { showDmScreen = false }
+        )
+        return
     }
 
     if (activeStory != null) {
         val st = activeStory!!
-        LaunchedEffect(st.id) {
-            db?.collection("pivo_stories")?.document(st.id)
-                ?.update("viewedBy", FieldValue.arrayUnion(user.uid))
-        }
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(VoidBlack)
-                .statusBarsPadding()
-                .clickable { activeStory = null }
+            modifier = Modifier.fillMaxSize().background(VoidBlack).statusBarsPadding().clickable { activeStory = null }
         ) {
             if (st.mediaUrl.startsWith("http")) {
-                AsyncImage(
-                    model = st.mediaUrl,
-                    contentDescription = "Story",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                AsyncImage(model = st.mediaUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .align(Alignment.TopCenter),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth().padding(16.dp).align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CosmicAvatar(name = st.author, avatarUrl = st.authorAvatar, sizeDp = 36)
+                    PivoAvatar(st.author, st.authorAvatar, 36)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("@${st.author}", color = Color.White, fontWeight = FontWeight.Bold)
                 }
                 IconButton(onClick = { activeStory = null }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                    Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White)
                 }
             }
-            if (st.caption.isNotBlank()) {
-                Text(
-                    st.caption,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(VoidBlack.copy(alpha = 0.65f))
-                        .padding(18.dp)
-                )
-            }
         }
-        return
-    }
-
-    if (showCreateScreen) {
-        CreatePostOrReelScreen(
-            currentUser = user,
-            db = db,
-            onClose = { showCreateScreen = false }
-        )
-        return
-    }
-
-    if (showDmScreen || directChatPeer != null) {
-        val peers = allRealUsers.filter { it.uid != user.uid }
-        DirectMessagesAndGroupsScreen(
-            currentUser = user,
-            realUsers = peers,
-            initialPeer = directChatPeer,
-            db = db,
-            onBack = {
-                showDmScreen = false
-                directChatPeer = null
-            }
-        )
         return
     }
 
     if (viewingProfileUser != null) {
         val target = userMap[viewingProfileUser!!.uid] ?: viewingProfileUser!!
-        val isFollowingTarget = user.followingList.contains(target.uid)
+        val isFollowing = user.followingList.contains(target.uid)
         val targetPosts = posts.filter { it.authorUid == target.uid }
-
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { viewingProfileUser = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                 }
-                Text(target.username, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(target.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 if (target.isVerified) {
-                    Spacer(modifier = Modifier.width(5.dp))
-                    VerifiedBadge(16)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    VerifiedTick(16)
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                CosmicAvatar(name = target.username, avatarUrl = target.avatarUrl, sizeDp = 80)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PivoAvatar(target.username, target.avatarUrl, 76)
                 Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    StatColumn("${targetPosts.size}", "posts") {}
-                    StatColumn("${target.followersList.size}", "followers") {}
-                    StatColumn("${target.followingList.size}", "following") {}
+                    ProfileStat("${targetPosts.size}", "Posts")
+                    ProfileStat("${target.followersList.size}", "Followers")
+                    ProfileStat("${target.followingList.size}", "Following")
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(target.fullName, color = TextPrimary, fontWeight = FontWeight.Bold)
-            if (target.bio.isNotBlank()) Text(target.bio, color = TextPrimary, fontSize = 13.sp)
-            if (target.website.isNotBlank()) Text("🔗 ${target.website}", color = ElectricBlue, fontSize = 12.sp)
-
+            Text(target.bio, color = TextMuted, fontSize = 13.sp)
             if (target.uid != user.uid) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { toggleFollowRealUser(target.uid) },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isFollowingTarget) CosmicCard else NeonPurple
-                        )
-                    ) {
-                        Text(
-                            if (isFollowingTarget) "Following" else "Follow",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            viewingProfileUser = null
-                            directChatPeer = target
-                        },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, ElectricBlue)
-                    ) {
-                        Text("Message", color = ElectricBlue, fontWeight = FontWeight.Bold)
-                    }
+                Button(
+                    onClick = {
+                        if (db != null) {
+                            val myRef = db.collection("pivo_users").document(user.uid)
+                            val theirRef = db.collection("pivo_users").document(target.uid)
+                            if (isFollowing) {
+                                myRef.update("followingList", FieldValue.arrayRemove(target.uid))
+                                theirRef.update("followersList", FieldValue.arrayRemove(user.uid))
+                            } else {
+                                myRef.update("followingList", FieldValue.arrayUnion(target.uid))
+                                theirRef.update("followersList", FieldValue.arrayUnion(user.uid))
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isFollowing) CosmicCard else PivoViolet)
+                ) {
+                    Text(if (isFollowing) "Following" else "Follow", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Posts & Reels (${targetPosts.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-
+            Spacer(modifier = Modifier.height(14.dp))
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -899,25 +936,15 @@ fun PivoMainExperience(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(targetPosts) { p ->
-                    val thumbUrl = if (p.isVideo && p.mediaUrl.contains("/video/upload/")) {
-                        p.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                    } else p.mediaUrl
+                    val thumb = thumbnailForPost(p)
                     Box(
-                        modifier = Modifier
-                            .height(115.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(CosmicCard.copy(alpha = 0.85f)),
+                        modifier = Modifier.height(115.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (thumbUrl.startsWith("http")) {
-                            AsyncImage(
-                                model = thumbUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                        if (thumb.startsWith("http")) {
+                            AsyncImage(model = thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
-                            Text(p.caption, color = TextPrimary, fontSize = 11.sp, maxLines = 4, modifier = Modifier.padding(8.dp))
+                            Text(p.caption, color = TextPrimary, fontSize = 11.sp, maxLines = 3, modifier = Modifier.padding(6.dp))
                         }
                     }
                 }
@@ -926,43 +953,31 @@ fun PivoMainExperience(
         return
     }
 
-    if (commentSheetPost != null) {
-        val targetPost = commentSheetPost!!
+    // Comments Sheet
+    if (commentTargetPost != null) {
+        val post = commentTargetPost!!
         val comments = remember { mutableStateListOf<PivoComment>() }
-        var commentInput by remember { mutableStateOf("") }
-
-        DisposableEffect(targetPost.id) {
+        var text by remember { mutableStateOf("") }
+        DisposableEffect(post.id) {
             if (db == null) onDispose { } else {
-                val reg = db.collection("pivo_posts").document(targetPost.id)
-                    .collection("comments")
+                val reg = db.collection("pivo_posts").document(post.id).collection("comments")
                     .orderBy("createdAt", Query.Direction.ASCENDING)
                     .addSnapshotListener { snap, _ ->
                         if (snap != null) {
                             comments.clear()
-                            comments.addAll(
-                                snap.documents.map {
-                                    PivoComment(
-                                        id = it.id,
-                                        author = it.getString("author") ?: "user",
-                                        text = it.getString("text") ?: "",
-                                        createdAt = it.getLong("createdAt") ?: 0L
-                                    )
-                                }
-                            )
+                            comments.addAll(snap.documents.map {
+                                PivoComment(it.id, it.getString("author") ?: "user", it.getString("text") ?: "", it.getLong("createdAt") ?: 0L)
+                            })
                         }
                     }
                 onDispose { reg.remove() }
             }
         }
-
-        ModalBottomSheet(onDismissRequest = { commentSheetPost = null }, containerColor = CosmicSurface) {
+        ModalBottomSheet(onDismissRequest = { commentTargetPost = null }, containerColor = CosmicSurface) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding().imePadding()) {
                 Text("Comments", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (comments.isEmpty()) {
-                        item { Text("No comments yet. Be the first!", color = TextMuted, fontSize = 13.sp) }
-                    }
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(comments) { c ->
                         Row {
                             Text("@${c.author}: ", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -970,208 +985,333 @@ fun PivoMainExperience(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = commentInput,
-                        onValueChange = { commentInput = it },
+                        value = text,
+                        onValueChange = { text = it },
                         placeholder = { Text("Add a comment...", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = {
-                        if (commentInput.isNotBlank()) {
-                            val txt = commentInput.trim()
-                            commentInput = ""
-                            db?.collection("pivo_posts")?.document(targetPost.id)
-                                ?.collection("comments")
-                                ?.add(
-                                    mapOf(
-                                        "author" to user.username,
-                                        "text" to txt,
-                                        "createdAt" to System.currentTimeMillis()
-                                    )
-                                )
+                        if (text.isNotBlank()) {
+                            val clean = text.trim()
+                            text = ""
+                            db?.collection("pivo_posts")?.document(post.id)?.collection("comments")
+                                ?.add(mapOf("author" to user.username, "text" to clean, "createdAt" to System.currentTimeMillis()))
                         }
                     }) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post Comment", tint = CyberPink)
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = PivoMagenta)
                     }
                 }
             }
         }
     }
 
-    if (shareToDmPost != null) {
-        val postToShare = shareToDmPost!!
-        val friends = allRealUsers.filter { it.uid != user.uid }
-        ModalBottomSheet(onDismissRequest = { shareToDmPost = null }, containerColor = CosmicSurface) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding()) {
-                Text("Share Reel / Post", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Spacer(modifier = Modifier.height(12.dp))
-
+    // Share / Repost / Story Sheet
+    if (shareTargetPost != null) {
+        val post = shareTargetPost!!
+        ModalBottomSheet(onDismissRequest = { shareTargetPost = null }, containerColor = CosmicSurface) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Share to", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Button(
                     onClick = {
-                        val storyThumb = if (postToShare.isVideo && postToShare.mediaUrl.contains("/video/upload/")) {
-                            postToShare.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                        } else postToShare.mediaUrl
-
                         db?.collection("pivo_stories")?.add(
                             mapOf(
                                 "authorUid" to user.uid,
                                 "author" to user.username,
                                 "authorAvatar" to user.avatarUrl,
-                                "mediaUrl" to storyThumb,
-                                "caption" to "Shared @${postToShare.author}'s Reel: ${postToShare.caption}",
-                                "viewedBy" to emptyList<String>(),
-                                "expiresAt" to (System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
+                                "mediaUrl" to thumbnailForPost(post),
+                                "caption" to "Shared @${post.author}",
+                                "expiresAt" to (System.currentTimeMillis() + 24L * 3600L * 1000L)
                             )
                         )
-                        Toast.makeText(context, "Added to your 24h PIVO Story! ✨", Toast.LENGTH_SHORT).show()
-                        shareToDmPost = null
+                        Toast.makeText(context, "Added to PIVO Story", Toast.LENGTH_SHORT).show()
+                        shareTargetPost = null
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
+                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
                 ) {
-                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add to Your PIVO Story ✨", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Add to Your Story", color = Color.White, fontWeight = FontWeight.Bold)
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
                 Button(
                     onClick = {
-                        val shareText = buildString {
-                            append("Watch @${postToShare.author} on PIVO 🚀\n")
-                            if (postToShare.caption.isNotBlank()) append("${postToShare.caption}\n")
-                            if (postToShare.mediaUrl.startsWith("http")) append(postToShare.mediaUrl)
-                        }
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        db?.collection("pivo_posts")?.add(
+                            mapOf(
+                                "authorUid" to user.uid,
+                                "author" to user.username,
+                                "authorAvatar" to user.avatarUrl,
+                                "isVerified" to user.isVerified,
+                                "location" to post.location,
+                                "caption" to "Reposted @${post.author}: ${post.caption}".trim(),
+                                "mediaUrl" to post.mediaUrl,
+                                "filterName" to post.filterName,
+                                "isVideo" to post.isVideo,
+                                "isReel" to post.isReel,
+                                "isRepost" to true,
+                                "likedBy" to emptyList<String>(),
+                                "savedBy" to emptyList<String>(),
+                                "createdAt" to System.currentTimeMillis()
+                            )
+                        )
+                        Toast.makeText(context, "Reposted to Feed", Toast.LENGTH_SHORT).show()
+                        shareTargetPost = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
+                ) {
+                    Text("Repost to Feed", color = TextPrimary, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
+                            putExtra(Intent.EXTRA_TEXT, "Check this on PIVO (@${post.author}): ${post.caption} ${post.mediaUrl}".trim())
                         }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share via WhatsApp or other apps"))
-                        shareToDmPost = null
+                        context.startActivity(Intent.createChooser(intent, "Share via"))
+                        shareTargetPost = null
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
                 ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, tint = VoidBlack)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Share to WhatsApp & Other Apps 📲", color = VoidBlack, fontWeight = FontWeight.ExtraBold)
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Text("Send in PIVO DM:", color = TextMuted, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                if (friends.isEmpty()) {
-                    Text("No other users on PIVO yet.", color = TextMuted, fontSize = 12.sp)
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(friends) { peer ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CosmicAvatar(name = peer.username, avatarUrl = peer.avatarUrl, sizeDp = 36)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(peer.username, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                }
-                                Button(
-                                    onClick = {
-                                        val roomId = listOf(user.uid, peer.uid).sorted().joinToString("_")
-                                        db?.collection("pivo_chats")?.document(roomId)
-                                            ?.collection("messages")
-                                            ?.add(
-                                                mapOf(
-                                                    "sender" to user.username,
-                                                    "text" to "Shared @${postToShare.author}'s reel: ${postToShare.caption}",
-                                                    "mediaUrl" to postToShare.mediaUrl,
-                                                    "mediaType" to if (postToShare.isVideo) "video" else "image",
-                                                    "isSticker" to false,
-                                                    "liked" to false,
-                                                    "timestamp" to System.currentTimeMillis()
-                                                )
-                                            )
-                                        Toast.makeText(context, "Sent to @${peer.username}!", Toast.LENGTH_SHORT).show()
-                                        shareToDmPost = null
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                                ) {
-                                    Text("Send", color = VoidBlack, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
+                    Text("Share Outside / WhatsApp", color = VoidBlack, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
     }
 
-    if (showEditProfileDialog) {
-        var editFullName by remember { mutableStateOf(user.fullName) }
-        var editBio by remember { mutableStateOf(user.bio) }
-        var editWebsite by remember { mutableStateOf(user.website) }
-        AlertDialog(
-            onDismissRequest = { showEditProfileDialog = false },
-            containerColor = CosmicCard,
-            title = { Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editFullName, onValueChange = { editFullName = it }, label = { Text("Name") })
-                    OutlinedTextField(value = editBio, onValueChange = { editBio = it }, label = { Text("Bio") })
-                    OutlinedTextField(value = editWebsite, onValueChange = { editWebsite = it }, label = { Text("Website") })
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        db?.collection("pivo_users")?.document(user.uid)?.set(
-                            mapOf(
-                                "fullName" to editFullName,
-                                "bio" to editBio,
-                                "website" to editWebsite
-                            ),
-                            SetOptions.merge()
-                        )
-                        showEditProfileDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
-                ) {
-                    Text("Save", color = Color.White)
-                }
-            }
-        )
-    }
+    // Anti-Spam Spin & Wallet Dialog (Max 2 spins/day; 25-50 coins most frequent)
+    if (showWalletSpinDialog) {
+        val today = todayKey()
+        val spinsToday = if (user.spinDate == today) user.dailySpinsUsed else 0
+        val spinsLeft = (2 - spinsToday).coerceAtLeast(0)
+        var spinning by remember { mutableStateOf(false) }
 
-    if (showWalletDialog) {
         AlertDialog(
-            onDismissRequest = { showWalletDialog = false },
+            onDismissRequest = { if (!spinning) showWalletSpinDialog = false },
             containerColor = CosmicCard,
-            title = { Text("🪙 PIVO Creator Wallet", color = GoldCoin, fontWeight = FontWeight.Bold) },
+            title = { Text("Pivo Coins & Spin (Max 2/day)", color = GoldCoin, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Current Balance: ${user.coins} Coins (₹${user.coins / 10})", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("• Har Post/Reel publish karne par +25 Coins milte hain.\n• 100 Coins = ₹10 UPI Withdrawal.", color = TextMuted, fontSize = 12.sp)
+                    Text("Balance: ${user.coins} Coins", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("• Reel Upload: +75 Coins\n• Post Upload: +25 Coins\n• Daily Spin Limit: 2 spins/day (25–50 coins most common)", color = TextMuted, fontSize = 12.sp)
+                    Text("Spins left today: $spinsLeft / 2", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Button(
+                        enabled = !spinning && spinsLeft > 0,
                         onClick = {
-                            val bonus = listOf(10, 15, 25, 50).random()
-                            db?.collection("pivo_users")?.document(user.uid)
-                                ?.update("coins", FieldValue.increment(bonus.toLong()))
-                            Toast.makeText(context, "🎉 Spin Won +$bonus Coins!", Toast.LENGTH_SHORT).show()
+                            if (db == null) return@Button
+                            spinning = true
+                            scope.launch {
+                                delay(650)
+                                val weightedPool = listOf(25, 30, 35, 40, 45, 50, 25, 30, 40, 50, 15, 75)
+                                val wonCoins = weightedPool.random()
+                                val userRef = db.collection("pivo_users").document(user.uid)
+                                runCatching {
+                                    db.runTransaction { tx ->
+                                        val snap = tx.get(userRef)
+                                        val sDate = snap.getString("spinDate") ?: ""
+                                        val used = if (sDate == today) (snap.getLong("dailySpinsUsed") ?: 0L).toInt() else 0
+                                        if (used >= 2) throw IllegalStateException("Daily spin limit reached")
+                                        tx.update(
+                                            userRef,
+                                            mapOf(
+                                                "coins" to FieldValue.increment(wonCoins.toLong()),
+                                                "spinDate" to today,
+                                                "dailySpinsUsed" to (used + 1)
+                                            )
+                                        )
+                                    }.await()
+                                    Toast.makeText(context, "Won +$wonCoins PIVO Coins!", Toast.LENGTH_SHORT).show()
+                                }.onFailure {
+                                    Toast.makeText(context, it.localizedMessage ?: "Spin error", Toast.LENGTH_SHORT).show()
+                                }
+                                spinning = false
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
                     ) {
-                        Text("🎰 Spin & Win Free Coins", color = VoidBlack, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            if (spinning) "Spinning..." else if (spinsLeft > 0) "Spin Wheel ($spinsLeft left)" else "Daily Limit Reached",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showWalletDialog = false }) { Text("Close", color = TextPrimary) }
+                TextButton(onClick = { if (!spinning) showWalletSpinDialog = false }) { Text("Done", color = TextPrimary) }
+            }
+        )
+    }
+
+    // Edit Profile + Premium Username Lock
+    if (showEditProfileDialog) {
+        var name by remember { mutableStateOf(user.fullName) }
+        var handleInput by remember { mutableStateOf(user.username) }
+        var bio by remember { mutableStateOf(user.bio) }
+        var website by remember { mutableStateOf(user.website) }
+        var savingProfile by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!savingProfile) showEditProfileDialog = false },
+            containerColor = CosmicCard,
+            title = { Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(
+                        value = handleInput,
+                        onValueChange = { handleInput = it.trim().lowercase() },
+                        label = { Text("Username") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") })
+                    OutlinedTextField(value = website, onValueChange = { website = it }, label = { Text("Website") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !savingProfile,
+                    onClick = {
+                        if (db == null) return@Button
+                        savingProfile = true
+                        scope.launch {
+                            runCatching {
+                                val cleanHandle = handleInput.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
+                                if (cleanHandle.length < 3) throw IllegalStateException("Username must be at least 3 characters")
+                                if (PROTECTED_HANDLES.contains(cleanHandle) && !user.isAdmin) {
+                                    throw IllegalStateException("'$cleanHandle' is a protected/premium username")
+                                }
+                                if (cleanHandle != user.username) {
+                                    val handleRef = db.collection("reserved_usernames").document(cleanHandle)
+                                    db.runTransaction { tx ->
+                                        val hSnap = tx.get(handleRef)
+                                        val existingOwner = hSnap.getString("ownerUid") ?: ""
+                                        if (existingOwner.isNotBlank() && existingOwner != user.uid && !user.isAdmin) {
+                                            throw IllegalStateException("Username @$cleanHandle is already taken or reserved")
+                                        }
+                                        tx.set(
+                                            handleRef,
+                                            mapOf(
+                                                "handle" to cleanHandle,
+                                                "ownerUid" to user.uid,
+                                                "isReserved" to (cleanHandle.length <= 4 || PROTECTED_HANDLES.contains(cleanHandle)),
+                                                "updatedAt" to System.currentTimeMillis()
+                                            )
+                                        )
+                                    }.await()
+                                }
+                                db.collection("pivo_users").document(user.uid).set(
+                                    mapOf(
+                                        "username" to cleanHandle,
+                                        "fullName" to name,
+                                        "bio" to bio,
+                                        "website" to website
+                                    ),
+                                    SetOptions.merge()
+                                ).await()
+                                Toast.makeText(context, "Profile updated", Toast.LENGTH_SHORT).show()
+                                showEditProfileDialog = false
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "Update failed", Toast.LENGTH_LONG).show()
+                            }
+                            savingProfile = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                ) { Text(if (savingProfile) "Saving..." else "Save", color = Color.White) }
+            }
+        )
+    }
+
+    // Admin Panel (Blue Tick Approval + Verify Users + Reserve Handles)
+    if (showAdminDialog && user.isAdmin) {
+        var reserveHandle by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAdminDialog = false },
+            containerColor = CosmicCard,
+            title = { Text("Admin Controls", color = GoldCoin, fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        Text("Reserve Premium Username", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = reserveHandle,
+                                onValueChange = { reserveHandle = it.trim().lowercase() },
+                                placeholder = { Text("handle...", color = TextMuted) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val h = reserveHandle.replace(Regex("[^a-z0-9._]"), "")
+                                    if (h.length >= 3 && db != null) {
+                                        db.collection("reserved_usernames").document(h).set(
+                                            mapOf("handle" to h, "ownerUid" to user.uid, "isReserved" to true, "updatedAt" to System.currentTimeMillis())
+                                        )
+                                        reserveHandle = ""
+                                        Toast.makeText(context, "Reserved @$h", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldCoin)
+                            ) { Text("Lock", color = VoidBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+
+                    if (pendingVerificationReqs.isNotEmpty()) {
+                        item {
+                            Text("Blue Tick Requests (${pendingVerificationReqs.size})", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        items(pendingVerificationReqs) { req ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(CosmicSurface, RoundedCornerShape(10.dp)).padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("@${req.username}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    if (req.note.isNotBlank()) Text(req.note, color = TextMuted, fontSize = 11.sp)
+                                }
+                                Row {
+                                    TextButton(onClick = {
+                                        if (req.uid.isNotBlank()) {
+                                            db?.collection("pivo_users")?.document(req.uid)?.set(mapOf("isVerified" to true), SetOptions.merge())
+                                        }
+                                        db?.collection("verification_requests")?.document(req.id)?.update("status", "approved")
+                                    }) { Text("Approve", color = ElectricBlue, fontSize = 11.sp) }
+                                    TextButton(onClick = {
+                                        db?.collection("verification_requests")?.document(req.id)?.update("status", "rejected")
+                                    }) { Text("Reject", color = PivoMagenta, fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Text("Users (${allUsers.size})", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    items(allUsers) { u ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().background(CosmicSurface, RoundedCornerShape(10.dp)).padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("@${u.username} (${u.coins})", color = TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                db?.collection("pivo_users")?.document(u.uid)?.update("isVerified", !u.isVerified)
+                            }) {
+                                Text(if (u.isVerified) "Unverify" else "Verify ✓", color = ElectricBlue, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAdminDialog = false }) { Text("Close", color = TextPrimary) }
             }
         )
     }
@@ -1179,7 +1319,7 @@ fun PivoMainExperience(
     Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
-            NavigationBar(containerColor = CosmicSurface.copy(alpha = 0.94f)) {
+            NavigationBar(containerColor = CosmicSurface.copy(alpha = 0.96f)) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
@@ -1191,11 +1331,11 @@ fun PivoMainExperience(
                     icon = { Icon(Icons.Filled.Search, contentDescription = "Explore") }
                 )
                 NavigationBarItem(
-                    selected = false,
-                    onClick = { showCreateScreen = true },
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
                     icon = {
                         Box(
-                            modifier = Modifier.size(40.dp).clip(CircleShape).background(CosmicGradient),
+                            modifier = Modifier.size(38.dp).clip(CircleShape).background(PivoBrandGradient),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Create", tint = Color.White)
@@ -1210,189 +1350,142 @@ fun PivoMainExperience(
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
-                    icon = { CosmicAvatar(name = user.username, avatarUrl = user.avatarUrl, sizeDp = 26) }
+                    icon = { PivoAvatar(user.username, user.avatarUrl, 26) }
                 )
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                0 -> HomeFeedScreen(
-                    currentUser = user,
+                0 -> PivoHomeScreen(
+                    user = user,
                     userMap = userMap,
                     stories = stories,
                     posts = posts,
-                    onAddStory = { showAddStoryGallery = true },
-                    onOpenStory = { activeStory = it },
                     onOpenDm = { showDmScreen = true },
-                    onToggleLike = { post ->
-                        val ref = db?.collection("pivo_posts")?.document(post.id)
-                        if (post.likedBy.contains(user.uid)) {
-                            ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
-                        } else {
-                            ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
-                        }
+                    onOpenBroadcast = { showBroadcastChannel = true },
+                    onOpenStory = { activeStory = it },
+                    onAddStoryTab = { selectedTab = 2 },
+                    onToggleLike = { p ->
+                        val ref = db?.collection("pivo_posts")?.document(p.id)
+                        if (p.likedBy.contains(user.uid)) ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
+                        else ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
                     },
-                    onOpenComments = { commentSheetPost = it },
-                    onSharePost = { shareToDmPost = it },
-                    onOpenUserProfile = { viewingProfileUser = it }
+                    onToggleSave = { p ->
+                        val ref = db?.collection("pivo_posts")?.document(p.id)
+                        if (p.savedBy.contains(user.uid)) ref?.update("savedBy", FieldValue.arrayRemove(user.uid))
+                        else ref?.update("savedBy", FieldValue.arrayUnion(user.uid))
+                    },
+                    onOpenComments = { commentTargetPost = it },
+                    onShare = { shareTargetPost = it },
+                    onOpenProfile = { viewingProfileUser = it }
                 )
-                1 -> ExploreSearchScreen(
-                    allUsers = allRealUsers,
+                1 -> PivoExploreScreen(
+                    users = allUsers,
                     posts = posts,
-                    onOpenUserProfile = { viewingProfileUser = it }
+                    onOpenProfile = { viewingProfileUser = it }
                 )
-                3 -> {
-                    val dedicatedReels = posts.filter { it.isReel || it.isVideo }
-                    ReelsScreen(
-                        currentUser = user,
-                        userMap = userMap,
-                        reels = if (dedicatedReels.isNotEmpty()) dedicatedReels else posts.filter { it.mediaUrl.isNotBlank() },
-                        onToggleLike = { reel ->
-                            val ref = db?.collection("pivo_posts")?.document(reel.id)
-                            if (reel.likedBy.contains(user.uid)) {
-                                ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
-                            } else {
-                                ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
-                            }
-                        },
-                        onOpenComments = { commentSheetPost = it },
-                        onShareReel = { shareToDmPost = it },
-                        onOpenUserProfile = { viewingProfileUser = it }
-                    )
-                }
-                4 -> ProfileScreen(
+                2 -> PivoCameraStudioScreen(
+                    currentUser = user,
+                    db = db,
+                    onOpenLive = { showLiveStreamOverlay = true },
+                    onPublished = { selectedTab = 0 }
+                )
+                3 -> PivoReelsScreen(
+                    user = user,
+                    userMap = userMap,
+                    reels = posts.filter { it.isReel || it.isVideo },
+                    onToggleLike = { r ->
+                        val ref = db?.collection("pivo_posts")?.document(r.id)
+                        if (r.likedBy.contains(user.uid)) ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
+                        else ref?.update("likedBy", FieldValue.arrayUnion(user.uid))
+                    },
+                    onOpenComments = { commentTargetPost = it },
+                    onShare = { shareTargetPost = it },
+                    onOpenProfile = { viewingProfileUser = it }
+                )
+                4 -> PivoProfileScreen(
                     user = user,
                     myPosts = posts.filter { it.authorUid == user.uid },
                     savedPosts = posts.filter { it.savedBy.contains(user.uid) },
                     db = db,
                     onEditProfile = { showEditProfileDialog = true },
-                    onOpenAdmin = { showAdminDashboard = true },
-                    onOpenWallet = { showWalletDialog = true },
-                    onOpenMenu = { showMenuSheet = true }
+                    onOpenWalletSpin = { showWalletSpinDialog = true },
+                    onOpenSettings = { showSettingsScreen = true }
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminControlSheet(
-    allUsers: List<PivoUser>,
-    posts: List<PivoPost>,
-    db: FirebaseFirestore?,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = CosmicSurface) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding()) {
-            Text("👑 PIVO Owner Admin Panel", color = GoldCoin, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-            Spacer(modifier = Modifier.height(10.dp))
-            Text("Manage Users (${allUsers.size}):", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(allUsers) { u ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CosmicCard).padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(u.username, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                if (u.isVerified) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    VerifiedBadge(14)
-                                }
-                            }
-                            Text("🪙 ${u.coins} Coins", color = GoldCoin, fontSize = 11.sp)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = {
-                                    db?.collection("pivo_users")?.document(u.uid)?.update("isVerified", !u.isVerified)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                            ) {
-                                Text(if (u.isVerified) "Unverify" else "Verify ✓", color = VoidBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Button(
-                                onClick = {
-                                    db?.collection("pivo_users")?.document(u.uid)?.update("coins", FieldValue.increment(100L))
-                                    Toast.makeText(context, "+100 Coins sent to @${u.username}", Toast.LENGTH_SHORT).show()
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = GoldCoin)
-                            ) {
-                                Text("+100 🪙", color = VoidBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-            if (posts.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Cleanup Posts (${posts.size}):", color = CyberPink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                LazyColumn(modifier = Modifier.heightIn(max = 140.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(posts) { p ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().background(CosmicCard, RoundedCornerShape(10.dp)).padding(8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("@${p.author}: ${p.caption.ifBlank { "[Media]" }}", color = TextPrimary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { db?.collection("pivo_posts")?.document(p.id)?.delete() }) {
-                                Text("Delete", color = CyberPink, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun HomeFeedScreen(
-    currentUser: PivoUser,
+fun PivoHomeScreen(
+    user: PivoUser,
     userMap: Map<String, PivoUser>,
     stories: List<PivoStory>,
     posts: List<PivoPost>,
-    onAddStory: () -> Unit,
-    onOpenStory: (PivoStory) -> Unit,
     onOpenDm: () -> Unit,
+    onOpenBroadcast: () -> Unit,
+    onOpenStory: (PivoStory) -> Unit,
+    onAddStoryTab: () -> Unit,
     onToggleLike: (PivoPost) -> Unit,
+    onToggleSave: (PivoPost) -> Unit,
     onOpenComments: (PivoPost) -> Unit,
-    onSharePost: (PivoPost) -> Unit,
-    onOpenUserProfile: (PivoUser) -> Unit
+    onShare: (PivoPost) -> Unit,
+    onOpenProfile: (PivoUser) -> Unit
 ) {
+    var feedMode by remember { mutableStateOf("Recommended") }
+    val displayedPosts = remember(posts, feedMode, user.followingList) {
+        if (feedMode == "Following") {
+            posts.filter { user.followingList.contains(it.authorUid) || it.authorUid == user.uid }
+        } else posts
+    }
+
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("PIVO", color = NeonPurple, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
             Row(verticalAlignment = Alignment.CenterVertically) {
+                PivoLogoMark(sizeDp = 28)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Pivo", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
+                    color = CosmicCard,
                     shape = CircleShape,
-                    color = CosmicCard.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.5f))
+                    border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.45f))
                 ) {
                     Text(
-                        "🪙 ${currentUser.coins}",
+                        "${user.coins} Coins",
                         color = GoldCoin,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(onClick = onOpenBroadcast) {
+                    Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast", tint = ElectricBlue)
+                }
                 IconButton(onClick = onOpenDm) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Messages", tint = ElectricBlue)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Messages", tint = TextPrimary)
                 }
             }
+        }
+
+        Row(modifier = Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = feedMode == "Recommended",
+                onClick = { feedMode = "Recommended" },
+                label = { Text("For You", fontSize = 12.sp) }
+            )
+            FilterChip(
+                selected = feedMode == "Following",
+                onClick = { feedMode = "Following" },
+                label = { Text("Following", fontSize = 12.sp) }
+            )
         }
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -1402,35 +1495,26 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onAddStory() }
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onAddStoryTab() }) {
                             Box(contentAlignment = Alignment.BottomEnd) {
-                                CosmicAvatar(name = currentUser.username, avatarUrl = currentUser.avatarUrl, sizeDp = 62)
+                                PivoAvatar(user.username, user.avatarUrl, 58)
                                 Box(
-                                    modifier = Modifier.size(20.dp).clip(CircleShape).background(ElectricBlue),
+                                    modifier = Modifier.size(20.dp).clip(CircleShape).background(PivoViolet),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, tint = VoidBlack, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("Your Story", color = TextMuted, fontSize = 11.sp)
+                            Text("Your story", color = TextMuted, fontSize = 11.sp)
                         }
                     }
                     items(stories) { st ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onOpenStory(st) }
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenStory(st) }) {
                             Box(
-                                modifier = Modifier
-                                    .size(66.dp)
-                                    .border(2.dp, CosmicGradient, CircleShape)
-                                    .padding(3.dp)
+                                modifier = Modifier.size(62.dp).border(2.dp, PivoStoryRingGradient, CircleShape).padding(3.dp)
                             ) {
-                                CosmicAvatar(name = st.author, avatarUrl = st.authorAvatar, sizeDp = 58)
+                                PivoAvatar(st.author, st.authorAvatar, 54)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(st.author, color = TextPrimary, fontSize = 11.sp, maxLines = 1)
@@ -1439,98 +1523,93 @@ fun HomeFeedScreen(
                 }
             }
 
-            items(posts) { post ->
-                val liveAuthor = userMap[post.authorUid]
-                val resolvedAvatar = liveAuthor?.avatarUrl ?: post.authorAvatar
-                val resolvedVerified = liveAuthor?.isVerified ?: post.isVerified
-                val isLiked = post.likedBy.contains(currentUser.uid)
+            items(displayedPosts) { post ->
+                val authorObj = userMap[post.authorUid]
+                val avatar = authorObj?.avatarUrl ?: post.authorAvatar
+                val verified = authorObj?.isVerified ?: post.isVerified
+                val isLiked = post.likedBy.contains(user.uid)
+                val isSaved = post.savedBy.contains(user.uid)
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
-                        .background(CosmicCard.copy(alpha = 0.65f))
+                        .background(CosmicCard.copy(alpha = 0.72f))
                         .padding(12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable {
-                            onOpenUserProfile(
-                                liveAuthor ?: PivoUser(
-                                    uid = post.authorUid,
-                                    username = post.author,
-                                    fullName = post.author,
-                                    avatarUrl = resolvedAvatar,
-                                    isVerified = resolvedVerified
-                                )
+                            onOpenProfile(
+                                authorObj ?: PivoUser(uid = post.authorUid, username = post.author, fullName = post.author, avatarUrl = avatar, isVerified = verified)
                             )
                         }
                     ) {
-                        CosmicAvatar(name = post.author, avatarUrl = resolvedAvatar, sizeDp = 36)
+                        PivoAvatar(post.author, avatar, 36)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (resolvedVerified) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            VerifiedBadge(14)
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                if (verified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedTick(14)
+                                }
+                                if (post.isRepost) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("• Repost", color = ElectricBlue, fontSize = 11.sp)
+                                }
+                            }
+                            if (post.location.isNotBlank()) {
+                                Text(post.location, color = TextMuted, fontSize = 11.sp)
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
-
-                    val displayThumb = if (post.isVideo && post.mediaUrl.contains("/video/upload/")) {
-                        post.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                    } else post.mediaUrl
-
-                    if (displayThumb.startsWith("http")) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(310.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(VoidBlack),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = displayThumb,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (post.isVideo || post.isReel) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .background(VoidBlack.copy(alpha = 0.65f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(30.dp))
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
+                    val thumb = thumbnailForPost(post)
+                    if (thumb.startsWith("http")) {
+                        AsyncImage(
+                            model = thumb,
+                            contentDescription = null,
+                            colorFilter = filterMatrixFor(post.filterName),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onToggleLike(post) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onToggleLike(post) }) {
+                                Icon(
+                                    if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) PivoMagenta else TextPrimary
+                                )
+                            }
+                            Text("${post.likedBy.size}", color = TextPrimary, fontSize = 13.sp)
+                            IconButton(onClick = { onOpenComments(post) }) {
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = TextPrimary)
+                            }
+                            IconButton(onClick = { onShare(post) }) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share", tint = TextPrimary)
+                            }
+                        }
+                        IconButton(onClick = { onToggleSave(post) }) {
                             Icon(
-                                if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Like",
-                                tint = if (isLiked) CyberPink else TextPrimary
+                                if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "Bookmark",
+                                tint = if (isSaved) GoldCoin else TextPrimary
                             )
-                        }
-                        Text("${post.likedBy.size}", color = TextPrimary, fontSize = 13.sp)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        IconButton(onClick = { onOpenComments(post) }) {
-                            Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = TextPrimary)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        IconButton(onClick = { onSharePost(post) }) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share", tint = ElectricBlue)
                         }
                     }
 
                     if (post.caption.isNotBlank()) {
-                        Text(post.caption, color = TextPrimary, fontSize = 13.sp)
+                        Text("${post.author}  ${post.caption}", color = TextPrimary, fontSize = 13.sp)
                     }
                 }
             }
@@ -1539,166 +1618,69 @@ fun HomeFeedScreen(
 }
 
 @Composable
-fun ReelsScreen(
-    currentUser: PivoUser,
-    userMap: Map<String, PivoUser>,
-    reels: List<PivoPost>,
-    onToggleLike: (PivoPost) -> Unit,
-    onOpenComments: (PivoPost) -> Unit,
-    onShareReel: (PivoPost) -> Unit,
-    onOpenUserProfile: (PivoUser) -> Unit
-) {
-    if (reels.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No Reels yet. Tap + to create your first Reel!", color = TextMuted)
-        }
-        return
-    }
-
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(reels) { reel ->
-            val liveAuthor = userMap[reel.authorUid]
-            val resolvedAvatar = liveAuthor?.avatarUrl ?: reel.authorAvatar
-            val resolvedVerified = liveAuthor?.isVerified ?: reel.isVerified
-            val isLiked = reel.likedBy.contains(currentUser.uid)
-
-            Box(
-                modifier = Modifier
-                    .fillParentMaxSize()
-                    .background(VoidBlack)
-            ) {
-                if (reel.mediaUrl.startsWith("http") && reel.isVideo) {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setVideoURI(Uri.parse(reel.mediaUrl))
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (reel.mediaUrl.startsWith("http")) {
-                    AsyncImage(
-                        model = reel.mediaUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                        .fillMaxWidth(0.78f)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable {
-                            val authorProfile = liveAuthor ?: PivoUser(
-                                uid = reel.authorUid,
-                                username = reel.author,
-                                fullName = reel.author,
-                                avatarUrl = resolvedAvatar,
-                                isVerified = resolvedVerified
-                            )
-                            onOpenUserProfile(authorProfile)
-                        }
-                    ) {
-                        CosmicAvatar(name = reel.author, avatarUrl = resolvedAvatar, sizeDp = 36)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("@${reel.author}", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        if (resolvedVerified) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            VerifiedBadge(14)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(reel.caption, color = Color.White, fontSize = 13.sp, maxLines = 3)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = { onToggleLike(reel) }) {
-                            Icon(
-                                if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Like",
-                                tint = if (isLiked) CyberPink else Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Text("${reel.likedBy.size}", color = Color.White, fontSize = 12.sp)
-                    }
-
-                    IconButton(onClick = { onOpenComments(reel) }) {
-                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(28.dp))
-                    }
-
-                    IconButton(onClick = { onShareReel(reel) }) {
-                        Icon(Icons.Filled.Share, contentDescription = "Share Reel", tint = ElectricBlue, modifier = Modifier.size(28.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ExploreSearchScreen(
-    allUsers: List<PivoUser>,
+fun PivoExploreScreen(
+    users: List<PivoUser>,
     posts: List<PivoPost>,
-    onOpenUserProfile: (PivoUser) -> Unit
+    onOpenProfile: (PivoUser) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    val filteredUsers = if (query.isBlank()) allUsers else allUsers.filter {
-        it.username.contains(query, ignoreCase = true) || it.fullName.contains(query, ignoreCase = true)
+    var search by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("For You") }
+    val tabs = listOf("For You", "Trending", "Audio", "People")
+
+    val filteredPosts = remember(posts, selectedFilter, search) {
+        val base = when (selectedFilter) {
+            "Trending" -> posts.sortedByDescending { it.likedBy.size }
+            "Audio" -> posts.filter { it.isReel || it.isVideo }
+            else -> posts
+        }
+        if (search.isBlank()) base else base.filter {
+            it.caption.contains(search, ignoreCase = true) || it.author.contains(search, ignoreCase = true) || it.location.contains(search, ignoreCase = true)
+        }
+    }
+
+    val filteredUsers = remember(users, search) {
+        if (search.isBlank()) users else users.filter {
+            it.username.contains(search, ignoreCase = true) || it.fullName.contains(search, ignoreCase = true)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
         OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search PIVO creators...", color = TextMuted) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = ElectricBlue) },
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search Pivo", color = TextMuted) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = TextMuted) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(tabs) { tab ->
+                FilterChip(
+                    selected = selectedFilter == tab,
+                    onClick = { selectedFilter = tab },
+                    label = { Text(tab, fontSize = 12.sp) }
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
 
-        if (query.isNotBlank()) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (selectedFilter == "People" || search.isNotBlank()) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 items(filteredUsers) { u ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CosmicCard.copy(alpha = 0.85f))
-                            .clickable { onOpenUserProfile(u) }
-                            .padding(10.dp),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CosmicCard).clickable { onOpenProfile(u) }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CosmicAvatar(name = u.username, avatarUrl = u.avatarUrl, sizeDp = 42)
+                        PivoAvatar(u.username, u.avatarUrl, 42)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(u.username, color = TextPrimary, fontWeight = FontWeight.Bold)
                                 if (u.isVerified) {
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    VerifiedBadge(14)
+                                    VerifiedTick(14)
                                 }
                             }
                             Text(u.fullName, color = TextMuted, fontSize = 12.sp)
@@ -1711,20 +1693,18 @@ fun ExploreSearchScreen(
                 columns = GridCells.Fixed(3),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.weight(1f)
             ) {
-                items(posts) { p ->
-                    val thumbUrl = if (p.isVideo && p.mediaUrl.contains("/video/upload/")) {
-                        p.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                    } else p.mediaUrl
+                items(filteredPosts) { p ->
+                    val thumb = thumbnailForPost(p)
                     Box(
-                        modifier = Modifier.height(115.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard.copy(alpha = 0.85f)),
+                        modifier = Modifier.height(125.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (thumbUrl.startsWith("http")) {
-                            AsyncImage(model = thumbUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (thumb.startsWith("http")) {
+                            AsyncImage(model = thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
-                            Text(p.caption, color = TextPrimary, fontSize = 11.sp, maxLines = 4, modifier = Modifier.padding(8.dp))
+                            Text(p.caption, color = TextPrimary, fontSize = 11.sp, maxLines = 4, modifier = Modifier.padding(6.dp))
                         }
                     }
                 }
@@ -1734,169 +1714,493 @@ fun ExploreSearchScreen(
 }
 
 @Composable
-fun CreatePostOrReelScreen(
+fun PivoCameraStudioScreen(
     currentUser: PivoUser,
     db: FirebaseFirestore?,
-    onClose: () -> Unit
+    onOpenLive: () -> Unit,
+    onPublished: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    var caption by remember { mutableStateOf("") }
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var selectedIsVideo by remember { mutableStateOf(false) }
-    var isReelMode by remember { mutableStateOf(true) }
-    var showCustomGallery by remember { mutableStateOf(true) }
-    var isPublishing by remember { mutableStateOf(false) }
 
-    if (showCustomGallery) {
-        InstagramGalleryBottomSheet(
-            title = if (isReelMode) "New Reel" else "New Post",
-            onDismiss = { showCustomGallery = false },
-            onMediaSelected = { uri, isVid ->
-                selectedUri = uri
-                selectedIsVideo = isVid
-                if (isVid) isReelMode = true
+    var mode by remember { mutableStateOf("REEL") } // POST, STORY, REEL, LIVE
+    var lensSelector by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
+    var flashEnabled by remember { mutableStateOf(false) }
+    var selectedFilter by remember { mutableStateOf("Normal") }
+    var caption by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf("") }
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedIsVideo by remember { mutableStateOf(false) }
+    var showGalleryPicker by remember { mutableStateOf(false) }
+    var isUploading by remember { mutableStateOf(false) }
+
+    val imageCapture = remember { ImageCapture.Builder().build() }
+    var hasCameraPerm by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCameraPerm = granted
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPerm) camPermLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    if (showGalleryPicker) {
+        PivoGalleryPickerSheet(
+            onDismiss = { showGalleryPicker = false },
+            onPick = { uri, isVid ->
+                pickedUri = uri
+                pickedIsVideo = isVid
+                if (isVid) mode = "REEL"
             }
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextPrimary)
-            }
-            Text(if (isReelMode) "Create Reel" else "Create Post", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Button(
-                enabled = !isPublishing && (selectedUri != null || caption.isNotBlank()),
-                onClick = {
-                    isPublishing = true
-                    scope.launch {
-                        val uploadedUrl = selectedUri?.let {
-                            uploadPermanentMedia(context, it, if (isReelMode) "pivo_reels" else "pivo_posts")
-                        } ?: ""
-
-                        db?.collection("pivo_posts")?.add(
-                            mapOf(
-                                "authorUid" to currentUser.uid,
-                                "author" to currentUser.username,
-                                "authorAvatar" to currentUser.avatarUrl,
-                                "isVerified" to currentUser.isVerified,
-                                "caption" to caption.trim(),
-                                "mediaUrl" to uploadedUrl,
-                                "isVideo" to selectedIsVideo,
-                                "isReel" to isReelMode,
-                                "likedBy" to emptyList<String>(),
-                                "savedBy" to emptyList<String>(),
-                                "createdAt" to System.currentTimeMillis()
-                            )
-                        )?.await()
-
-                        db?.collection("pivo_users")?.document(currentUser.uid)?.update(
-                            mapOf(
-                                "coins" to FieldValue.increment(25L),
-                                "dailyRewardedPosts" to FieldValue.increment(1L)
-                            )
-                        )
-
-                        Toast.makeText(context, "Published! +25 Coins Added 🪙", Toast.LENGTH_SHORT).show()
-                        isPublishing = false
-                        onClose()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
-            ) {
-                Text(if (isPublishing) "Posting..." else "Share", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(
-                selected = !isReelMode,
-                onClick = { isReelMode = false },
-                label = { Text("Post") }
-            )
-            FilterChip(
-                selected = isReelMode,
-                onClick = { isReelMode = true },
-                label = { Text("Reel") }
-            )
-            FilledTonalButton(onClick = { showCustomGallery = true }) {
-                Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Open Phone Gallery")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (selectedUri != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CosmicCard),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = selectedUri,
-                    contentDescription = "Selected Media",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (selectedIsVideo) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
+    fun capturePhotoFromCamera() {
+        val file = File(context.cacheDir, "pivo_cam_${System.currentTimeMillis()}.jpg")
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
+        imageCapture.takePicture(
+            outputOptions,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    pickedUri = Uri.fromFile(file)
+                    pickedIsVideo = false
+                    Toast.makeText(context, "Photo captured", Toast.LENGTH_SHORT).show()
+                }
+                override fun onError(exception: ImageCaptureException) {
+                    Toast.makeText(context, "Capture failed: ${exception.message}", Toast.LENGTH_SHORT).show()
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+        )
+    }
+
+    fun publishContent() {
+        if (db == null || isUploading) return
+        if (pickedUri == null && caption.isBlank()) {
+            Toast.makeText(context, "Select media or write caption", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - currentUser.lastUploadAt < 10_000L) {
+            Toast.makeText(context, "Wait a few seconds before posting again", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        OutlinedTextField(
-            value = caption,
-            onValueChange = { caption = it },
-            placeholder = { Text("Write a caption & earn +25 Coins...", color = TextMuted) },
-            modifier = Modifier.fillMaxWidth().height(120.dp)
-        )
+        isUploading = true
+        scope.launch {
+            runCatching {
+                val url = pickedUri?.let {
+                    uploadToCloudinary(context, it, if (mode == "REEL") "pivo_reels" else "pivo_posts")
+                } ?: ""
+
+                if (mode == "STORY") {
+                    val storyMedia = if (pickedIsVideo && url.contains("/video/upload/")) {
+                        url.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
+                    } else url
+                    db.collection("pivo_stories").add(
+                        mapOf(
+                            "authorUid" to currentUser.uid,
+                            "author" to currentUser.username,
+                            "authorAvatar" to currentUser.avatarUrl,
+                            "mediaUrl" to storyMedia,
+                            "caption" to caption.trim(),
+                            "expiresAt" to (now + 24L * 3600L * 1000L)
+                        )
+                    ).await()
+                    Toast.makeText(context, "Story published!", Toast.LENGTH_SHORT).show()
+                } else {
+                    val isReelPost = (mode == "REEL") || pickedIsVideo
+                    val rewardCoins = if (isReelPost) 75 else 25
+                    db.collection("pivo_posts").add(
+                        mapOf(
+                            "authorUid" to currentUser.uid,
+                            "author" to currentUser.username,
+                            "authorAvatar" to currentUser.avatarUrl,
+                            "isVerified" to currentUser.isVerified,
+                            "location" to location.trim(),
+                            "caption" to caption.trim(),
+                            "mediaUrl" to url,
+                            "filterName" to selectedFilter,
+                            "isVideo" to pickedIsVideo,
+                            "isReel" to isReelPost,
+                            "isRepost" to false,
+                            "likedBy" to emptyList<String>(),
+                            "savedBy" to emptyList<String>(),
+                            "createdAt" to now
+                        )
+                    ).await()
+
+                    db.collection("pivo_users").document(currentUser.uid).update(
+                        mapOf(
+                            "coins" to FieldValue.increment(rewardCoins.toLong()),
+                            "lastUploadAt" to now
+                        )
+                    ).await()
+                    Toast.makeText(context, "Published! +$rewardCoins PIVO Coins", Toast.LENGTH_SHORT).show()
+                }
+                pickedUri = null
+                caption = ""
+                onPublished()
+            }.onFailure {
+                Toast.makeText(context, it.localizedMessage ?: "Upload failed", Toast.LENGTH_LONG).show()
+            }
+            isUploading = false
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(VoidBlack).statusBarsPadding()) {
+        if (pickedUri != null) {
+            Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { pickedUri = null }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Back", tint = TextPrimary)
+                    }
+                    Text(if (mode == "REEL") "New Reel (+75 Coins)" else "New Post (+25 Coins)", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Button(
+                        enabled = !isUploading,
+                        onClick = { publishContent() },
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text(if (isUploading) "Posting..." else "Share", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                AsyncImage(
+                    model = pickedUri,
+                    contentDescription = "Preview",
+                    colorFilter = filterMatrixFor(selectedFilter),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(14.dp))
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Normal", "Vivid", "Warm", "Cool")) { flt ->
+                        FilterChip(
+                            selected = selectedFilter == flt,
+                            onClick = { selectedFilter = flt },
+                            label = { Text(flt, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = { caption = it },
+                    placeholder = { Text("Write a caption, #hashtags, @mentions...", color = TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { location = it },
+                    placeholder = { Text("Add location", color = TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            if (hasCameraPerm) {
+                AndroidView(
+                    factory = { ctx ->
+                        androidx.camera.view.PreviewView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                            providerFuture.addListener({
+                                runCatching {
+                                    val provider = providerFuture.get()
+                                    val preview = Preview.Builder().build().also {
+                                        it.setSurfaceProvider(surfaceProvider)
+                                    }
+                                    imageCapture.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                                    provider.unbindAll()
+                                    provider.bindToLifecycle(lifecycleOwner, lensSelector, preview, imageCapture)
+                                }
+                            }, ContextCompat.getMainExecutor(ctx))
+                        }
+                    },
+                    update = { view ->
+                        val providerFuture = ProcessCameraProvider.getInstance(context)
+                        providerFuture.addListener({
+                            runCatching {
+                                val provider = providerFuture.get()
+                                val preview = Preview.Builder().build().also {
+                                    it.setSurfaceProvider(view.surfaceProvider)
+                                }
+                                imageCapture.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                                provider.unbindAll()
+                                provider.bindToLifecycle(lifecycleOwner, lensSelector, preview, imageCapture)
+                            }
+                        }, ContextCompat.getMainExecutor(context))
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Button(onClick = { camPermLauncher.launch(Manifest.permission.CAMERA) }) {
+                        Text("Allow Camera Permission")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp).align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { flashEnabled = !flashEnabled }) {
+                    Icon(
+                        if (flashEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                        contentDescription = "Flash",
+                        tint = if (flashEnabled) GoldCoin else Color.White
+                    )
+                }
+                Surface(color = VoidBlack.copy(alpha = 0.65f), shape = CircleShape) {
+                    Text(
+                        if (mode == "REEL") "Reel: +75 Coins" else if (mode == "POST") "Post: +25 Coins" else mode,
+                        color = GoldCoin,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                IconButton(onClick = { showGalleryPicker = true }) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = "Gallery", tint = ElectricBlue)
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(VoidBlack.copy(alpha = 0.72f)).padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { showGalleryPicker = true }) {
+                        Icon(Icons.Filled.Image, contentDescription = "Pick Gallery", tint = Color.White, modifier = Modifier.size(28.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .border(4.dp, Color.White, CircleShape)
+                            .background(PivoBrandGradient)
+                            .clickable {
+                                if (mode == "LIVE") onOpenLive()
+                                else if (hasCameraPerm) capturePhotoFromCamera()
+                                else showGalleryPicker = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (mode == "LIVE") Icons.Filled.Videocam else Icons.Filled.CameraAlt,
+                            contentDescription = "Capture",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    IconButton(onClick = {
+                        lensSelector = if (lensSelector == CameraSelector.DEFAULT_BACK_CAMERA) {
+                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        } else {
+                            CameraSelector.DEFAULT_BACK_CAMERA
+                        }
+                    }) {
+                        Icon(Icons.Filled.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(28.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf("POST", "STORY", "REEL", "LIVE").forEach { m ->
+                        val active = mode == m
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) PivoViolet else Color.Transparent)
+                                .clickable {
+                                    mode = m
+                                    if (m == "LIVE") onOpenLive()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(m, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-fun ProfileScreen(
+fun PivoReelsScreen(
+    user: PivoUser,
+    userMap: Map<String, PivoUser>,
+    reels: List<PivoPost>,
+    onToggleLike: (PivoPost) -> Unit,
+    onOpenComments: (PivoPost) -> Unit,
+    onShare: (PivoPost) -> Unit,
+    onOpenProfile: (PivoUser) -> Unit
+) {
+    var reelsMode by remember { mutableStateOf("Reels") }
+    val listToShow = remember(reels, reelsMode, user.followingList) {
+        if (reelsMode == "Friends") {
+            reels.filter { user.followingList.contains(it.authorUid) }
+        } else reels
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(VoidBlack).statusBarsPadding()) {
+        if (listToShow.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    if (reelsMode == "Friends") "No Reels from friends yet." else "No Reels uploaded yet. Upload a Reel to earn +75 Coins!",
+                    color = TextMuted
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(listToShow) { reel ->
+                    val authorObj = userMap[reel.authorUid]
+                    val avatar = authorObj?.avatarUrl ?: reel.authorAvatar
+                    val verified = authorObj?.isVerified ?: reel.isVerified
+                    val liked = reel.likedBy.contains(user.uid)
+
+                    Box(modifier = Modifier.fillParentMaxSize().background(VoidBlack)) {
+                        if (reel.mediaUrl.startsWith("http") && reel.isVideo) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                                        setVideoURI(Uri.parse(reel.mediaUrl))
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = true
+                                            start()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (reel.mediaUrl.startsWith("http")) {
+                            AsyncImage(
+                                model = reel.mediaUrl,
+                                contentDescription = null,
+                                colorFilter = filterMatrixFor(reel.filterName),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.align(Alignment.BottomStart).padding(16.dp).fillMaxWidth(0.78f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable {
+                                    onOpenProfile(
+                                        authorObj ?: PivoUser(uid = reel.authorUid, username = reel.author, fullName = reel.author, avatarUrl = avatar, isVerified = verified)
+                                    )
+                                }
+                            ) {
+                                PivoAvatar(reel.author, avatar, 36)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(reel.author, color = Color.White, fontWeight = FontWeight.Bold)
+                                if (verified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedTick(14)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(reel.caption, color = Color.White, fontSize = 13.sp, maxLines = 3)
+                        }
+
+                        Column(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            IconButton(onClick = { onToggleLike(reel) }) {
+                                Icon(
+                                    if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (liked) PivoMagenta else Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            Text("${reel.likedBy.size}", color = Color.White, fontSize = 12.sp)
+                            IconButton(onClick = { onOpenComments(reel) }) {
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            IconButton(onClick = { onShare(reel) }) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            listOf("Reels", "Friends").forEach { modeLabel ->
+                Text(
+                    modeLabel,
+                    color = if (reelsMode == modeLabel) Color.White else TextMuted,
+                    fontWeight = if (reelsMode == modeLabel) FontWeight.ExtraBold else FontWeight.Medium,
+                    fontSize = 16.sp,
+                    modifier = Modifier.clickable { reelsMode = modeLabel }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PivoProfileScreen(
     user: PivoUser,
     myPosts: List<PivoPost>,
     savedPosts: List<PivoPost>,
     db: FirebaseFirestore?,
     onEditProfile: () -> Unit,
-    onOpenAdmin: () -> Unit,
-    onOpenWallet: () -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenWalletSpin: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selectedGridTab by remember { mutableIntStateOf(0) }
-    var showAvatarGallery by remember { mutableStateOf(false) }
+    var gridTab by remember { mutableIntStateOf(0) }
+    var showAvatarSheet by remember { mutableStateOf(false) }
 
-    if (showAvatarGallery) {
-        InstagramGalleryBottomSheet(
-            title = "Change Profile Photo",
-            onDismiss = { showAvatarGallery = false },
-            onMediaSelected = { uri, _ ->
-                Toast.makeText(context, "Updating avatar...", Toast.LENGTH_SHORT).show()
+    if (showAvatarSheet) {
+        PivoGalleryPickerSheet(
+            onDismiss = { showAvatarSheet = false },
+            onPick = { uri, _ ->
                 scope.launch {
-                    val avatarUrl = uploadPermanentMedia(context, uri, "pivo_avatars")
-                    db?.collection("pivo_users")?.document(user.uid)?.update("avatarUrl", avatarUrl)
+                    val url = uploadToCloudinary(context, uri, "pivo_avatars")
+                    if (url.startsWith("http")) {
+                        db?.collection("pivo_users")?.document(user.uid)?.update("avatarUrl", url)
+                    }
                 }
             }
         )
     }
 
-    val gridItems = if (selectedGridTab == 0) myPosts else savedPosts
+    val shownList = if (gridTab == 0) myPosts else savedPosts
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(
@@ -1907,91 +2211,91 @@ fun ProfileScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(user.username, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 if (user.isVerified) {
-                    Spacer(modifier = Modifier.width(5.dp))
-                    VerifiedBadge(16)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    VerifiedTick(16)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
+                    color = CosmicCard,
                     shape = CircleShape,
-                    color = CosmicCard.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, GoldCoin),
-                    modifier = Modifier.clickable { onOpenWallet() }
+                    border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.5f)),
+                    modifier = Modifier.clickable { onOpenWalletSpin() }
                 ) {
                     Text(
-                        "🪙 ${user.coins} (₹${user.coins / 10})",
+                        "${user.coins} Coins",
                         color = GoldCoin,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                IconButton(onClick = onOpenMenu) {
-                    Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = TextPrimary)
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Filled.Menu, contentDescription = "Settings", tint = TextPrimary)
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.clickable { showAvatarGallery = true }) {
-                CosmicAvatar(name = user.username, avatarUrl = user.avatarUrl, sizeDp = 80)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.clickable { showAvatarSheet = true }) {
+                PivoAvatar(user.username, user.avatarUrl, 78)
                 Box(
-                    modifier = Modifier.size(22.dp).clip(CircleShape).background(ElectricBlue),
+                    modifier = Modifier.size(22.dp).clip(CircleShape).background(PivoViolet),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Edit, contentDescription = null, tint = VoidBlack, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
             Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                StatColumn("${myPosts.size}", "posts") {}
-                StatColumn("${user.followersList.size}", "followers") {}
-                StatColumn("${user.followingList.size}", "following") {}
+                ProfileStat("${myPosts.size}", "Posts")
+                ProfileStat("${user.followersList.size}", "Followers")
+                ProfileStat("${user.followingList.size}", "Following")
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(user.fullName, color = TextPrimary, fontWeight = FontWeight.Bold)
         Text(user.bio, color = TextPrimary, fontSize = 13.sp)
-        if (user.website.isNotBlank()) Text("🔗 ${user.website}", color = ElectricBlue, fontSize = 12.sp)
+        if (user.website.isNotBlank()) Text(user.website, color = ElectricBlue, fontSize = 12.sp)
 
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = onEditProfile,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Text("Edit profile", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-            }
-            if (user.isAdmin) {
-                Button(
-                    onClick = onOpenAdmin,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldCoin)
-                ) {
-                    Text("✨ Admin", color = VoidBlack, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
-                }
+            OutlinedButton(onClick = onEditProfile, modifier = Modifier.weight(1f)) {
+                Text("Edit Profile", color = TextPrimary, fontSize = 12.sp)
             }
             Button(
-                onClick = onOpenWallet,
+                onClick = onOpenWalletSpin,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
+                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
             ) {
-                Text("Wallet ₹", color = VoidBlack, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                Text("Spin & Coins", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            IconButton(onClick = { selectedGridTab = 0 }) {
-                Icon(Icons.Filled.GridOn, contentDescription = "Posts", tint = if (selectedGridTab == 0) ElectricBlue else TextMuted)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(listOf("Travel", "Reels", "Moments", "New")) { h ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(54.dp).clip(CircleShape).background(CosmicCard).border(1.dp, TextMuted.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(h, color = TextMuted, fontSize = 11.sp)
+                }
             }
-            IconButton(onClick = { selectedGridTab = 1 }) {
-                Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Saved", tint = if (selectedGridTab == 1) ElectricBlue else TextMuted)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+            IconButton(onClick = { gridTab = 0 }) {
+                Icon(Icons.Filled.GridOn, contentDescription = "Posts", tint = if (gridTab == 0) ElectricBlue else TextMuted)
+            }
+            IconButton(onClick = { gridTab = 1 }) {
+                Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Saved", tint = if (gridTab == 1) ElectricBlue else TextMuted)
             }
         }
 
@@ -2001,46 +2305,16 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(gridItems) { p ->
-                val thumbUrl = if (p.isVideo && p.mediaUrl.contains("/video/upload/")) {
-                    p.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                } else p.mediaUrl
+            items(shownList) { p ->
+                val thumb = thumbnailForPost(p)
                 Box(
-                    modifier = Modifier
-                        .height(115.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(CosmicCard.copy(alpha = 0.85f))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)),
+                    modifier = Modifier.height(115.dp).clip(RoundedCornerShape(8.dp)).background(CosmicCard),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (thumbUrl.startsWith("http")) {
-                        AsyncImage(
-                            model = thumbUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (p.isVideo || p.isReel) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = "Reel",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(18.dp)
-                                    .background(VoidBlack.copy(alpha = 0.6f), CircleShape)
-                            )
-                        }
+                    if (thumb.startsWith("http")) {
+                        AsyncImage(model = thumb, contentDescription = null, colorFilter = filterMatrixFor(p.filterName), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        Text(
-                            p.caption,
-                            color = TextPrimary,
-                            fontSize = 11.sp,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(8.dp)
-                        )
+                        Text(p.caption, color = TextPrimary, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
                     }
                 }
             }
@@ -2049,238 +2323,109 @@ fun ProfileScreen(
 }
 
 @Composable
-fun DirectMessagesAndGroupsScreen(
+fun MessagesHubScreen(
     currentUser: PivoUser,
-    realUsers: List<PivoUser>,
-    initialPeer: PivoUser?,
+    peers: List<PivoUser>,
     db: FirebaseFirestore?,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val groups = remember { mutableStateListOf<ChatThread>() }
-    var showGroupDialog by remember { mutableStateOf(false) }
-    var groupNameInput by remember { mutableStateOf("") }
-    val selectedInitialMembers = remember { mutableStateListOf<String>() }
+    var folder by remember { mutableStateOf("Primary") }
+    var search by remember { mutableStateOf("") }
+    var myNote by remember { mutableStateOf("") }
+    var activeThread by remember { mutableStateOf<ChatThread?>(null) }
 
-    var activeChat by remember {
-        mutableStateOf<ChatThread?>(
-            initialPeer?.let { peer ->
-                val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
-                ChatThread(id = roomId, title = peer.username, avatarUrl = peer.avatarUrl, isVerified = peer.isVerified)
-            }
-        )
-    }
-
-    DisposableEffect(db, currentUser.uid) {
-        if (db == null) onDispose { } else {
-            val reg = db.collection("pivo_groups")
-                .whereArrayContains("memberUids", currentUser.uid)
-                .addSnapshotListener { snap, _ ->
-                    if (snap != null) {
-                        groups.clear()
-                        groups.addAll(
-                            snap.documents.map { doc ->
-                                @Suppress("UNCHECKED_CAST")
-                                val admins = (doc.get("adminUids") as? List<String>) ?: emptyList()
-                                @Suppress("UNCHECKED_CAST")
-                                val members = (doc.get("memberUids") as? List<String>) ?: emptyList()
-                                ChatThread(
-                                    id = doc.id,
-                                    title = doc.getString("title") ?: "Group",
-                                    lastMessage = doc.getString("lastMessage") ?: "Private Group",
-                                    isGroup = true,
-                                    creatorUid = doc.getString("creatorUid") ?: "",
-                                    adminUids = admins,
-                                    memberUids = members
-                                )
-                            }
-                        )
-                    }
-                }
-            onDispose { reg.remove() }
-        }
-    }
-
-    if (activeChat != null) {
-        val liveGroup = if (activeChat!!.isGroup) {
-            groups.find { it.id == activeChat!!.id } ?: activeChat!!
-        } else activeChat!!
-
-        ChatConversationScreen(
-            thread = liveGroup,
+    if (activeThread != null) {
+        PivoChatRoomScreen(
+            thread = activeThread!!,
             currentUser = currentUser,
-            allRealUsers = realUsers,
             db = db,
-            onBack = { activeChat = null }
+            onBack = { activeThread = null }
         )
         return
     }
 
-    if (showGroupDialog) {
-        AlertDialog(
-            onDismissRequest = { showGroupDialog = false },
-            containerColor = CosmicCard,
-            title = { Text("Create Private Group", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = groupNameInput,
-                        onValueChange = { groupNameInput = it },
-                        placeholder = { Text("Group Name...", color = TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Select Members to Add (Optional):", color = ElectricBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
-                        items(realUsers) { u ->
-                            val isSelected = selectedInitialMembers.contains(u.uid)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isSelected) selectedInitialMembers.remove(u.uid)
-                                        else selectedInitialMembers.add(u.uid)
-                                    }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CosmicAvatar(name = u.username, avatarUrl = u.avatarUrl, sizeDp = 30)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(u.username, color = TextPrimary, fontSize = 13.sp)
-                                }
-                                Checkbox(
-                                    checked = isSelected,
-                                    onCheckedChange = { checked ->
-                                        if (checked) selectedInitialMembers.add(u.uid)
-                                        else selectedInitialMembers.remove(u.uid)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (groupNameInput.isNotBlank()) {
-                            val finalMembers = (listOf(currentUser.uid) + selectedInitialMembers).distinct()
-                            db?.collection("pivo_groups")?.add(
-                                mapOf(
-                                    "title" to groupNameInput.trim(),
-                                    "lastMessage" to "Created by @${currentUser.username}",
-                                    "creatorUid" to currentUser.uid,
-                                    "adminUids" to listOf(currentUser.uid),
-                                    "memberUids" to finalMembers,
-                                    "createdAt" to System.currentTimeMillis()
-                                )
-                            )
-                            Toast.makeText(context, "Private Group Created!", Toast.LENGTH_SHORT).show()
-                            groupNameInput = ""
-                            selectedInitialMembers.clear()
-                            showGroupDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
-                ) {
-                    Text("Create Group", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showGroupDialog = false }) {
-                    Text("Cancel", color = TextMuted)
-                }
-            }
-        )
+    val filteredPeers = peers.filter {
+        search.isBlank() || it.username.contains(search, ignoreCase = true) || it.fullName.contains(search, ignoreCase = true)
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
-                }
-                Text(currentUser.username, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-            FilledTonalButton(onClick = { showGroupDialog = true }) {
-                Icon(Icons.Filled.GroupAdd, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("New Group")
+            Text("Messages", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search chats", color = TextMuted) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = TextMuted) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PivoAvatar(currentUser.username, currentUser.avatarUrl, 52)
+                Text(myNote.ifBlank { "Your note" }, color = TextMuted, fontSize = 10.sp, maxLines = 1)
+            }
+            OutlinedTextField(
+                value = myNote,
+                onValueChange = { myNote = it.take(45) },
+                placeholder = { Text("Share a quick note...", color = TextMuted, fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Primary", "General", "Requests").forEach { tab ->
+                FilterChip(
+                    selected = folder == tab,
+                    onClick = { folder = tab },
+                    label = { Text(tab, fontSize = 12.sp) }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (realUsers.isEmpty() && groups.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No messages yet.", color = TextMuted)
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(groups) { grp ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { activeChat = grp },
-                        colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.85f)),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.4f))
-                    ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier.size(46.dp).clip(CircleShape).background(CosmicGradient),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Groups, contentDescription = null, tint = Color.White)
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${grp.title} (${grp.memberUids.size} members)", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(grp.lastMessage, color = TextMuted, fontSize = 12.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            items(filteredPeers) { peer ->
+                val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CosmicCard)
+                        .clickable {
+                            activeThread = ChatThread(
+                                id = roomId,
+                                title = peer.username,
+                                category = folder,
+                                avatarUrl = peer.avatarUrl,
+                                isVerified = peer.isVerified
+                            )
+                        }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PivoAvatar(peer.username, peer.avatarUrl, 44)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(peer.username, color = TextPrimary, fontWeight = FontWeight.Bold)
+                            if (peer.isVerified) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                VerifiedTick(14)
                             }
                         }
+                        Text("Tap to chat • Photo, Video, Voice", color = TextMuted, fontSize = 12.sp)
                     }
-                }
-
-                items(realUsers) { peer ->
-                    val roomId = listOf(currentUser.uid, peer.uid).sorted().joinToString("_")
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                activeChat = ChatThread(
-                                    id = roomId,
-                                    title = peer.username,
-                                    avatarUrl = peer.avatarUrl,
-                                    isVerified = peer.isVerified
-                                )
-                            },
-                        colors = CardDefaults.cardColors(containerColor = CosmicCard.copy(alpha = 0.85f)),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                    ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CosmicAvatar(name = peer.username, avatarUrl = peer.avatarUrl, sizeDp = 46)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(peer.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    if (peer.isVerified) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        VerifiedBadge(14)
-                                    }
-                                }
-                                Text("Tap to message, send photo, video or voice", color = TextMuted, fontSize = 12.sp)
-                            }
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = TextMuted)
                 }
             }
         }
@@ -2288,10 +2433,9 @@ fun DirectMessagesAndGroupsScreen(
 }
 
 @Composable
-fun ChatConversationScreen(
+fun PivoChatRoomScreen(
     thread: ChatThread,
     currentUser: PivoUser,
-    allRealUsers: List<PivoUser>,
     db: FirebaseFirestore?,
     onBack: () -> Unit
 ) {
@@ -2299,579 +2443,426 @@ fun ChatConversationScreen(
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var draft by remember { mutableStateOf("") }
-    var showQuickStickers by remember { mutableStateOf(false) }
-    var showGroupSettings by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var audioFile by remember { mutableStateOf<File?>(null) }
 
-    var showDmGallery by remember { mutableStateOf(false) }
-    var isRecordingVoice by remember { mutableStateOf(false) }
-    var recordingSeconds by remember { mutableIntStateOf(0) }
-    var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var recordedAudioFile by remember { mutableStateOf<File?>(null) }
-
-    val isCurrentUserAdmin = thread.isGroup && (thread.adminUids.contains(currentUser.uid) || thread.creatorUid == currentUser.uid)
-    val cosmicStickers = listOf("🚀🔥", "🇮🇳👑", "💜✨", "😎💯", "🎉🥳", "❤️‍🔥🫶")
-
-    val audioPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) Toast.makeText(context, "Mic permission required for voice note", Toast.LENGTH_SHORT).show()
-    }
-
-    LaunchedEffect(isRecordingVoice) {
-        if (isRecordingVoice) {
-            recordingSeconds = 0
-            while (isRecordingVoice) {
-                delay(1000)
-                recordingSeconds++
-            }
-        }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(context, "Mic permission denied", Toast.LENGTH_SHORT).show()
     }
 
     DisposableEffect(thread.id) {
         if (db == null) onDispose { } else {
-            val reg = db.collection("pivo_chats").document(thread.id)
-                .collection("messages")
+            val reg = db.collection("pivo_chats").document(thread.id).collection("messages")
                 .orderBy("timestamp", Query.Direction.ASCENDING)
                 .addSnapshotListener { snap, _ ->
                     if (snap != null) {
                         messages.clear()
-                        messages.addAll(
-                            snap.documents.map {
-                                ChatMessage(
-                                    id = it.id,
-                                    sender = it.getString("sender") ?: "",
-                                    text = it.getString("text") ?: "",
-                                    mediaUrl = it.getString("mediaUrl") ?: "",
-                                    mediaType = it.getString("mediaType") ?: "text",
-                                    isSticker = it.getBoolean("isSticker") ?: false,
-                                    liked = it.getBoolean("liked") ?: false
-                                )
-                            }
-                        )
+                        messages.addAll(snap.documents.map {
+                            ChatMessage(
+                                id = it.id,
+                                sender = it.getString("sender") ?: "",
+                                text = it.getString("text") ?: "",
+                                mediaUrl = it.getString("mediaUrl") ?: "",
+                                mediaType = it.getString("mediaType") ?: "text",
+                                isSticker = it.getBoolean("isSticker") ?: false,
+                                liked = it.getBoolean("liked") ?: false
+                            )
+                        })
                     }
                 }
             onDispose { reg.remove() }
         }
     }
 
-    if (showDmGallery) {
-        InstagramGalleryBottomSheet(
-            title = "Send Photo or Video",
-            onDismiss = { showDmGallery = false },
-            onMediaSelected = { uri, isVideo ->
-                Toast.makeText(context, if (isVideo) "Sending video..." else "Sending photo...", Toast.LENGTH_SHORT).show()
+    if (showGallery) {
+        PivoGalleryPickerSheet(
+            onDismiss = { showGallery = false },
+            onPick = { uri, isVid ->
                 scope.launch {
-                    val uploadedUrl = uploadPermanentMedia(context, uri, "chat_media")
-                    db?.collection("pivo_chats")?.document(thread.id)
-                        ?.collection("messages")
-                        ?.add(
+                    val url = uploadToCloudinary(context, uri, "pivo_chat")
+                    if (url.startsWith("http")) {
+                        db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.add(
                             mapOf(
                                 "sender" to currentUser.username,
                                 "text" to "",
-                                "mediaUrl" to uploadedUrl,
-                                "mediaType" to if (isVideo) "video" else "image",
+                                "mediaUrl" to url,
+                                "mediaType" to if (isVid) "video" else "image",
                                 "isSticker" to false,
                                 "liked" to false,
                                 "timestamp" to System.currentTimeMillis()
                             )
                         )
-                    if (thread.isGroup) {
-                        db?.collection("pivo_groups")?.document(thread.id)
-                            ?.update("lastMessage", "@${currentUser.username}: ${if (isVideo) "🎥 Video" else "📷 Photo"}")
                     }
                 }
             }
         )
     }
 
-    if (showGroupSettings && thread.isGroup) {
-        val allUsersIncludingMe = (allRealUsers + currentUser).distinctBy { it.uid }
-        val currentMembers = allUsersIncludingMe.filter { thread.memberUids.contains(it.uid) }
-        val nonMembers = allRealUsers.filter { !thread.memberUids.contains(it.uid) }
-
-        AlertDialog(
-            onDismissRequest = { showGroupSettings = false },
-            containerColor = CosmicCard,
-            title = {
-                Text("⚙️ ${thread.title} • Group Info", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        Text("Members (${currentMembers.size})", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                    items(currentMembers) { member ->
-                        val isMemberAdmin = thread.adminUids.contains(member.uid) || thread.creatorUid == member.uid
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                CosmicAvatar(name = member.username, avatarUrl = member.avatarUrl, sizeDp = 32)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(member.username, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    if (isMemberAdmin) {
-                                        Text("👑 Admin", color = GoldCoin, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                            if (isCurrentUserAdmin && member.uid != currentUser.uid && member.uid != thread.creatorUid) {
-                                Row {
-                                    TextButton(
-                                        onClick = {
-                                            val grpRef = db?.collection("pivo_groups")?.document(thread.id)
-                                            if (isMemberAdmin) {
-                                                grpRef?.update("adminUids", FieldValue.arrayRemove(member.uid))
-                                            } else {
-                                                grpRef?.update("adminUids", FieldValue.arrayUnion(member.uid))
-                                            }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp)
-                                    ) {
-                                        Text(
-                                            if (isMemberAdmin) "Remove Admin" else "Make Admin",
-                                            color = ElectricBlue,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            val grpRef = db?.collection("pivo_groups")?.document(thread.id)
-                                            grpRef?.update("memberUids", FieldValue.arrayRemove(member.uid))
-                                            grpRef?.update("adminUids", FieldValue.arrayRemove(member.uid))
-                                            Toast.makeText(context, "Removed @${member.username}", Toast.LENGTH_SHORT).show()
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp)
-                                    ) {
-                                        Text("Kick", color = CyberPink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (isCurrentUserAdmin && nonMembers.isNotEmpty()) {
-                        item {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("➕ Add Members to Group", color = EmeraldGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        items(nonMembers) { candidate ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CosmicAvatar(name = candidate.username, avatarUrl = candidate.avatarUrl, sizeDp = 30)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(candidate.username, color = TextPrimary, fontSize = 13.sp)
-                                }
-                                Button(
-                                    onClick = {
-                                        db?.collection("pivo_groups")?.document(thread.id)
-                                            ?.update("memberUids", FieldValue.arrayUnion(candidate.uid))
-                                        Toast.makeText(context, "Added @${candidate.username}!", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier.height(28.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
-                                ) {
-                                    Text("Add +", color = VoidBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showGroupSettings = false }) { Text("Close", color = TextPrimary) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    val grpRef = db?.collection("pivo_groups")?.document(thread.id)
-                    grpRef?.update("memberUids", FieldValue.arrayRemove(currentUser.uid))
-                    grpRef?.update("adminUids", FieldValue.arrayRemove(currentUser.uid))
-                    showGroupSettings = false
-                    onBack()
-                }) {
-                    Text("Leave Group", color = CyberPink)
-                }
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(enabled = thread.isGroup) { showGroupSettings = true }
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
-                }
-                CosmicAvatar(name = thread.title, avatarUrl = thread.avatarUrl, sizeDp = 36)
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        if (thread.isVerified) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            VerifiedBadge(15)
-                        }
-                    }
-                    if (thread.isGroup) {
-                        Text(
-                            "${thread.memberUids.size} members • Tap for Admin & Members",
-                            color = ElectricBlue,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-            if (thread.isGroup) {
-                IconButton(onClick = { showGroupSettings = true }) {
-                    Icon(Icons.Filled.ManageAccounts, contentDescription = "Group Admin", tint = GoldCoin)
-                }
-            }
+            PivoAvatar(thread.title, thread.avatarUrl, 36)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(thread.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (messages.isEmpty()) {
-                item {
-                    Text(
-                        "Send text, photos, videos, stickers, or voice messages to ${thread.title}!",
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
+        LazyColumn(modifier = Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(messages) { msg ->
-                val isMe = msg.sender == currentUser.username
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
-                ) {
+                val mine = msg.sender == currentUser.username
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (msg.isSticker) Color.Transparent else if (isMe) NeonPurple else CosmicCard.copy(alpha = 0.88f))
+                            .background(if (mine) PivoViolet else CosmicCard)
                             .clickable {
-                                db?.collection("pivo_chats")?.document(thread.id)
-                                    ?.collection("messages")?.document(msg.id)
+                                db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.document(msg.id)
                                     ?.update("liked", !msg.liked)
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        if (!isMe && thread.isGroup) {
-                            Text(msg.sender, color = ElectricBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                        if (msg.mediaUrl.isNotBlank()) {
-                            when (msg.mediaType) {
-                                "audio" -> {
-                                    var isPlaying by remember { mutableStateOf(false) }
-                                    val player = remember { MediaPlayer() }
-                                    DisposableEffect(msg.mediaUrl) {
-                                        onDispose { runCatching { player.release() } }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    ) {
-                                        IconButton(
-                                            onClick = {
-                                                if (isPlaying) {
-                                                    runCatching { player.pause() }
-                                                    isPlaying = false
-                                                } else {
-                                                    runCatching {
-                                                        player.reset()
-                                                        player.setDataSource(msg.mediaUrl)
-                                                        player.prepareAsync()
-                                                        player.setOnPreparedListener {
-                                                            it.start()
-                                                            isPlaying = true
-                                                        }
-                                                        player.setOnCompletionListener { isPlaying = false }
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier.size(34.dp).background(ElectricBlue, CircleShape)
-                                        ) {
-                                            Icon(
-                                                if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                                contentDescription = "Play Voice",
-                                                tint = VoidBlack
-                                            )
+                        if (msg.mediaUrl.startsWith("http")) {
+                            if (msg.mediaType == "audio") {
+                                var playing by remember { mutableStateOf(false) }
+                                val mp = remember { MediaPlayer() }
+                                DisposableEffect(msg.mediaUrl) { onDispose { runCatching { mp.release() } } }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = {
+                                        if (playing) { runCatching { mp.pause() }; playing = false }
+                                        else runCatching {
+                                            mp.reset(); mp.setDataSource(msg.mediaUrl); mp.prepareAsync()
+                                            mp.setOnPreparedListener { it.start(); playing = true }
+                                            mp.setOnCompletionListener { playing = false }
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            if (isPlaying) "Playing voice note..." else "🎤 Voice Message",
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                    }) {
+                                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
                                     }
+                                    Text(if (playing) "Playing Voice..." else "Voice Message", color = Color.White, fontSize = 13.sp)
                                 }
-                                "video" -> {
-                                    val vidThumb = if (msg.mediaUrl.contains("/video/upload/")) {
-                                        msg.mediaUrl.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
-                                    } else msg.mediaUrl
-                                    Box(
-                                        modifier = Modifier
-                                            .size(190.dp, 230.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(msg.mediaUrl))
-                                                intent.setDataAndType(Uri.parse(msg.mediaUrl), "video/*")
-                                                runCatching { context.startActivity(intent) }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AsyncImage(
-                                            model = vidThumb,
-                                            contentDescription = "Video",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        Box(
-                                            modifier = Modifier.size(44.dp).background(VoidBlack.copy(alpha = 0.65f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(28.dp))
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    AsyncImage(
-                                        model = msg.mediaUrl,
-                                        contentDescription = "Photo/Sticker",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp))
-                                    )
-                                }
+                            } else {
+                                AsyncImage(
+                                    model = msg.mediaUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp))
+                                )
                             }
                         }
                         if (msg.text.isNotBlank()) {
-                            Text(
-                                msg.text,
-                                color = Color.White,
-                                fontSize = if (msg.isSticker) 36.sp else 14.sp
-                            )
+                            Text(msg.text, color = Color.White, fontSize = 14.sp)
                         }
-                        if (msg.liked) {
-                            Text("❤️", fontSize = 12.sp)
-                        }
+                        if (msg.liked) Text("♥", color = PivoMagenta, fontSize = 12.sp)
                     }
-                }
-            }
-        }
-
-        if (showQuickStickers) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-            ) {
-                items(cosmicStickers) { st ->
-                    Text(
-                        st,
-                        fontSize = 28.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CosmicCard)
-                            .clickable {
-                                db?.collection("pivo_chats")?.document(thread.id)
-                                    ?.collection("messages")
-                                    ?.add(
-                                        mapOf(
-                                            "sender" to currentUser.username,
-                                            "text" to st,
-                                            "mediaUrl" to "",
-                                            "mediaType" to "sticker",
-                                            "isSticker" to true,
-                                            "liked" to false,
-                                            "timestamp" to System.currentTimeMillis()
-                                        )
-                                    )
-                            }
-                            .padding(8.dp)
-                    )
                 }
             }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { showDmGallery = true }) {
+            IconButton(onClick = { showGallery = true }) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = "Gallery", tint = ElectricBlue)
             }
-            IconButton(onClick = { showQuickStickers = !showQuickStickers }) {
-                Icon(Icons.Filled.EmojiEmotions, contentDescription = "Stickers", tint = GoldCoin)
-            }
-
-            if (isRecordingVoice) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(CyberPink.copy(alpha = 0.25f))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("🔴 Recording... ${recordingSeconds}s", color = CyberPink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                mediaRecorder?.stop()
-                                mediaRecorder?.release()
-                            }
-                            mediaRecorder = null
-                            isRecordingVoice = false
-                            recordedAudioFile?.let { file ->
-                                Toast.makeText(context, "Sending voice message...", Toast.LENGTH_SHORT).show()
-                                scope.launch {
-                                    val audioUrl = uploadPermanentMedia(context, Uri.fromFile(file), "chat_voice")
-                                    db?.collection("pivo_chats")?.document(thread.id)
-                                        ?.collection("messages")
-                                        ?.add(
-                                            mapOf(
-                                                "sender" to currentUser.username,
-                                                "text" to "",
-                                                "mediaUrl" to audioUrl,
-                                                "mediaType" to "audio",
-                                                "isSticker" to false,
-                                                "liked" to false,
-                                                "timestamp" to System.currentTimeMillis()
-                                            )
+            StickerCapableMessageInput(
+                text = draft,
+                onTextChange = { draft = it },
+                onKeyboardStickerCommitted = {},
+                modifier = Modifier.weight(1f)
+            )
+            if (draft.isBlank()) {
+                IconButton(onClick = {
+                    if (!isRecording) {
+                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
+                        val f = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+                        val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+                        runCatching {
+                            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            r.setOutputFile(f.absolutePath)
+                            r.prepare(); r.start()
+                            recorder = r; audioFile = f; isRecording = true
+                        }
+                    } else {
+                        runCatching { recorder?.stop(); recorder?.release() }
+                        recorder = null; isRecording = false
+                        audioFile?.let { f ->
+                            scope.launch {
+                                val url = uploadToCloudinary(context, Uri.fromFile(f), "pivo_voice")
+                                if (url.startsWith("http")) {
+                                    db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.add(
+                                        mapOf(
+                                            "sender" to currentUser.username,
+                                            "text" to "",
+                                            "mediaUrl" to url,
+                                            "mediaType" to "audio",
+                                            "isSticker" to false,
+                                            "liked" to false,
+                                            "timestamp" to System.currentTimeMillis()
                                         )
-                                    if (thread.isGroup) {
-                                        db?.collection("pivo_groups")?.document(thread.id)
-                                            ?.update("lastMessage", "@${currentUser.username}: 🎤 Voice Message")
-                                    }
+                                    )
                                 }
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text("Send Voice ➤", color = EmeraldGreen, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
                     }
+                }) {
+                    Icon(if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = "Voice", tint = if (isRecording) PivoMagenta else ElectricBlue)
                 }
             } else {
-                StickerCapableMessageInput(
-                    text = draft,
-                    onTextChange = { draft = it },
-                    onKeyboardStickerCommitted = { stickerUri ->
-                        scope.launch {
-                            val permanentStickerUrl = uploadPermanentMedia(context, stickerUri, "chat_stickers")
-                            db?.collection("pivo_chats")?.document(thread.id)
-                                ?.collection("messages")
-                                ?.add(
-                                    mapOf(
-                                        "sender" to currentUser.username,
-                                        "text" to "",
-                                        "mediaUrl" to permanentStickerUrl,
-                                        "mediaType" to "sticker",
-                                        "isSticker" to true,
-                                        "liked" to false,
-                                        "timestamp" to System.currentTimeMillis()
-                                    )
-                                )
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-            if (draft.isBlank() && !isRecordingVoice) {
                 IconButton(onClick = {
-                    val hasAudioPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    if (!hasAudioPerm) {
-                        audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        val outFile = File(context.cacheDir, "pivo_voice_${System.currentTimeMillis()}.m4a")
-                        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-                        runCatching {
-                            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-                            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                            recorder.setOutputFile(outFile.absolutePath)
-                            recorder.prepare()
-                            recorder.start()
-                            mediaRecorder = recorder
-                            recordedAudioFile = outFile
-                            isRecordingVoice = true
-                        }.onFailure {
-                            Toast.makeText(context, "Mic busy or unavailable", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) {
-                    Icon(Icons.Filled.Mic, contentDescription = "Voice Message", tint = CyberPink)
-                }
-            } else if (draft.isNotBlank()) {
-                IconButton(onClick = {
-                    val text = draft.trim()
+                    val clean = draft.trim()
                     draft = ""
-                    db?.collection("pivo_chats")?.document(thread.id)
-                        ?.collection("messages")
-                        ?.add(
-                            mapOf(
-                                "sender" to currentUser.username,
-                                "text" to text,
-                                "mediaUrl" to "",
-                                "mediaType" to "text",
-                                "isSticker" to false,
-                                "liked" to false,
-                                "timestamp" to System.currentTimeMillis()
-                            )
+                    db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.add(
+                        mapOf(
+                            "sender" to currentUser.username,
+                            "text" to clean,
+                            "mediaUrl" to "",
+                            "mediaType" to "text",
+                            "isSticker" to false,
+                            "liked" to false,
+                            "timestamp" to System.currentTimeMillis()
                         )
-                    if (thread.isGroup) {
-                        db?.collection("pivo_groups")?.document(thread.id)
-                            ?.update("lastMessage", "@${currentUser.username}: $text")
-                    }
+                    )
                 }) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = CyberPink)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = PivoMagenta)
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InstagramGalleryBottomSheet(
-    title: String = "Recents",
-    onDismiss: () -> Unit,
-    onMediaSelected: (Uri, Boolean) -> Unit
+fun PivoLiveStreamScreen(currentUser: PivoUser, onClose: () -> Unit) {
+    var liveComment by remember { mutableStateOf("") }
+    val liveChat = remember {
+        mutableStateListOf(
+            "system" to "Live session started on PIVO",
+            "creator" to "Welcome everyone!"
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(VoidBlack).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(PivoMagenta).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                    }
+                    Text("@${currentUser.username}", color = TextPrimary, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = "End Live", tint = Color.White)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(liveChat) { (u, msg) ->
+                        Text("$u: $msg", color = Color.White, fontSize = 13.sp)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = liveComment,
+                        onValueChange = { liveComment = it },
+                        placeholder = { Text("Add a comment...", color = TextMuted) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        if (liveComment.isNotBlank()) {
+                            liveChat.add(currentUser.username to liveComment.trim())
+                            liveComment = ""
+                        }
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = ElectricBlue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PivoBroadcastChannelScreen(currentUser: PivoUser, onBack: () -> Unit) {
+    var selectedPoll by remember { mutableStateOf<String?>(null) }
+    var noticeText by remember { mutableStateOf("") }
+    val notices = remember { mutableStateListOf("Welcome to Pivo Creators Broadcast Channel!") }
+
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text("Pivo Creators Broadcast", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Card(colors = CardDefaults.cardColors(containerColor = CosmicCard), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Poll: Which feature do you use most?", color = TextPrimary, fontWeight = FontWeight.Bold)
+                listOf("Reels & Coins", "Private Chats", "Explore & Search").forEach { opt ->
+                    val picked = selectedPoll == opt
+                    Surface(
+                        color = if (picked) PivoViolet.copy(alpha = 0.35f) else CosmicSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { selectedPoll = opt }
+                    ) {
+                        Text(opt, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(notices) { item ->
+                Card(colors = CardDefaults.cardColors(containerColor = CosmicCard), shape = RoundedCornerShape(14.dp)) {
+                    Text(item, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = noticeText,
+                onValueChange = { noticeText = it },
+                placeholder = { Text("Post channel announcement...", color = TextMuted) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = {
+                if (noticeText.isNotBlank()) {
+                    notices.add("${currentUser.username}: ${noticeText.trim()}")
+                    noticeText = ""
+                }
+            }) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = PivoViolet)
+            }
+        }
+    }
+}
+
+@Composable
+fun PivoSettingsScreen(
+    user: PivoUser,
+    db: FirebaseFirestore?,
+    currentVersionCode: Int,
+    releaseInfo: AppReleaseInfo?,
+    onBack: () -> Unit,
+    onOpenWallet: () -> Unit,
+    onOpenAdmin: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
-    var galleryItems by remember { mutableStateOf<List<LocalGalleryMedia>>(emptyList()) }
-    var selectedItem by remember { mutableStateOf<LocalGalleryMedia?>(null) }
+    val scope = rememberCoroutineScope()
+    var privateAccount by remember { mutableStateOf(user.isPrivate) }
+    var dataSaver by remember { mutableStateOf(false) }
+    var verifyNote by remember { mutableStateOf("") }
 
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val loaded = loadDeviceGalleryMedia(context)
-        galleryItems = loaded
-        if (loaded.isNotEmpty()) selectedItem = loaded.first()
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text("Settings", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Row(modifier = Modifier.fillMaxWidth().background(CosmicCard, RoundedCornerShape(12.dp)).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Private Account", color = TextPrimary)
+            Switch(
+                checked = privateAccount,
+                onCheckedChange = {
+                    privateAccount = it
+                    db?.collection("pivo_users")?.document(user.uid)?.update("isPrivate", it)
+                }
+            )
+        }
+
+        Row(modifier = Modifier.fillMaxWidth().background(CosmicCard, RoundedCornerShape(12.dp)).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Data Saver", color = TextPrimary)
+            Switch(checked = dataSaver, onCheckedChange = { dataSaver = it })
+        }
+
+        if (!user.isVerified) {
+            Card(colors = CardDefaults.cardColors(containerColor = CosmicCard), shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Request Blue Tick Verification", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = verifyNote,
+                        onValueChange = { verifyNote = it },
+                        placeholder = { Text("Why should your account get verified?", color = TextMuted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (db != null) {
+                                scope.launch {
+                                    db.collection("verification_requests").add(
+                                        mapOf(
+                                            "uid" to user.uid,
+                                            "username" to user.username,
+                                            "note" to verifyNote.trim(),
+                                            "status" to "pending",
+                                            "createdAt" to System.currentTimeMillis()
+                                        )
+                                    ).await()
+                                    verifyNote = ""
+                                    Toast.makeText(context, "Verification request submitted", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Apply for Blue Tick", color = VoidBlack, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        TextButton(onClick = {
+            val url = releaseInfo?.apkUrl ?: ""
+            if (url.startsWith("http")) {
+                downloadAndInstallApk(context, url, "pivo_update_${releaseInfo?.latestVersionCode ?: currentVersionCode}.apk")
+            } else {
+                Toast.makeText(context, "Version $currentVersionCode • No new APK URL configured", Toast.LENGTH_SHORT).show()
+            }
+        }) {
+            Text("In-App Update (v$currentVersionCode)", color = ElectricBlue, fontWeight = FontWeight.Bold)
+        }
+
+        TextButton(onClick = onOpenWallet) {
+            Text("Pivo Coins & Spin (${user.coins} Coins)", color = GoldCoin, fontWeight = FontWeight.Bold)
+        }
+        if (user.isAdmin) {
+            TextButton(onClick = onOpenAdmin) {
+                Text("Admin Panel", color = ElectricBlue, fontWeight = FontWeight.Bold)
+            }
+        }
+        TextButton(onClick = onSignOut) {
+            Text("Log Out", color = PivoMagenta, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PivoGalleryPickerSheet(
+    onDismiss: () -> Unit,
+    onPick: (Uri, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var itemsList by remember { mutableStateOf<List<LocalGalleryMedia>>(emptyList()) }
+    var selected by remember { mutableStateOf<LocalGalleryMedia?>(null) }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val loaded = loadGalleryItems(context)
+        itemsList = loaded
+        if (loaded.isNotEmpty()) selected = loaded.first()
     }
 
     LaunchedEffect(Unit) {
@@ -2880,112 +2871,39 @@ fun InstagramGalleryBottomSheet(
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        permLauncher.launch(perms)
+        launcher.launch(perms)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = VoidBlack,
-        dragHandle = null
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).statusBarsPadding()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextPrimary)
-                }
-                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = VoidBlack) {
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss) { Text("Cancel", color = TextMuted) }
+                Text("Gallery", color = TextPrimary, fontWeight = FontWeight.Bold)
                 TextButton(
-                    enabled = selectedItem != null,
+                    enabled = selected != null,
                     onClick = {
-                        selectedItem?.let {
-                            onMediaSelected(it.uri, it.isVideo)
-                            onDismiss()
-                        }
+                        selected?.let { onPick(it.uri, it.isVideo) }
+                        onDismiss()
                     }
-                ) {
-                    Text(
-                        "Next",
-                        color = if (selectedItem != null) ElectricBlue else TextMuted,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp
-                    )
-                }
+                ) { Text("Select", color = ElectricBlue, fontWeight = FontWeight.Bold) }
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(250.dp)
-                    .background(CosmicSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selectedItem != null) {
-                    AsyncImage(
-                        model = selectedItem!!.uri,
-                        contentDescription = "Preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (selectedItem!!.isVideo) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(VoidBlack.copy(alpha = 0.65f))
-                                .padding(12.dp)
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "Video", tint = Color.White, modifier = Modifier.size(32.dp))
-                        }
-                    }
-                } else {
-                    Text("No photos or videos found", color = TextMuted)
-                }
-            }
-
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.fillMaxSize().padding(top = 2.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
-                items(galleryItems) { item ->
-                    val isSelected = selectedItem?.uri == item.uri
+                items(itemsList) { item ->
+                    val isSel = selected?.uri == item.uri
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
-                            .clickable { selectedItem = item }
-                            .border(
-                                width = if (isSelected) 2.5.dp else 0.dp,
-                                color = if (isSelected) ElectricBlue else Color.Transparent
-                            )
+                            .clickable { selected = item }
+                            .border(if (isSel) 2.5.dp else 0.dp, if (isSel) ElectricBlue else Color.Transparent)
                     ) {
-                        AsyncImage(
-                            model = item.uri,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (isSelected) {
-                            Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.22f)))
-                        }
+                        AsyncImage(model = item.uri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         if (item.isVideo) {
-                            val sec = (item.durationMs / 1000).coerceAtLeast(1)
-                            val min = sec / 60
-                            val remSec = sec % 60
-                            Text(
-                                text = String.format("%d:%02d", min, remSec),
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(4.dp)
-                                    .background(VoidBlack.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp))
                         }
                     }
                 }
@@ -3004,22 +2922,22 @@ fun StickerCapableMessageInput(
     AndroidView(
         factory = { ctx ->
             EditText(ctx).apply {
-                hint = "Message or sticker..."
+                hint = "Message..."
                 setHintTextColor(android.graphics.Color.GRAY)
                 setTextColor(android.graphics.Color.WHITE)
                 textSize = 14f
-                setPadding(36, 24, 36, 24)
-                setBackgroundColor(android.graphics.Color.parseColor("#171728"))
-                doAfterTextChanged { editable ->
-                    val current = editable?.toString() ?: ""
-                    if (current != text) onTextChange(current)
+                setPadding(36, 22, 36, 22)
+                setBackgroundColor(android.graphics.Color.parseColor("#191629"))
+                doAfterTextChanged { ed ->
+                    val cur = ed?.toString() ?: ""
+                    if (cur != text) onTextChange(cur)
                 }
             }
         },
-        update = { editText ->
-            if (editText.text.toString() != text) {
-                editText.setText(text)
-                editText.setSelection(text.length)
+        update = { edit ->
+            if (edit.text.toString() != text) {
+                edit.setText(text)
+                edit.setSelection(text.length)
             }
         },
         modifier = modifier.clip(RoundedCornerShape(24.dp))
@@ -3027,52 +2945,90 @@ fun StickerCapableMessageInput(
 }
 
 @Composable
-fun CosmicAvatar(name: String, avatarUrl: String, sizeDp: Int) {
+fun PivoLogoMark(sizeDp: Int) {
     Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(CosmicGradient),
+        modifier = Modifier.size(sizeDp.dp).clip(RoundedCornerShape((sizeDp * 0.28f).dp)).background(PivoBrandGradient),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("P", color = Color.White, fontWeight = FontWeight.Black, fontSize = (sizeDp * 0.52f).sp)
+    }
+}
+
+@Composable
+fun PivoAvatar(name: String, avatarUrl: String, sizeDp: Int) {
+    Box(
+        modifier = Modifier.size(sizeDp.dp).clip(CircleShape).background(PivoBrandGradient),
         contentAlignment = Alignment.Center
     ) {
         if (avatarUrl.startsWith("http")) {
-            AsyncImage(
-                model = avatarUrl,
-                contentDescription = name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            AsyncImage(model = avatarUrl, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
             Text(
                 text = name.firstOrNull()?.uppercase() ?: "P",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
-                fontSize = (sizeDp / 2.4).sp
+                fontSize = (sizeDp / 2.4f).sp
             )
         }
     }
 }
 
 @Composable
-fun VerifiedBadge(sizeDp: Int) {
-    Icon(
-        Icons.Filled.Verified,
-        contentDescription = "Verified",
-        tint = ElectricBlue,
-        modifier = Modifier.size(sizeDp.dp)
-    )
+fun VerifiedTick(sizeDp: Int) {
+    Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = ElectricBlue, modifier = Modifier.size(sizeDp.dp))
 }
 
 @Composable
-fun StatColumn(count: String, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onClick() }) {
+fun ProfileStat(count: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(count, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         Text(label, color = TextMuted, fontSize = 12.sp)
     }
 }
 
-fun loadDeviceGalleryMedia(context: Context): List<LocalGalleryMedia> {
-    val result = mutableListOf<LocalGalleryMedia>()
+private fun downloadAndInstallApk(context: Context, apkUrl: String, fileName: String) {
+    runCatching {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val request = DownloadManager.Request(Uri.parse(apkUrl))
+            .setTitle("PIVO Update")
+            .setDescription("Downloading PIVO APK...")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+
+        val downloadId = dm.enqueue(request)
+        Toast.makeText(context, "Downloading update...", Toast.LENGTH_SHORT).show()
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+                if (id == downloadId) {
+                    runCatching { context.unregisterReceiver(this) }
+                    val apkFile = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName)
+                    if (apkFile.exists()) {
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(installIntent)
+                    }
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+        }
+    }.onFailure {
+        Toast.makeText(context, it.localizedMessage ?: "Update failed", Toast.LENGTH_LONG).show()
+    }
+}
+
+fun loadGalleryItems(context: Context): List<LocalGalleryMedia> {
+    val list = mutableListOf<LocalGalleryMedia>()
     val collection = MediaStore.Files.getContentUri("external")
     val projection = arrayOf(
         MediaStore.Files.FileColumns._ID,
@@ -3080,37 +3036,34 @@ fun loadDeviceGalleryMedia(context: Context): List<LocalGalleryMedia> {
         MediaStore.Video.Media.DURATION
     )
     val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?"
-    val selectionArgs = arrayOf(
+    val args = arrayOf(
         MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
         MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
     )
-    val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
-
     runCatching {
-        context.contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-            val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+        context.contentResolver.query(collection, projection, selection, args, "${MediaStore.Files.FileColumns.DATE_ADDED} DESC")?.use { c ->
+            val idCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val typeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val durCol = c.getColumnIndex(MediaStore.Video.Media.DURATION)
             var count = 0
-            while (cursor.moveToNext() && count < 150) {
-                val id = cursor.getLong(idCol)
-                val mediaType = cursor.getInt(typeCol)
-                val isVid = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                val contentUri = if (isVid) {
+            while (c.moveToNext() && count < 150) {
+                val id = c.getLong(idCol)
+                val isVid = c.getInt(typeCol) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                val uri = if (isVid) {
                     ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
                 } else {
                     ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
                 }
-                val dur = if (isVid && durCol >= 0) cursor.getLong(durCol) else 0L
-                result.add(LocalGalleryMedia(uri = contentUri, isVideo = isVid, durationMs = dur))
+                val dur = if (isVid && durCol >= 0) c.getLong(durCol) else 0L
+                list.add(LocalGalleryMedia(uri, isVid, dur))
                 count++
             }
         }
     }
-    return result
+    return list
 }
 
-suspend fun uploadPermanentMedia(context: Context, uri: Uri, folder: String): String = withContext(Dispatchers.IO) {
+suspend fun uploadToCloudinary(context: Context, uri: Uri, folder: String): String = withContext(Dispatchers.IO) {
     runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext ""
         val boundary = "----PivoBoundary${UUID.randomUUID()}"
@@ -3123,11 +3076,11 @@ suspend fun uploadPermanentMedia(context: Context, uri: Uri, folder: String): St
         DataOutputStream(conn.outputStream).use { out ->
             out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"upload_preset\"\r\n\r\npivo_unsigned\r\n")
             out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"folder\"\r\n\r\n$folder\r\n")
-            out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload_${System.currentTimeMillis()}\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+            out.writeBytes("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pivo_${System.currentTimeMillis()}\"\r\nContent-Type: application/octet-stream\r\n\r\n")
             out.write(bytes)
             out.writeBytes("\r\n--$boundary--\r\n")
         }
-        val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
-        JSONObject(responseStr).optString("secure_url", "")
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        JSONObject(body).optString("secure_url", "")
     }.getOrDefault("")
 }
