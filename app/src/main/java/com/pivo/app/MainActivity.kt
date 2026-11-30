@@ -3455,4 +3455,3 @@ suspend fun uploadToCloudinary(context: Context, uri: Uri, folder: String): Stri
         JSONObject(body).optString("secure_url", "")
     }.getOrDefault("")
 }
-q
