@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -126,11 +127,13 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Visibility
@@ -576,7 +579,7 @@ fun PostThumb(p: PivoPost, heightDp: Int) {
 fun PivoBottomBar(selected: Int, onSelect: (Int) -> Unit) {
     val items = listOf(
         Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"),
-        Triple(Icons.Filled.Search, Icons.Outlined.Search, "Explore"),
+        Triple(Icons.Filled.Search, Icons.Filled.Search, "Explore"),
         Triple(Icons.Outlined.Payments, Icons.Outlined.Payments, "Coins"),
         Triple(Icons.Outlined.AddBox, Icons.Outlined.AddBox, "Create"),
         Triple(Icons.Filled.Person, Icons.Outlined.PersonOutline, "Profile")
@@ -3493,7 +3496,7 @@ fun PivoProfileScreen(
                 Icon(
                     when (gridTab) {
                         0 -> Icons.Outlined.GridView
-                        1 -> Icons.Outlined.Movie
+                        1 -> Icons.Filled.Movie
                         else -> Icons.Outlined.BookmarkBorder
                     },
                     contentDescription = null,
@@ -3531,6 +3534,17 @@ fun PivoProfileScreen(
                 items(shownList) { post -> PostThumb(post, 125) }
             }
         }
+    }
+}
+
+private fun PremiumMiniTag(label: String, tint: Color) {
+    Surface(
+        color = tint.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f))
+    ) {
+        Text(label, color = tint, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
     }
 }
 
