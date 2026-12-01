@@ -575,26 +575,50 @@ fun PostThumb(p: PivoPost, heightDp: Int) {
 @Composable
 fun PivoBottomBar(selected: Int, onSelect: (Int) -> Unit) {
     val items = listOf(
-        Pair(Icons.Filled.Home, Icons.Outlined.Home),
-        Pair(Icons.Filled.Search, Icons.Filled.Search),
-        Pair(Icons.Outlined.AddBox, Icons.Outlined.AddBox),
-        Pair(Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-        Pair(Icons.Filled.Person, Icons.Outlined.PersonOutline)
+        Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"),
+        Triple(Icons.Filled.Search, Icons.Filled.Search, "Explore"),
+        Triple(Icons.Outlined.Payments, Icons.Outlined.Payments, "Pivo Coins"),
+        Triple(Icons.Outlined.AddBox, Icons.Outlined.AddBox, "Create"),
+        Triple(Icons.Filled.Person, Icons.Outlined.PersonOutline, "Profile")
     )
-    Column(modifier = Modifier.fillMaxWidth().background(VoidBlack.copy(alpha = 0.97f))) {
-        Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(PivoLine))
+    Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF08060D))) {
+        Box(modifier = Modifier.fillMaxWidth().height(0.7.dp).background(PivoLine.copy(alpha = 0.9f)))
         Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 5.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEachIndexed { i, pair ->
-                IconButton(onClick = { onSelect(i) }) {
-                    Icon(
-                        if (selected == i) pair.first else pair.second,
-                        contentDescription = null,
-                        tint = if (selected == i) PivoLilac else TextPrimary,
-                        modifier = Modifier.size(27.dp)
+            items.forEachIndexed { i, item ->
+                val active = selected == i
+                Column(
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
+                        .clickable { onSelect(i) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier.size(38.dp).clip(CircleShape)
+                            .background(
+                                if (active && i == 2) Brush.linearGradient(listOf(Color(0xFFFFD86B), Color(0xFFE99A22)))
+                                else if (active) Brush.linearGradient(listOf(PivoViolet, PivoMagenta))
+                                else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (active) item.first else item.second,
+                            contentDescription = item.third,
+                            tint = if (active && i == 2) Color(0xFF241204)
+                                else if (active) Color.White else TextMuted,
+                            modifier = Modifier.size(if (i == 2) 23.dp else 22.dp)
+                        )
+                    }
+                    Text(
+                        item.third,
+                        color = if (active) (if (i == 2) GoldCoin else PivoLilac) else TextMuted,
+                        fontSize = 8.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
                     )
                 }
             }
@@ -649,47 +673,46 @@ fun PivoSplashIntro(onFinished: () -> Unit) {
 
 @Composable
 fun PivoAmbientGlowBackground() {
+    val stars = remember {
+        val rng = Random(108)
+        List(50) { Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 1.6f + 0.7f) }
+    }
     val transition = rememberInfiniteTransition(label = "pivo_ambient")
-    val glow by transition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.28f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "premiumGlow"
+    val alphaWave by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "alphaWave"
     )
+
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        drawRect(color = VoidBlack)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(PivoViolet.copy(alpha = glow), Color.Transparent),
-                center = Offset(w * 0.02f, h * 0.04f),
-                radius = w * 0.92f
+                colors = listOf(PivoViolet.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset(w * 0.12f, h * 0.10f),
+                radius = w * 0.65f
             ),
-            radius = w * 0.92f,
-            center = Offset(w * 0.02f, h * 0.04f)
+            radius = w * 0.65f,
+            center = Offset(w * 0.12f, h * 0.10f)
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(PivoMagenta.copy(alpha = glow * 0.42f), Color.Transparent),
-                center = Offset(w * 1.02f, h * 0.74f),
-                radius = w * 0.78f
+                colors = listOf(Color(0xFF5B21B6).copy(alpha = 0.22f), Color.Transparent),
+                center = Offset(w * 0.90f, h * 0.60f),
+                radius = w * 0.60f
             ),
-            radius = w * 0.78f,
-            center = Offset(w * 1.02f, h * 0.74f)
+            radius = w * 0.60f,
+            center = Offset(w * 0.90f, h * 0.60f)
         )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(ElectricBlue.copy(alpha = 0.045f), Color.Transparent),
-                center = Offset(w * 0.82f, h * 0.08f),
-                radius = w * 0.42f
-            ),
-            radius = w * 0.42f,
-            center = Offset(w * 0.82f, h * 0.08f)
-        )
+        stars.forEachIndexed { i, (nx, ny, r) ->
+            drawCircle(
+                color = Color.White.copy(alpha = (if (i % 2 == 0) alphaWave else 1.1f - alphaWave) * 0.7f),
+                radius = r.dp.toPx() * 0.4f,
+                center = Offset(w * nx, h * ny)
+            )
+        }
     }
 }
 
@@ -958,7 +981,6 @@ fun PivoMainShell(
     var showLiveStreamOverlay by remember { mutableStateOf(false) }
     var showBroadcastChannel by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
-    var showWalletSpinDialog by remember { mutableStateOf(false) }
     var showAdminDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var commentTargetPost by remember { mutableStateOf<PivoPost?>(null) }
@@ -1219,7 +1241,7 @@ fun PivoMainShell(
             currentVersionCode = currentVersionCode,
             releaseInfo = releaseInfo,
             onBack = { showSettingsScreen = false },
-            onOpenWallet = { showSettingsScreen = false; showWalletSpinDialog = true },
+            onOpenWallet = { showSettingsScreen = false; selectedTab = 2 },
             onOpenAdmin = { showSettingsScreen = false; showAdminDialog = true },
             onSignOut = { showSettingsScreen = false; onSignOut() }
         )
@@ -1477,65 +1499,6 @@ fun PivoMainShell(
         }
     }
 
-    if (showWalletSpinDialog) {
-        val today = todayKey()
-        val spinsToday = if (user.spinDate == today) user.dailySpinsUsed else 0
-        val spinsLeft = (2 - spinsToday).coerceAtLeast(0)
-        var spinning by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { if (!spinning) showWalletSpinDialog = false },
-            containerColor = CosmicCard,
-            shape = RoundedCornerShape(22.dp),
-            title = { Text("Pivo Coins & Spin (Max 2/day)", color = GoldCoin, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Balance: ${user.coins} Coins", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("• Reel Upload: +75 Coins\n• Post Upload: +25 Coins\n• Daily Spin Limit: 2 spins/day (25–50 coins most common)", color = TextMuted, fontSize = 12.sp)
-                    Text("Spins left today: $spinsLeft / 2", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    PivoGradientButton(
-                        text = if (spinning) "Spinning..." else if (spinsLeft > 0) "Spin Wheel ($spinsLeft left)" else "Daily Limit Reached",
-                        enabled = !spinning && spinsLeft > 0,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            if (db == null) return@PivoGradientButton
-                            spinning = true
-                            scope.launch {
-                                delay(650)
-                                val weightedPool = listOf(25, 30, 35, 40, 45, 50, 25, 30, 40, 50, 15, 75)
-                                val wonCoins = weightedPool.random()
-                                val userRef = db.collection("pivo_users").document(user.uid)
-                                runCatching {
-                                    db.runTransaction { tx ->
-                                        val snap = tx.get(userRef)
-                                        val sDate = snap.getString("spinDate") ?: ""
-                                        val used = if (sDate == today) (snap.getLong("dailySpinsUsed") ?: 0L).toInt() else 0
-                                        if (used >= 2) throw IllegalStateException("Daily spin limit reached")
-                                        tx.update(
-                                            userRef,
-                                            mapOf(
-                                                "coins" to FieldValue.increment(wonCoins.toLong()),
-                                                "spinDate" to today,
-                                                "dailySpinsUsed" to (used + 1)
-                                            )
-                                        )
-                                    }.await()
-                                    Toast.makeText(context, "Won +$wonCoins PIVO Coins!", Toast.LENGTH_SHORT).show()
-                                }.onFailure {
-                                    Toast.makeText(context, it.localizedMessage ?: "Spin error", Toast.LENGTH_SHORT).show()
-                                }
-                                spinning = false
-                            }
-                        }
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { if (!spinning) showWalletSpinDialog = false }) { Text("Done", color = TextPrimary) }
-            }
-        )
-    }
-
     if (showEditProfileDialog) {
         var name by remember { mutableStateOf(user.fullName) }
         var handleInput by remember { mutableStateOf(user.username) }
@@ -1733,7 +1696,7 @@ fun PivoMainShell(
 
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = { PivoBottomBar(selected = selectedTab, onSelect = { selectedTab = it }) }
+        bottomBar = { if (selectedTab != 5) PivoBottomBar(selected = selectedTab, onSelect = { selectedTab = it }) }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
@@ -1744,8 +1707,9 @@ fun PivoMainShell(
                     posts = posts,
                     onOpenDm = { showDmScreen = true },
                     onOpenBroadcast = { showBroadcastChannel = true },
+                    onOpenReels = { selectedTab = 5 },
                     onOpenStory = { activeStory = it },
-                    onAddStoryTab = { selectedTab = 2 },
+                    onAddStoryTab = { selectedTab = 3 },
                     onToggleLike = { p ->
                         val ref = db?.collection("pivo_posts")?.document(p.id)
                         if (p.likedBy.contains(user.uid)) ref?.update("likedBy", FieldValue.arrayRemove(user.uid))
@@ -1765,13 +1729,18 @@ fun PivoMainShell(
                     posts = posts,
                     onOpenProfile = { viewingProfileUser = it }
                 )
-                2 -> PivoCameraStudioScreen(
+                2 -> PivoCoinsScreen(
+                    user = user,
+                    db = db,
+                    onOpenProfile = { selectedTab = 4 }
+                )
+                3 -> PivoCameraStudioScreen(
                     currentUser = user,
                     db = db,
                     onOpenLive = { showLiveStreamOverlay = true },
                     onPublished = { selectedTab = 0 }
                 )
-                3 -> PivoReelsScreen(
+                5 -> PivoReelsScreen(
                     user = user,
                     userMap = userMap,
                     reels = posts.filter { it.isReel || it.isVideo },
@@ -1785,7 +1754,8 @@ fun PivoMainShell(
                     },
                     onOpenComments = { commentTargetPost = it },
                     onShare = { shareTargetPost = it },
-                    onOpenProfile = { viewingProfileUser = it }
+                    onOpenProfile = { viewingProfileUser = it },
+                    onBack = { selectedTab = 0 }
                 )
                 4 -> PivoProfileScreen(
                     user = user,
@@ -1800,7 +1770,6 @@ fun PivoMainShell(
                         }
                         context.startActivity(Intent.createChooser(intent, "Share Profile"))
                     },
-                    onOpenWalletSpin = { showWalletSpinDialog = true },
                     onOpenAdmin = { showAdminDialog = true },
                     onOpenSettings = { showSettingsScreen = true }
                 )
@@ -1819,6 +1788,7 @@ fun PivoHomeScreen(
     posts: List<PivoPost>,
     onOpenDm: () -> Unit,
     onOpenBroadcast: () -> Unit,
+    onOpenReels: () -> Unit,
     onOpenStory: (PivoStory) -> Unit,
     onAddStoryTab: () -> Unit,
     onToggleLike: (PivoPost) -> Unit,
@@ -1829,31 +1799,19 @@ fun PivoHomeScreen(
 ) {
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PivoLogoMark(sizeDp = 34)
-                Spacer(Modifier.width(9.dp))
-                Column {
-                    Text("Pivo", color = TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.Black)
-                    Text("YOUR SOCIAL UNIVERSE", color = PivoLilac, fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                }
+            Spacer(Modifier.width(66.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                PivoLogoMark(sizeDp = 27)
+                Spacer(modifier = Modifier.width(7.dp))
+                Text("Pivo", color = TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = GoldCoin.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.38f)),
-                    modifier = Modifier.clickable { onOpenProfile(user) }
-                ) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("✦", color = GoldCoin, fontSize = 12.sp)
-                        Spacer(Modifier.width(5.dp))
-                        Text(formatCount(user.coins), color = GoldCoin, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenReels) {
+                    Icon(Icons.Filled.Movie, contentDescription = "Reels", tint = PivoLilac)
                 }
                 IconButton(onClick = onOpenBroadcast) {
                     Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast", tint = TextPrimary)
@@ -1864,52 +1822,35 @@ fun PivoHomeScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 18.dp)
-        ) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("STORIES", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.7.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text("Share a moment  ↗", color = PivoLilac, fontSize = 10.sp,
-                        modifier = Modifier.clickable { onAddStoryTab() })
-                }
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(15.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onAddStoryTab() }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onAddStoryTab() }) {
                             Box(contentAlignment = Alignment.BottomEnd) {
                                 Box(
-                                    modifier = Modifier.size(69.dp).border(1.5.dp, PivoLine, CircleShape).padding(4.dp),
+                                    modifier = Modifier.size(68.dp).border(1.5.dp, PivoLine, CircleShape).padding(4.dp),
                                     contentAlignment = Alignment.Center
                                 ) { PivoAvatar(user.username, user.avatarUrl, 58) }
                                 Box(
-                                    modifier = Modifier.size(23.dp).clip(CircleShape).background(PivoBrandGradient)
-                                        .border(2.dp, VoidBlack, CircleShape),
+                                    modifier = Modifier.size(22.dp).clip(CircleShape).background(PivoViolet).border(2.dp, VoidBlack, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White,
-                                        modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Text("Your story", color = TextMuted, fontSize = 10.sp)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Your story", color = TextMuted, fontSize = 11.sp)
                         }
                     }
                     items(stories) { st ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onOpenStory(st) }) {
-                            PivoRingAvatar(st.author, st.authorAvatar, 59)
-                            Spacer(Modifier.height(5.dp))
-                            Text(st.author, color = TextPrimary, fontSize = 10.sp, maxLines = 1)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenStory(st) }) {
+                            PivoRingAvatar(st.author, st.authorAvatar, 58)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(st.author, color = TextPrimary, fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -1917,106 +1858,16 @@ fun PivoHomeScreen(
 
             if (posts.isEmpty()) {
                 item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 22.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF28134A), Color(0xFF171126), Color(0xFF10101A))
-                                )
-                            )
-                            .border(1.dp, PivoLilac.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
-                            .padding(20.dp)
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 80.dp, horizontal = 24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = PivoViolet.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, PivoLilac.copy(alpha = 0.35f))
-                            ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = PivoLilac,
-                                    modifier = Modifier.padding(10.dp).size(22.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("WELCOME TO PIVO", color = PivoLilac, fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
-                                Text("Your space. Your story.", color = TextPrimary, fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        Text("Make your first moment count.", color = Color.White, fontSize = 24.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 29.sp)
-                        Spacer(Modifier.height(7.dp))
                         Text(
-                            "Share a photo, publish a Reel or add a Story. Your people are waiting to see what you create.",
-                            color = Color(0xFFC7BED8), fontSize = 12.sp, lineHeight = 18.sp
+                            "No posts yet. Tap + below to create your first post or reel!",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Box(
-                                modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(PivoBrandGradient).clickable { onAddStoryTab() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White,
-                                        modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Create a story", color = Color.White, fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Box(
-                                modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(14.dp))
-                                    .clickable { onOpenProfile(user) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("View profile", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("A LITTLE INSPIRATION", color = PivoLilac, fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
-                            Text("What will you share today?", color = TextPrimary, fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold)
-                        }
-                        Text("PIVO ✦", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        listOf(
-                            Triple("01", "Your day", "Add a Story"),
-                            Triple("02", "Your vibe", "Post a photo"),
-                            Triple("03", "Your move", "Create a Reel")
-                        ).forEach { item ->
-                            Column(
-                                modifier = Modifier.weight(1f).height(112.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Brush.linearGradient(listOf(CosmicCard, Color(0xFF211536))))
-                                    .border(1.dp, PivoLine, RoundedCornerShape(18.dp))
-                                    .padding(11.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(item.first, color = PivoLilac, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                                Column {
-                                    Text(item.second, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(item.third, color = TextMuted, fontSize = 9.sp)
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -2028,50 +1879,46 @@ fun PivoHomeScreen(
                 val isLiked = post.likedBy.contains(user.uid)
                 val isSaved = post.savedBy.contains(user.uid)
 
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, PivoLine.copy(alpha = 0.8f), RoundedCornerShape(22.dp))
-                        .padding(bottom = 10.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clickable {
-                                onOpenProfile(authorObj ?: PivoUser(
-                                    uid = post.authorUid, username = post.author, fullName = post.author,
-                                    avatarUrl = avatar, isVerified = verified
-                                ))
+                                onOpenProfile(
+                                    authorObj ?: PivoUser(uid = post.authorUid, username = post.author, fullName = post.author, avatarUrl = avatar, isVerified = verified)
+                                )
                             }
                         ) {
-                            PivoAvatar(post.author, avatar, 40)
-                            Spacer(Modifier.width(10.dp))
+                            PivoAvatar(post.author, avatar, 38)
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(post.author, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                     if (verified) {
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         VerifiedTick(14)
                                     }
-                                    if (post.isRepost) Text("  •  Repost", color = ElectricBlue, fontSize = 10.sp)
+                                    if (post.isRepost) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("• Repost", color = ElectricBlue, fontSize = 11.sp)
+                                    }
                                 }
-                                if (post.location.isNotBlank()) Text(post.location, color = TextMuted, fontSize = 10.sp)
+                                if (post.location.isNotBlank()) {
+                                    Text(post.location, color = TextMuted, fontSize = 11.sp)
+                                }
                             }
                         }
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "More options", tint = TextMuted)
+                        Icon(Icons.Outlined.MoreVert, contentDescription = null, tint = TextPrimary)
                     }
 
+                    Spacer(modifier = Modifier.height(8.dp))
                     val thumb = thumbnailForPost(post)
                     if (thumb.startsWith("http")) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp)
-                                .height(360.dp).clip(RoundedCornerShape(17.dp))
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(320.dp).clip(RoundedCornerShape(16.dp))) {
                             AsyncImage(
                                 model = thumb,
                                 contentDescription = null,
@@ -2080,53 +1927,77 @@ fun PivoHomeScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                             Surface(
-                                color = VoidBlack.copy(alpha = 0.72f),
-                                shape = RoundedCornerShape(50),
+                                color = VoidBlack.copy(alpha = 0.65f),
+                                shape = CircleShape,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
                             ) {
-                                Text(if (post.isReel) "REEL" else "POST", color = Color.White,
-                                    fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                Text(
+                                    if (post.isReel) "REEL" else "1/1",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { onToggleLike(post) }) {
-                                Icon(if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Like", tint = if (isLiked) PivoMagenta else TextPrimary)
+                                Icon(
+                                    if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) PivoMagenta else TextPrimary
+                                )
                             }
-                            Text(formatCount(post.likedBy.size), color = TextPrimary, fontSize = 12.sp)
+                            Text(formatCount(post.likedBy.size), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             IconButton(onClick = { onOpenComments(post) }) {
                                 Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comment", tint = TextPrimary)
                             }
-                            Text(formatCount(post.commentCount), color = TextPrimary, fontSize = 12.sp)
+                            Text(formatCount(post.commentCount), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             IconButton(onClick = { onShare(post) }) {
                                 Icon(Icons.Filled.Repeat, contentDescription = "Repost", tint = TextPrimary)
                             }
+                            Text(formatCount(post.repostCount), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         IconButton(onClick = { onToggleSave(post) }) {
-                            Icon(if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = "Save", tint = if (isSaved) GoldCoin else TextPrimary)
+                            Icon(
+                                if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "Bookmark",
+                                tint = if (isSaved) GoldCoin else TextPrimary
+                            )
                         }
                     }
-                    Column(Modifier.padding(horizontal = 14.dp)) {
+
+                    Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                         if (post.caption.isNotBlank()) {
-                            Text(styledCaption(post.author, post.caption), color = TextPrimary,
-                                fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                styledCaption(post.author, post.caption),
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (post.commentCount > 0) {
-                            Text("View all ${post.commentCount} comments", color = TextMuted, fontSize = 11.sp,
-                                modifier = Modifier.clickable { onOpenComments(post) }.padding(top = 4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                "View all ${post.commentCount} comments",
+                                color = TextMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable { onOpenComments(post) }
+                            )
                         }
                         val ago = timeAgo(post.createdAt)
-                        if (ago.isNotBlank()) Text(ago.uppercase(), color = TextMuted, fontSize = 9.sp,
-                            modifier = Modifier.padding(top = 5.dp), letterSpacing = 0.7.sp)
+                        if (ago.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(ago, color = TextMuted, fontSize = 11.sp)
+                        }
                     }
                 }
             }
@@ -2153,105 +2024,53 @@ fun PivoExploreScreen(
             else -> posts
         }
         if (search.isBlank()) base else base.filter {
-            it.caption.contains(search, ignoreCase = true) ||
-                it.author.contains(search, ignoreCase = true) ||
-                it.location.contains(search, ignoreCase = true)
+            it.caption.contains(search, ignoreCase = true) || it.author.contains(search, ignoreCase = true) || it.location.contains(search, ignoreCase = true)
         }
     }
+
     val filteredUsers = remember(users, search) {
         if (search.isBlank()) users else users.filter {
             it.username.contains(search, ignoreCase = true) || it.fullName.contains(search, ignoreCase = true)
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(8.dp))
-        Text("Discover", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Black)
-        Text("Find your next favourite creator.", color = TextMuted, fontSize = 12.sp)
-        Spacer(Modifier.height(15.dp))
-        PivoSearchField(value = search, onChange = { search = it }, hint = "Search people, posts, places…")
-        Spacer(Modifier.height(12.dp))
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PivoLogoMark(sizeDp = 24)
+            Spacer(Modifier.width(7.dp))
+            Text("Pivo", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        PivoSearchField(value = search, onChange = { search = it }, hint = "Search on Pivo")
+        Spacer(modifier = Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(tabs) { tab ->
                 PivoChip(text = tab, selected = selectedFilter == tab, onClick = { selectedFilter = tab })
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (selectedFilter == "People" || search.isNotBlank()) {
-            if (filteredUsers.isEmpty()) {
-                PremiumEmptyPanel(
-                    eyebrow = "PEOPLE SEARCH",
-                    title = "No creators found",
-                    detail = "Try another username or search term."
-                )
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
-                    items(filteredUsers) { u ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                                .background(CosmicSurface).border(1.dp, PivoLine, RoundedCornerShape(18.dp))
-                                .clickable { onOpenProfile(u) }.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PivoRingAvatar(u.username, u.avatarUrl, 48)
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(u.username, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    if (u.isVerified) {
-                                        Spacer(Modifier.width(4.dp))
-                                        VerifiedTick(14)
-                                    }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                items(filteredUsers) { u ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CosmicCard).clickable { onOpenProfile(u) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PivoAvatar(u.username, u.avatarUrl, 44)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(u.username, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                if (u.isVerified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedTick(14)
                                 }
-                                Text(u.fullName, color = TextMuted, fontSize = 11.sp)
                             }
-                            Text("VIEW  ›", color = PivoLilac, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                }
-            }
-        } else if (filteredPosts.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF35145B), Color(0xFF171126), Color(0xFF11101A))))
-                        .border(1.dp, PivoLilac.copy(alpha = 0.28f), RoundedCornerShape(25.dp))
-                        .padding(18.dp)
-                ) {
-                    Column {
-                        PremiumMiniTag("PIVO DISCOVER", PivoLilac)
-                        Spacer(Modifier.height(13.dp))
-                        Text("Explore beyond\nyour circle.", color = Color.White, fontSize = 25.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 29.sp)
-                        Spacer(Modifier.height(7.dp))
-                        Text("New posts and creators will appear here as the community grows.",
-                            color = Color(0xFFC9C0D8), fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                }
-                Text("EXPLORE CATEGORIES", color = TextMuted, fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
-                val categories = listOf(
-                    "Photography" to "01",
-                    "Music & Audio" to "02",
-                    "Travel" to "03",
-                    "Technology" to "04",
-                    "Style" to "05",
-                    "Creators" to "06"
-                )
-                categories.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { (name, number) ->
-                            Row(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                    .background(CosmicCard).border(1.dp, PivoLine, RoundedCornerShape(16.dp))
-                                    .padding(13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(number, color = PivoLilac, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                                Spacer(Modifier.width(9.dp))
-                                Text(name, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            Text(u.fullName, color = TextMuted, fontSize = 12.sp)
                         }
                     }
                 }
@@ -2259,33 +2078,13 @@ fun PivoExploreScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(filteredPosts) { p -> PostThumb(p, 145) }
+                items(filteredPosts) { p -> PostThumb(p, 135) }
             }
         }
-    }
-}
-
-@Composable
-private fun PremiumEmptyPanel(eyebrow: String, title: String, detail: String) {
-    Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(CosmicSurface).border(1.dp, PivoLine, RoundedCornerShape(22.dp))
-            .padding(22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = PivoLilac,
-            modifier = Modifier.size(32.dp))
-        Spacer(Modifier.height(12.dp))
-        Text(eyebrow, color = PivoLilac, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.4.sp)
-        Spacer(Modifier.height(6.dp))
-        Text(title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(5.dp))
-        Text(detail, color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -2783,7 +2582,8 @@ fun PivoReelsScreen(
     onToggleFollow: (PivoPost) -> Unit,
     onOpenComments: (PivoPost) -> Unit,
     onShare: (PivoPost) -> Unit,
-    onOpenProfile: (PivoUser) -> Unit
+    onOpenProfile: (PivoUser) -> Unit,
+    onBack: () -> Unit
 ) {
     var reelsMode by remember { mutableStateOf("Reels") }
     val listToShow = remember(reels, reelsMode, user.followingList) {
@@ -2794,53 +2594,13 @@ fun PivoReelsScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(VoidBlack).statusBarsPadding()) {
         if (listToShow.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF321454), Color(0xFF171126), Color(0xFF0D0C14))))
-                        .border(1.dp, PivoLilac.copy(alpha = 0.28f), RoundedCornerShape(28.dp))
-                        .padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier.size(92.dp).clip(RoundedCornerShape(27.dp))
-                            .background(PivoBrandGradient),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White,
-                            modifier = Modifier.size(52.dp))
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text(if (reelsMode == "Friends") "YOUR FRIENDS' MOMENTS" else "PIVO REELS",
-                        color = PivoLilac, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.8.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        if (reelsMode == "Friends") "Their next Reel is on its way." else "The next big thing starts with you.",
-                        color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (reelsMode == "Friends") "Follow creators and friends to see the moments they share here."
-                        else "Your vertical video stage is ready. Create a Reel and let the community discover it.",
-                        color = Color(0xFFC9C0D8), fontSize = 12.sp, lineHeight = 18.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Surface(
-                        color = GoldCoin.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.35f))
-                    ) {
-                        Text("✦  Creator reward: +75 Coins per eligible Reel",
-                            color = GoldCoin, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp))
-                    }
-                }
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    if (reelsMode == "Friends") "No Reels from friends yet." else "No Reels uploaded yet. Upload a Reel to earn +75 Coins!",
+                    color = TextMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(24.dp)
+                )
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -2968,10 +2728,14 @@ fun PivoReelsScreen(
         }
 
         Row(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 7.dp, start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("Reels", "Friends").forEach { modeLabel ->
                 Row(verticalAlignment = Alignment.Top, modifier = Modifier.clickable { reelsMode = modeLabel }) {
                     Text(
@@ -2989,6 +2753,284 @@ fun PivoReelsScreen(
         }
     }
 }
+}
+
+// ───────────────────────── PIVO COINS WALLET ─────────────────────────
+
+@Composable
+fun PivoCoinsScreen(
+    user: PivoUser,
+    db: FirebaseFirestore?,
+    onOpenProfile: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val today = todayKey()
+    val spinsToday = if (user.spinDate == today) user.dailySpinsUsed else 0
+    val spinsLeft = (2 - spinsToday).coerceAtLeast(0)
+    var spinning by remember { mutableStateOf(false) }
+    var infoDialog by remember { mutableStateOf<String?>(null) }
+
+    if (infoDialog != null) {
+        AlertDialog(
+            onDismissRequest = { infoDialog = null },
+            containerColor = CosmicCard,
+            title = { Text(infoDialog!!, color = GoldCoin, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    when (infoDialog) {
+                        "Send Coins" -> "Coin transfers between users will be enabled after secure transfer and anti-fraud checks are connected."
+                        "Receive Coins" -> "Your Pivo Coins balance is linked to your account. A shareable receive code will be added here."
+                        "Transaction History" -> "Your coin activity history will appear here once transaction records are enabled."
+                        "Coin Shop" -> "The Pivo Coin Shop will offer creator gifts, profile themes and eligible digital items."
+                        "Redeem Rewards" -> "Redeem options will appear here when reward partners and redemption rules are configured."
+                        else -> "This wallet feature is being prepared."
+                    },
+                    color = TextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { infoDialog = null }) { Text("Got it", color = PivoLilac) }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
+                    tint = TextPrimary, modifier = Modifier.clickable { onOpenProfile() }.size(22.dp))
+                Spacer(Modifier.width(13.dp))
+                Text("Pivo Coins", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black)
+            }
+            Surface(
+                color = GoldCoin.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, GoldCoin.copy(alpha = 0.35f))
+            ) {
+                Text("PIVO WALLET", color = GoldCoin, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // Main balance card
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(27.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF481A78), Color(0xFF201037), Color(0xFF100D19))))
+                .border(1.dp, GoldCoin.copy(alpha = 0.55f), RoundedCornerShape(27.dp))
+                .padding(19.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(190.dp).align(Alignment.CenterEnd)
+                    .background(Brush.radialGradient(listOf(PivoMagenta.copy(alpha = 0.23f), Color.Transparent)), CircleShape)
+            )
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.size(74.dp).clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color(0xFFFFE58A), Color(0xFFE99B19))))
+                            .border(2.dp, Color(0xFFFFF0B5), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("P", color = Color(0xFF5B2D05), fontSize = 42.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.width(15.dp))
+                    Column {
+                        Text("YOUR BALANCE", color = Color(0xFFE8D5A5), fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
+                        Spacer(Modifier.height(5.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatCount(user.coins), color = Color.White, fontSize = 31.sp,
+                                fontWeight = FontWeight.Black)
+                            Spacer(Modifier.width(6.dp))
+                            Text("P", color = GoldCoin, fontSize = 19.sp, fontWeight = FontWeight.Black)
+                        }
+                        Text("Pivo Coins", color = Color(0xFFD6C4E7), fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(19.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    WalletAction("Add Coins", Icons.Filled.Add, Modifier.weight(1f)) { infoDialog = "Add Coins" }
+                    WalletAction("Send", Icons.AutoMirrored.Filled.Send, Modifier.weight(1f)) { infoDialog = "Send Coins" }
+                    WalletAction("Receive", Icons.Outlined.Visibility, Modifier.weight(1f)) { infoDialog = "Receive Coins" }
+                    WalletAction("History", Icons.Outlined.History, Modifier.weight(1f)) { infoDialog = "Transaction History" }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("EARN COINS", color = PivoLilac, fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+                Text("More ways to earn", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }
+            Text("VIEW ALL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+
+        WalletEarnRow("Daily Spin", "Spin the wheel for a random reward", "+15–75", Icons.Outlined.History)
+        WalletEarnRow("Publish a post", "Share a moment with your community", "+25", Icons.Outlined.PhotoCamera)
+        WalletEarnRow("Upload an eligible Reel", "Share original short videos", "+75", Icons.Filled.Movie)
+        WalletEarnRow("Refer & invite", "Invite friends to join Pivo", "Coming soon", Icons.Outlined.AccountCircle)
+
+        Spacer(Modifier.height(15.dp))
+
+        // Daily spin feature, using the existing account-level daily limit and transaction.
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF4B167B), Color(0xFF211039), Color(0xFF15101F))))
+                .border(1.dp, PivoLilac.copy(alpha = 0.38f), RoundedCornerShape(25.dp))
+                .padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("DAILY SPIN", color = GoldCoin, fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+                    Spacer(Modifier.height(5.dp))
+                    Text("Spin & earn coins!", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    Text("$spinsLeft of 2 spins left today", color = Color(0xFFD0C1E0), fontSize = 10.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            if (db == null || spinning || spinsLeft <= 0) return@Button
+                            spinning = true
+                            scope.launch {
+                                delay(650)
+                                val weightedPool = listOf(25, 30, 35, 40, 45, 50, 25, 30, 40, 50, 15, 75)
+                                val wonCoins = weightedPool.random()
+                                val userRef = db.collection("pivo_users").document(user.uid)
+                                runCatching {
+                                    db.runTransaction { tx ->
+                                        val snap = tx.get(userRef)
+                                        val sDate = snap.getString("spinDate") ?: ""
+                                        val used = if (sDate == today) (snap.getLong("dailySpinsUsed") ?: 0L).toInt() else 0
+                                        if (used >= 2) throw IllegalStateException("Daily spin limit reached")
+                                        tx.update(userRef, mapOf(
+                                            "coins" to FieldValue.increment(wonCoins.toLong()),
+                                            "spinDate" to today,
+                                            "dailySpinsUsed" to (used + 1)
+                                        ))
+                                    }.await()
+                                    Toast.makeText(context, "Won +$wonCoins PIVO Coins!", Toast.LENGTH_LONG).show()
+                                }.onFailure {
+                                    Toast.makeText(context, it.localizedMessage ?: "Spin error", Toast.LENGTH_SHORT).show()
+                                }
+                                spinning = false
+                            }
+                        },
+                        enabled = !spinning && spinsLeft > 0 && db != null,
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet),
+                        shape = RoundedCornerShape(13.dp)
+                    ) {
+                        Text(if (spinning) "Spinning…" else if (spinsLeft > 0) "Spin Now  →" else "Come back tomorrow",
+                            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
+                Box(
+                    modifier = Modifier.size(112.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFFFFD76B), Color(0xFFB94AFF), Color(0xFF43126B))))
+                        .border(3.dp, GoldCoin.copy(alpha = 0.75f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("✦", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.Black)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(17.dp))
+        Text("MORE OPTIONS", color = PivoLilac, fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp)
+        Spacer(Modifier.height(9.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            WalletFeatureCard("Coin Shop", "Gifts, boosts & more", Icons.Outlined.Payments,
+                Modifier.weight(1f)) { infoDialog = "Coin Shop" }
+            WalletFeatureCard("Redeem", "Use coins for rewards", Icons.Outlined.AutoAwesome,
+                Modifier.weight(1f)) { infoDialog = "Redeem Rewards" }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun WalletAction(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(15.dp))
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(15.dp))
+            .clickable { onClick() }.padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = PivoLilac, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(5.dp))
+        Text(label, color = TextPrimary, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WalletEarnRow(
+    title: String,
+    subtitle: String,
+    reward: String,
+    icon: ImageVector
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .clip(RoundedCornerShape(16.dp)).background(CosmicSurface)
+            .border(1.dp, PivoLine, RoundedCornerShape(16.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(39.dp).clip(RoundedCornerShape(12.dp))
+                .background(PivoViolet.copy(alpha = 0.17f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = PivoLilac, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = TextMuted, fontSize = 9.sp)
+        }
+        Text(reward, color = GoldCoin, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+@Composable
+private fun WalletFeatureCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF341453), Color(0xFF171126))))
+            .border(1.dp, PivoLilac.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .clickable { onClick() }.padding(14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = PivoLilac, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = TextMuted, fontSize = 9.sp)
+    }
+}
 
 // ───────────────────────── PROFILE ─────────────────────────
 
@@ -3000,7 +3042,6 @@ fun PivoProfileScreen(
     db: FirebaseFirestore?,
     onEditProfile: () -> Unit,
     onShareProfile: () -> Unit,
-    onOpenWalletSpin: () -> Unit,
     onOpenAdmin: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -3019,7 +3060,6 @@ fun PivoProfileScreen(
                         db?.collection("pivo_users")?.document(user.uid)?.update("avatarUrl", url)
                     }
                 }
-                showAvatarSheet = false
             }
         )
     }
@@ -3030,270 +3070,138 @@ fun PivoProfileScreen(
         else -> savedPosts
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 15.dp, vertical = 7.dp)) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(user.username, color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Black)
-                    if (user.isVerified) {
-                        Spacer(Modifier.width(5.dp))
-                        VerifiedTick(17)
-                    }
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Account options", tint = TextMuted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(user.username, color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                if (user.isVerified) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    VerifiedTick(17)
                 }
-                Text("YOUR PIVO SPACE", color = PivoLilac, fontSize = 8.sp,
-                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = TextPrimary)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (user.isAdmin) {
                     Surface(
-                        color = PivoViolet.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, PivoLilac.copy(alpha = 0.55f)),
+                        color = PivoViolet.copy(alpha = 0.25f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PivoViolet),
                         modifier = Modifier.clickable { onOpenAdmin() }
                     ) {
-                        Text("ADMIN", color = PivoLilac, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                        Text(
+                            "Admin",
+                            color = ElectricBlue,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
                     }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Menu, contentDescription = "Settings", tint = TextPrimary)
                 }
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(27.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF321456), Color(0xFF171126), Color(0xFF10101A))))
-                    .border(1.dp, PivoLilac.copy(alpha = 0.30f), RoundedCornerShape(27.dp))
-                    .padding(16.dp)
-            ) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.clickable { showAvatarSheet = true }) {
+                PivoRingAvatar(user.username, user.avatarUrl, 74)
                 Box(
-                    modifier = Modifier.size(155.dp).align(Alignment.TopEnd)
-                        .background(Brush.radialGradient(listOf(PivoViolet.copy(alpha = 0.23f), Color.Transparent)), CircleShape)
-                )
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.clickable { showAvatarSheet = true }) {
-                            Box(
-                                modifier = Modifier.size(96.dp).border(2.dp, PivoStoryRingGradient, CircleShape).padding(4.dp)
-                                    .clip(CircleShape).background(CosmicCard),
-                                contentAlignment = Alignment.Center
-                            ) { PivoRingAvatar(user.username, user.avatarUrl, 84) }
-                            Box(
-                                modifier = Modifier.size(27.dp).clip(CircleShape).background(PivoBrandGradient)
-                                    .border(2.dp, Color(0xFF211432), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Change profile photo", tint = Color.White,
-                                    modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(user.fullName.ifBlank { user.username }, color = Color.White,
-                                fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text("@${user.username}", color = PivoLilac, fontSize = 11.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                if (user.isVerified) PremiumMiniTag("VERIFIED", ElectricBlue)
-                                PremiumMiniTag("PIVO CREATOR", PivoLilac)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(17.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        ProfileStat(formatCount(myPosts.size), "Posts")
-                        ProfileStat(formatCount(user.followersList.size), "Followers")
-                        ProfileStat(formatCount(user.followingList.size), "Following")
-                    }
-                    if (user.bio.isNotBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(user.bio, color = Color(0xFFE5DDF0), fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                    if (user.website.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Link, contentDescription = null, tint = ElectricBlue,
-                                modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(user.website, color = ElectricBlue, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Pivo Coins premium wallet preview. Opens the existing wallet/spin flow.
-            Box(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF4A2A70), Color(0xFF211536), Color(0xFF12101C))))
-                    .border(1.dp, GoldCoin.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
-                    .clickable { onOpenWalletSpin() }.padding(16.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(125.dp).align(Alignment.CenterEnd)
-                        .background(Brush.radialGradient(listOf(GoldCoin.copy(alpha = 0.20f), Color.Transparent)), CircleShape)
-                )
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(35.dp).clip(CircleShape)
-                                .background(GoldCoin.copy(alpha = 0.15f))
-                                .border(1.dp, GoldCoin.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Payments, contentDescription = null, tint = GoldCoin,
-                                modifier = Modifier.size(19.dp))
-                        }
-                        Spacer(Modifier.width(9.dp))
-                        Column {
-                            Text("PIVO COINS", color = GoldCoin, fontSize = 11.sp,
-                                fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-                            Text("Your creator wallet", color = Color(0xFFC7BBD8), fontSize = 9.sp)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text("OPEN WALLET  ›", color = GoldCoin, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(formatCount(user.coins), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                        Spacer(Modifier.width(7.dp))
-                        Text("COINS  ✦", color = GoldCoin, fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 5.dp))
-                    }
-                    Text("Earn rewards • Spin daily • Support creators",
-                        color = Color(0xFFD5C9E4), fontSize = 10.sp)
-                    Spacer(Modifier.height(13.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Daily Spin" to "✦", "Rewards" to "♛", "History" to "↗").forEach { (label, glyph) ->
-                            Column(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.07f)).padding(vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(glyph, color = GoldCoin, fontSize = 15.sp, fontWeight = FontWeight.Black)
-                                Text(label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
-                        .background(PivoBrandGradient).clickable { onEditProfile() },
+                    modifier = Modifier.size(24.dp).clip(CircleShape).background(PivoViolet).border(2.dp, VoidBlack, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Edit Profile", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(
-                    modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp))
-                        .background(CosmicCard).border(1.dp, PivoLine, RoundedCornerShape(14.dp))
-                        .clickable { onShareProfile() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Share Profile", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
+            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ProfileStat(formatCount(myPosts.size), "Posts")
+                ProfileStat(formatCount(user.followersList.size), "Followers")
+                ProfileStat(formatCount(user.followingList.size), "Following")
+            }
+        }
 
-            Spacer(Modifier.height(17.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(user.fullName, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(styledCaption("", user.bio), color = TextPrimary, fontSize = 13.sp)
+        if (user.website.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("STORY HIGHLIGHTS", color = TextMuted, fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
-                Spacer(Modifier.weight(1f))
-                Text("+ Add", color = PivoLilac, fontSize = 10.sp,
-                    modifier = Modifier.clickable { showAvatarSheet = true })
+                Icon(Icons.Outlined.Link, contentDescription = null, tint = PivoLilac, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(user.website, color = PivoLilac, fontSize = 12.sp)
             }
-            Spacer(Modifier.height(9.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(listOf("Travel", "Work", "Life", "BTS")) { label ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier.size(59.dp).clip(CircleShape).background(CosmicCard)
-                                .border(1.5.dp, PivoStoryRingGradient, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ElectricBlue,
-                                modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text(label, color = TextMuted, fontSize = 10.sp)
-                    }
-                }
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier.size(59.dp).clip(CircleShape).background(CosmicCard)
-                                .border(1.dp, PivoLine, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = TextPrimary,
-                                modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text("New", color = TextMuted, fontSize = 10.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(13.dp))
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            listOf(
-                Icons.Filled.GridOn to "Posts",
-                Icons.Filled.Movie to "Reels",
-                Icons.Filled.PersonPin to "Saved"
-            ).forEachIndexed { index, (icon, label) ->
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(10.dp)).background(CosmicCard).clickable { onEditProfile() },
+                contentAlignment = Alignment.Center
+            ) { Text("Edit Profile", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            Box(
+                modifier = Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(10.dp)).background(CosmicCard).clickable { onShareProfile() },
+                contentAlignment = Alignment.Center
+            ) { Text("Share Profile", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(listOf("Travel", "Work", "Life", "BTS")) { h ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(onClick = { gridTab = index }) {
-                        Icon(icon, contentDescription = label,
-                            tint = if (gridTab == index) PivoLilac else TextMuted)
+                    Box(
+                        modifier = Modifier.size(58.dp).clip(CircleShape).background(CosmicCard).border(1.5.dp, PivoStoryRingGradient, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(22.dp))
                     }
-                    Box(Modifier.width(65.dp).height(2.dp)
-                        .background(if (gridTab == index) PivoLilac else Color.Transparent))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(h, color = TextMuted, fontSize = 11.sp)
+                }
+            }
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(58.dp).clip(CircleShape).background(CosmicCard).border(1.dp, PivoLine, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("New", color = TextMuted, fontSize = 11.sp)
                 }
             }
         }
-        if (shownList.isEmpty()) {
-            PremiumEmptyPanel(
-                eyebrow = when (gridTab) { 0 -> "YOUR GALLERY"; 1 -> "YOUR REELS"; else -> "SAVED COLLECTION" },
-                title = when (gridTab) { 0 -> "Your story starts here"; 1 -> "Your first Reel awaits"; else -> "Save what inspires you" },
-                detail = when (gridTab) { 0 -> "Share your first post and make this space yours."; 1 -> "Create a Reel and let your creativity move."; else -> "Posts and Reels you save will appear here." }
-            )
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            ) {
-                items(shownList) { post -> PostThumb(post, 125) }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+            listOf(
+                Pair(Icons.Filled.GridOn, "Posts"),
+                Pair(Icons.Filled.Movie, "Reels"),
+                Pair(Icons.Filled.PersonPin, "Saved")
+            ).forEachIndexed { i, (icon, desc) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = { gridTab = i }) {
+                        Icon(icon, contentDescription = desc, tint = if (gridTab == i) PivoLilac else TextMuted)
+                    }
+                    Box(modifier = Modifier.width(60.dp).height(2.dp).background(if (gridTab == i) PivoLilac else Color.Transparent))
+                }
             }
         }
-    }
-}
 
-@Composable
-private fun PremiumMiniTag(label: String, tint: Color) {
-    Surface(
-        color = tint.copy(alpha = 0.12f),
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f))
-    ) {
-        Text(label, color = tint, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(shownList) { p -> PostThumb(p, 120) }
+        }
     }
 }
 
