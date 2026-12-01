@@ -3537,6 +3537,7 @@ fun PivoProfileScreen(
     }
 }
 
+@Composable
 private fun PremiumMiniTag(label: String, tint: Color) {
     Surface(
         color = tint.copy(alpha = 0.12f),
