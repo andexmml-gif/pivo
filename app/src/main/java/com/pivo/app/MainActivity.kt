@@ -3620,14 +3620,56 @@ fun MessagesHubScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = myNote,
-            onValueChange = { myNote = it.take(45) },
-            placeholder = { Text("Share a quick note...", color = TextMuted, fontSize = 12.sp) },
-            singleLine = true,
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+        // Compact note composer: intentionally not styled like a second search bar.
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = CosmicCard.copy(alpha = 0.82f),
+            shape = RoundedCornerShape(15.dp),
+            border = BorderStroke(1.dp, PivoLine)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = PivoViolet.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(7.dp)
+                ) {
+                    Text(
+                        "NOTE",
+                        color = PivoLilac,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = myNote,
+                    onValueChange = { myNote = it.take(45) },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        color = TextPrimary,
+                        fontSize = 12.sp
+                    ),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (myNote.isEmpty()) {
+                                Text("What's on your mind?", color = TextMuted, fontSize = 12.sp)
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+                Text(
+                    "${myNote.length}/45",
+                    color = TextMuted,
+                    fontSize = 9.sp
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3817,82 +3859,148 @@ fun PivoChatRoomScreen(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(CosmicCard.copy(alpha = 0.94f))
+                .border(1.dp, PivoLine, RoundedCornerShape(20.dp))
+                .padding(horizontal = 5.dp, vertical = 4.dp)
+        ) {
+            // Photo / video picker stays visible whether or not text has been typed.
             IconButton(onClick = { showGallery = true }) {
-                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Photo", tint = PivoLilac)
+                Icon(
+                    Icons.Filled.PhotoLibrary,
+                    contentDescription = "Attach photo or video",
+                    tint = PivoLilac
+                )
             }
+
             StickerCapableMessageInput(
                 text = draft,
                 onTextChange = { draft = it },
                 onKeyboardStickerCommitted = {},
                 modifier = Modifier.weight(1f)
             )
-            if (draft.isBlank()) {
-                IconButton(onClick = {
+
+            // Voice control also stays visible while the user is typing.
+            IconButton(
+                onClick = {
                     if (!isRecording) {
-                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                        if (!granted) { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO); return@IconButton }
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            return@IconButton
+                        }
                         val f = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
-                        val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+                        val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            MediaRecorder(context)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaRecorder()
+                        }
                         runCatching {
                             r.setAudioSource(MediaRecorder.AudioSource.MIC)
                             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                             r.setOutputFile(f.absolutePath)
-                            r.prepare(); r.start()
-                            recorder = r; audioFile = f; isRecording = true
-                            Toast.makeText(context, "Recording voice... tap Stop to send", Toast.LENGTH_SHORT).show()
+                            r.prepare()
+                            r.start()
+                            recorder = r
+                            audioFile = f
+                            isRecording = true
+                            Toast.makeText(
+                                context,
+                                "Recording voice... tap Stop to send",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }.onFailure {
-                            Toast.makeText(context, it.localizedMessage ?: "Mic error", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                it.localizedMessage ?: "Mic error",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     } else {
                         runCatching { recorder?.stop(); recorder?.release() }
-                        recorder = null; isRecording = false
+                        recorder = null
+                        isRecording = false
                         audioFile?.let { f ->
                             sendingMedia = true
                             scope.launch {
                                 val url = uploadToCloudinary(context, Uri.fromFile(f), "pivo_voice")
                                 if (url.startsWith("http")) {
-                                    db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.add(
-                                        mapOf(
-                                            "sender" to currentUser.username,
-                                            "text" to "",
-                                            "mediaUrl" to url,
-                                            "mediaType" to "audio",
-                                            "liked" to false,
-                                            "timestamp" to System.currentTimeMillis()
+                                    db?.collection("pivo_chats")
+                                        ?.document(thread.id)
+                                        ?.collection("messages")
+                                        ?.add(
+                                            mapOf(
+                                                "sender" to currentUser.username,
+                                                "text" to "",
+                                                "mediaUrl" to url,
+                                                "mediaType" to "audio",
+                                                "liked" to false,
+                                                "timestamp" to System.currentTimeMillis()
+                                            )
                                         )
-                                    )
-                                    Toast.makeText(context, "Voice message sent", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        "Voice message sent",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Voice upload failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                                 sendingMedia = false
                             }
                         }
                     }
-                }) {
-                    Icon(
-                        if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = "Voice",
-                        tint = if (isRecording) PivoMagenta else PivoLilac
-                    )
                 }
-            } else {
-                IconButton(onClick = {
+            ) {
+                Icon(
+                    if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                    contentDescription = if (isRecording) "Stop recording and send" else "Record voice message",
+                    tint = if (isRecording) PivoMagenta else PivoLilac
+                )
+            }
+
+            // Send is enabled only when there is text; it never replaces Photo or Voice.
+            IconButton(
+                enabled = draft.isNotBlank(),
+                onClick = {
                     val clean = draft.trim()
-                    draft = ""
-                    db?.collection("pivo_chats")?.document(thread.id)?.collection("messages")?.add(
-                        mapOf(
-                            "sender" to currentUser.username,
-                            "text" to clean,
-                            "mediaUrl" to "",
-                            "mediaType" to "text",
-                            "liked" to false,
-                            "timestamp" to System.currentTimeMillis()
-                        )
-                    )
-                }) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = PivoLilac)
+                    if (clean.isNotEmpty()) {
+                        draft = ""
+                        db?.collection("pivo_chats")
+                            ?.document(thread.id)
+                            ?.collection("messages")
+                            ?.add(
+                                mapOf(
+                                    "sender" to currentUser.username,
+                                    "text" to clean,
+                                    "mediaUrl" to "",
+                                    "mediaType" to "text",
+                                    "liked" to false,
+                                    "timestamp" to System.currentTimeMillis()
+                                )
+                            )
+                    }
                 }
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send message",
+                    tint = if (draft.isNotBlank()) PivoLilac else TextMuted.copy(alpha = 0.45f)
+                )
             }
         }
     }
