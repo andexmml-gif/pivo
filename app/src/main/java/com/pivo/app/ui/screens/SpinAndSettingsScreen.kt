@@ -111,14 +111,12 @@ class SpinAndSettingsViewModel(private val repository: PivoRepository) : ViewMod
     fun checkLatestRelease() {
         viewModelScope.launch {
             repository.getLatestReleaseConfig()
-                .onSuccess { map ->
-                    val version = map["versionName"]?.toString()
-                        ?: map["version"]?.toString()
-                        ?: "Latest"
-                    val notes = map["notes"]?.toString()
-                        ?: map["changelog"]?.toString()
-                        ?: ""
-                    _releaseInfo.value = if (notes.isNotBlank()) "$version — $notes" else "Version: $version"
+                .onSuccess { cfg ->
+                    _releaseInfo.value = if (cfg.notes.isNotBlank()) {
+                        "${cfg.versionName} — ${cfg.notes}"
+                    } else {
+                        "Version: ${cfg.versionName}"
+                    }
                 }
                 .onFailure { err ->
                     _feedbackMessage.value = err.message ?: "Could not fetch release info"
