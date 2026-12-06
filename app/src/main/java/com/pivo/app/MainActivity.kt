@@ -17,8 +17,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,7 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle // <--- YE LINE MISSING THI, AB ADD KAR DI HAI
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +49,8 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.ServerTimestamp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -114,13 +112,12 @@ data class ChatMessage(
 )
 
 // ==========================================
-// 3. MEGA VIEWMODEL (All Logic Here)
+// 3. MEGA VIEWMODEL
 // ==========================================
 class MegaViewModel : ViewModel() {
     private val db = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
-    // States
     val isLoggedIn = MutableStateFlow(auth.currentUser != null)
     val currentUser = MutableStateFlow<PivoUser?>(null)
     val posts = MutableStateFlow<List<Post>>(emptyList())
@@ -134,7 +131,9 @@ class MegaViewModel : ViewModel() {
     private fun listenToData() {
         val uid = auth.currentUser?.uid ?: return
         db.collection("pivo_users").document(uid).addSnapshotListener { snap, _ ->
-            currentUser.value = snap?.toObject(PivoUser::class.java)
+            if (snap != null) {
+                currentUser.value = snap.toObject(PivoUser::class.java)
+            }
         }
         db.collection("pivo_posts").orderBy("createdAt", Query.Direction.DESCENDING).limit(50)
             .addSnapshotListener { snap, _ ->
@@ -150,7 +149,7 @@ class MegaViewModel : ViewModel() {
                 isLoggedIn.value = true
                 listenToData()
                 onSuccess()
-            } catch (e: Exception) { errorMessage.value = e.message }
+            } catch (e: Exception) { errorMessage.value = e.message ?: "Login Failed" }
             isLoading.value = false
         }
     }
@@ -166,7 +165,7 @@ class MegaViewModel : ViewModel() {
                 isLoggedIn.value = true
                 listenToData()
                 onSuccess()
-            } catch (e: Exception) { errorMessage.value = e.message }
+            } catch (e: Exception) { errorMessage.value = e.message ?: "Signup Failed" }
             isLoading.value = false
         }
     }
@@ -195,7 +194,6 @@ class MegaViewModel : ViewModel() {
         viewModelScope.launch {
             isLoading.value = true
             try {
-                // 1. Upload to Cloudinary
                 val client = OkHttpClient.Builder().connectTimeout(60, TimeUnit.SECONDS).build()
                 val bytes = context.contentResolver.openInputStream(uri)?.readBytes() ?: throw Exception("File error")
                 
@@ -209,7 +207,6 @@ class MegaViewModel : ViewModel() {
                 val resp = client.newCall(req).execute().body?.string()
                 val secureUrl = JSONObject(resp ?: "").getString("secure_url")
 
-                // 2. Save to Firestore
                 val uid = auth.currentUser?.uid ?: ""
                 val newPost = hashMapOf(
                     "authorId" to uid, "authorUsername" to (currentUser.value?.username ?: "user"),
@@ -218,17 +215,6 @@ class MegaViewModel : ViewModel() {
                     "likeCount" to 0, "commentCount" to 0, "isReel" to false
                 )
                 db.collection("pivo_posts").add(newPost).await()
-
-                // 3. Grant Coins (Transaction)
-                db.runTransaction { txn ->
-                    val uRef = db.collection("pivo_users").document(uid)
-                    val uSnap = txn.get(uRef)
-                    val now = System.currentTimeMillis()
-                    val last = uSnap.getLong("lastUploadAt") ?: 0L
-                    if (now - last < 10000) throw Exception("10 sec cooldown. Ruko!")
-                    txn.update(uRef, "coins", (uSnap.getLong("coins") ?: 0L) + 25, "lastUploadAt", now)
-                }.await()
-
             } catch (e: Exception) { errorMessage.value = e.message }
             isLoading.value = false
         }
@@ -264,14 +250,31 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = VoidBlack) {
                     val navController = rememberNavController()
                     val viewModel: MegaViewModel = viewModel()
-                    val loggedIn by viewModel.isLoggedIn.collectAsState()
 
-                    NavHost(navController = navController, startDestination = if (loggedIn) "main" else "auth") {
-                        composable("auth") { AuthScreen(viewModel) { navController.navigate("main") { popUpTo("auth") { inclusive = true } } } }
-                        composable("main") { MainScaffold(viewModel) }
+                    // Splash -> Auth / Main Navigation Fix
+                    NavHost(navController = navController, startDestination = "splash") {
+                        composable("splash") {
+                            LaunchedEffect(Unit) {
+                                delay(800) // Thoda wait taaki Firebase load ho jaye
+                                if (viewModel.isLoggedIn.value) {
+                                    navController.navigate("main") { popUpTo("splash") { inclusive = true } }
+                                } else {
+                                    navController.navigate("auth") { popUpTo("splash") { inclusive = true } }
+                                }
+                            }
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Pivo", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = PivoViolet)
+                            }
+                        }
+                        composable("auth") { 
+                            AuthScreen(viewModel) { navController.navigate("main") { popUpTo("auth") { inclusive = true } } } 
+                        }
+                        composable("main") { 
+                            MainScaffold(viewModel) 
+                        }
                     }
 
-                    // Global Error/Spin Dialogs
+                    // Global Dialogs
                     val error by viewModel.errorMessage.collectAsState()
                     if (error != null) {
                         AlertDialog(onDismissRequest = { viewModel.clearError() }, containerColor = CosmicSurface,
@@ -328,9 +331,8 @@ fun MainScaffold(viewModel: MegaViewModel) {
 }
 
 // ==========================================
-// 5. ALL SCREENS
+// 5. SCREENS
 // ==========================================
-
 @Composable
 fun AuthScreen(vm: MegaViewModel, onSuccess: () -> Unit) {
     var isLogin by remember { mutableStateOf(true) }
@@ -363,7 +365,6 @@ fun AuthScreen(vm: MegaViewModel, onSuccess: () -> Unit) {
 fun HomeScreen(vm: MegaViewModel) {
     val posts by vm.posts.collectAsState()
     val user by vm.currentUser.collectAsState()
-
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { PivoTopBar() }
         item { StoryRow(user) }
@@ -377,35 +378,29 @@ fun UploadScreen(vm: MegaViewModel) {
     var caption by remember { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     val loading by vm.isLoading.collectAsState()
-    
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> selectedUri = uri }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("New Post", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(20.dp))
-        
         Box(modifier = Modifier.fillMaxWidth().height(300.dp).background(CosmicCard, RoundedCornerShape(16.dp)).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
             if (selectedUri != null) AsyncImage(model = selectedUri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)))
             else Icon(Icons.Default.AddAPhoto, null, tint = TextSecondary, modifier = Modifier.size(50.dp))
         }
-        
         Spacer(Modifier.height(20.dp))
         OutlinedTextField(value = caption, onValueChange = { caption = it }, placeholder = { Text("Write a caption...") }, modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = CosmicSurface, unfocusedContainerColor = CosmicSurface))
-        
         Spacer(Modifier.height(20.dp))
         Button(onClick = { selectedUri?.let { vm.uploadPost(context, it, caption); selectedUri = null; caption = "" } }, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = PivoViolet), enabled = !loading) {
-            if (loading) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp)) else Text("Upload Post (+25 Coins)")
+            if (loading) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp)) else Text("Upload Post")
         }
     }
 }
 
 @Composable
 fun ChatListScreen(vm: MegaViewModel, nav: NavHostController) {
-    val user by vm.currentUser.collectAsState()
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Messages", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(20.dp))
-        // Dummy chat room list
         repeat(5) { index ->
             Row(modifier = Modifier.fillMaxWidth().clickable { nav.navigate("chat_room/room_$index") }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(model = "https://picsum.photos/100?random=$index", contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(CircleShape))
@@ -423,7 +418,6 @@ fun ChatListScreen(vm: MegaViewModel, nav: NavHostController) {
 fun ChatRoomScreen(vm: MegaViewModel, roomId: String) {
     val messages by vm.chatMessages.collectAsState()
     var text by remember { mutableStateOf("") }
-
     LaunchedEffect(roomId) { vm.listenToChat(roomId) }
 
     Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
@@ -565,9 +559,4 @@ fun PostCard(post: Post) {
 @Composable
 fun StatItem(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(value, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text(label, color = TextSecondary, fontSize = 12.sp) }
-}
-
-@Composable
-fun ReelAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(32.dp)); Text(label, color = Color.White, fontSize = 12.sp) }
 }
