@@ -24,10 +24,6 @@ class PivoRepository(
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
 
-    // ==========================================
-    // 1. AUTHENTICATION
-    // ==========================================
-
     fun getCurrentUserId(): String? = auth.currentUser?.uid
 
     suspend fun signIn(email: String, pass: String): Result<FirebaseUser> = runCatching {
@@ -93,10 +89,6 @@ class PivoRepository(
     fun signOut() {
         auth.signOut()
     }
-
-    // ==========================================
-    // 2. REAL-TIME DATA FLOWS
-    // ==========================================
 
     fun getCurrentUserFlow(): Flow<PivoUser?> = callbackFlow {
         val uid = getCurrentUserId()
@@ -200,10 +192,6 @@ class PivoRepository(
             .await()
     }
 
-    // ==========================================
-    // 3. POSTS & STORIES (With Cooldown & Coins)
-    // ==========================================
-
     suspend fun createPostOrStory(
         mediaUrl: String,
         thumbnailUrl: String,
@@ -265,10 +253,6 @@ class PivoRepository(
             db.collection(Constants.COL_POSTS).add(newPost).await()
         }
     }
-
-    // ==========================================
-    // 4. INTERACTIONS (Like, Save, Follow, Comments)
-    // ==========================================
 
     suspend fun toggleLike(postId: String): Result<Unit> = runCatching {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
@@ -357,10 +341,6 @@ class PivoRepository(
         db.collection(Constants.COL_POSTS).document(postId).update("commentCount", FieldValue.increment(1)).await()
     }
 
-    // ==========================================
-    // 5. PIVO COINS & DAILY SPIN
-    // ==========================================
-
     suspend fun performDailySpin(): Result<Int> = runCatching {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
         val userRef = db.collection(Constants.COL_USERS).document(uid)
@@ -389,10 +369,6 @@ class PivoRepository(
             earned
         }.await()
     }
-
-    // ==========================================
-    // 6. PROFILE UPDATES & VERIFICATION
-    // ==========================================
 
     suspend fun updateProfile(
         fullName: String,
@@ -436,10 +412,6 @@ class PivoRepository(
         val doc = db.document(Constants.DOC_LATEST_APP).get().await()
         doc.data ?: throw IllegalStateException("App config not found")
     }
-
-    // ==========================================
-    // 7. ADMIN CONTROLS
-    // ==========================================
 
     suspend fun adminReserveUsername(username: String, uid: String): Result<Unit> = runCatching {
         val cleanUsername = username.trim().lowercase()
