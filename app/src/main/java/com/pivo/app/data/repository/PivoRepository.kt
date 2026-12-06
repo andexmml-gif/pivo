@@ -1,5 +1,4 @@
 package com.pivo.app.data.repository
-
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
@@ -324,7 +323,7 @@ class PivoRepository(
 
     suspend fun addComment(postId: String, text: String): Result<Unit> = runCatching {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        if (text.isBlank()) throw IllegalArgumentException("Comment cannot be empty")
+        if (text.isBlank()) throw IllegalStateException("Comment cannot be empty")
         val userRef = db.collection(Constants.COL_USERS).document(uid)
         val user = userRef.get().await().toObject<PivoUser>()
             ?: throw IllegalStateException("User not found")
