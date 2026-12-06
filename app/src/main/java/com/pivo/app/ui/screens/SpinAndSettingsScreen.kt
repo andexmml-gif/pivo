@@ -97,30 +97,32 @@ class SpinAndSettingsViewModel(private val repository: PivoRepository) : ViewMod
     fun spinWheel() {
         viewModelScope.launch {
             _isSpinning.value = true
-            val res: Result<Int> = repository.performDailySpin()
-            res.onSuccess { earned ->
-                _feedbackMessage.value = "You won +$earned PIVO Coins!"
-            }.onFailure { err ->
-                _feedbackMessage.value = err.message ?: "Spin failed"
-            }
+            repository.performDailySpin()
+                .onSuccess { earned ->
+                    _feedbackMessage.value = "You won +$earned PIVO Coins!"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Spin failed"
+                }
             _isSpinning.value = false
         }
     }
 
     fun checkLatestRelease() {
         viewModelScope.launch {
-            val res: Result> = repository.getLatestReleaseConfig()
-            res.onSuccess { map ->
-                val version = map["versionName"]?.toString()
-                    ?: map["version"]?.toString()
-                    ?: "Latest"
-                val notes = map["notes"]?.toString()
-                    ?: map["changelog"]?.toString()
-                    ?: ""
-                _releaseInfo.value = if (notes.isNotBlank()) "$version — $notes" else "Version: $version"
-            }.onFailure { err ->
-                _feedbackMessage.value = err.message ?: "Could not fetch release info"
-            }
+            repository.getLatestReleaseConfig()
+                .onSuccess { map ->
+                    val version = map["versionName"]?.toString()
+                        ?: map["version"]?.toString()
+                        ?: "Latest"
+                    val notes = map["notes"]?.toString()
+                        ?: map["changelog"]?.toString()
+                        ?: ""
+                    _releaseInfo.value = if (notes.isNotBlank()) "$version — $notes" else "Version: $version"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Could not fetch release info"
+                }
         }
     }
 
@@ -130,12 +132,13 @@ class SpinAndSettingsViewModel(private val repository: PivoRepository) : ViewMod
             return
         }
         viewModelScope.launch {
-            val res: Result<Unit> = repository.adminReserveUsername(handle.trim(), targetUid.trim())
-            res.onSuccess {
-                _feedbackMessage.value = "Reserved @${handle.trim().lowercase()}"
-            }.onFailure { err ->
-                _feedbackMessage.value = err.message ?: "Reserve failed"
-            }
+            repository.adminReserveUsername(handle.trim(), targetUid.trim())
+                .onSuccess {
+                    _feedbackMessage.value = "Reserved @${handle.trim().lowercase()}"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Reserve failed"
+                }
         }
     }
 
@@ -146,12 +149,13 @@ class SpinAndSettingsViewModel(private val repository: PivoRepository) : ViewMod
             return
         }
         viewModelScope.launch {
-            val res: Result<Unit> = repository.adminGrantCoins(targetUid.trim(), amount)
-            res.onSuccess {
-                _feedbackMessage.value = "Granted +$amount coins!"
-            }.onFailure { err ->
-                _feedbackMessage.value = err.message ?: "Grant coins failed"
-            }
+            repository.adminGrantCoins(targetUid.trim(), amount)
+                .onSuccess {
+                    _feedbackMessage.value = "Granted +$amount coins!"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Grant coins failed"
+                }
         }
     }
 
@@ -161,12 +165,13 @@ class SpinAndSettingsViewModel(private val repository: PivoRepository) : ViewMod
             return
         }
         viewModelScope.launch {
-            val res: Result<Unit> = repository.adminApproveVerification(targetUid.trim(), approve)
-            res.onSuccess {
-                _feedbackMessage.value = if (approve) "User verified!" else "Request rejected."
-            }.onFailure { err ->
-                _feedbackMessage.value = err.message ?: "Action failed"
-            }
+            repository.adminApproveVerification(targetUid.trim(), approve)
+                .onSuccess {
+                    _feedbackMessage.value = if (approve) "User verified!" else "Request rejected."
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Action failed"
+                }
         }
     }
 
