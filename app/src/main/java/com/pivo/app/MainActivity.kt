@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.screens.ChatScreen
@@ -110,7 +111,7 @@ private fun PivoAppRoot() {
             if (showBottomBar) {
                 NavigationBar(
                     containerColor = CosmicSurface,
-                    tonalElevation = androidx.compose.ui.unit.dp.times(0)
+                    tonalElevation = 0.dp
                 ) {
                     bottomTabs.forEach { tab ->
                         val selected = currentRoute == tab.route
@@ -141,7 +142,7 @@ private fun PivoAppRoot() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(VoidBlack)
-                .padding(bottom = if (showBottomBar) innerPadding.calculateBottomPadding() else androidx.compose.ui.unit.dp.times(0))
+                .padding(bottom = if (showBottomBar) innerPadding.calculateBottomPadding() else 0.dp)
         ) {
             when (currentRoute) {
                 PivoRoute.SPLASH -> {
