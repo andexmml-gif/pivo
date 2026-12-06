@@ -1,4 +1,5 @@
 package com.pivo.app.data.repository
+
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
@@ -17,6 +18,11 @@ import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class LatestReleaseConfig(
+    val versionName: String = "",
+    val notes: String = ""
+)
 
 class PivoRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
@@ -323,7 +329,7 @@ class PivoRepository(
 
     suspend fun addComment(postId: String, text: String): Result<Unit> = runCatching {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        if (text.isBlank()) throw IllegalStateException("Comment cannot be empty")
+        if (text.isBlank()) throw IllegalArgumentException("Comment cannot be empty")
         val userRef = db.collection(Constants.COL_USERS).document(uid)
         val user = userRef.get().await().toObject<PivoUser>()
             ?: throw IllegalStateException("User not found")
@@ -407,9 +413,18 @@ class PivoRepository(
         db.collection(Constants.COL_VERIFY_REQS).document(uid).set(req).await()
     }
 
-    suspend fun getLatestReleaseConfig(): Result> = runCatching {
-        val doc = db.document(Constants.DOC_LATEST_APP).get().await()
-        doc.data ?: throw IllegalStateException("App config not found")
+    suspend fun getLatestReleaseConfig(): Result<LatestReleaseConfig> = runCatching {
+        val snap = db.document(Constants.DOC_LATEST_APP).get().await()
+        if (!snap.exists()) {
+            throw IllegalStateException("App config not found")
+        }
+        val ver = snap.getString("versionName")
+            ?: snap.getString("version")
+            ?: "Latest"
+        val info = snap.getString("notes")
+            ?: snap.getString("changelog")
+            ?: ""
+        LatestReleaseConfig(versionName = ver, notes = info)
     }
 
     suspend fun adminReserveUsername(username: String, uid: String): Result<Unit> = runCatching {
