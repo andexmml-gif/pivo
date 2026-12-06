@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle // <--- YE LINE MISSING THI, AB ADD KAR DI HAI
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -403,12 +404,12 @@ fun ChatListScreen(vm: MegaViewModel, nav: NavHostController) {
     val user by vm.currentUser.collectAsState()
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Messages", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         // Dummy chat room list
         repeat(5) { index ->
             Row(modifier = Modifier.fillMaxWidth().clickable { nav.navigate("chat_room/room_$index") }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(model = "https://picsum.photos/100?random=$index", contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(CircleShape))
-                Spacer(Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("User $index", color = TextPrimary, fontWeight = FontWeight.Bold)
                     Text("Tap to chat...", color = TextSecondary, fontSize = 12.sp)
@@ -459,7 +460,7 @@ fun ProfileScreen(vm: MegaViewModel) {
                 StatItem("Posts", "12"); StatItem("Followers", "${user?.followersList?.size ?: 0}"); StatItem("Following", "${user?.followingList?.size ?: 0}")
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Text(user?.fullName ?: "Name", color = TextPrimary, fontWeight = FontWeight.Bold)
             Text("🪙 ${user?.coins ?: 0} Pivo Coins", color = GoldCoin, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
