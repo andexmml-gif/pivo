@@ -1,5 +1,6 @@
 package com.pivo.app.ui.screens
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,18 +19,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -50,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +71,7 @@ import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
+import com.pivo.app.ui.theme.PivoGradient
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -80,12 +87,8 @@ fun ProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val userFlow = remember {
-        repository.getCurrentUserFlow().catch { emit(null) }
-    }
-    val postsFlow = remember {
-        repository.getPostsFlow().catch { emit(emptyList()) }
-    }
+    val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
+    val postsFlow = remember { repository.getPostsFlow().catch { emit(emptyList()) } }
 
     val currentUser by userFlow.collectAsState(initial = null)
     val allPosts by postsFlow.collectAsState(initial = emptyList())
@@ -111,10 +114,14 @@ fun ProfileScreen(
     var verifyCategory by remember { mutableStateOf("Creator") }
     var verifyReason by remember { mutableStateOf("") }
 
+    val highlights = remember { listOf("Travel", "Vibes", "Tech", "BTS") }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF190E30), VoidBlack, VoidBlack))
+            )
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
@@ -144,12 +151,36 @@ fun ProfileScreen(
                     }
                 }
 
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = TextPrimary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(CosmicCard)
+                            .border(1.dp, GoldCoin.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MonetizationOn,
+                            contentDescription = "Coins",
+                            tint = GoldCoin,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${currentUser?.coins ?: 0L}",
+                            color = GoldCoin,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Settings",
+                            tint = TextPrimary
+                        )
+                    }
                 }
             }
         }
@@ -166,9 +197,11 @@ fun ProfileScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(78.dp)
+                            .size(82.dp)
                             .clip(CircleShape)
-                            .border(2.dp, PivoViolet, CircleShape)
+                            .border(2.5.dp, PivoGradient, CircleShape)
+                            .padding(3.dp)
+                            .clip(CircleShape)
                             .background(CosmicSurface),
                         contentAlignment = Alignment.Center
                     ) {
@@ -185,7 +218,7 @@ fun ProfileScreen(
                                 text = (currentUser?.username?.take(1) ?: "P").uppercase(),
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 26.sp
+                                fontSize = 28.sp
                             )
                         }
                     }
@@ -196,12 +229,12 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        ProfileStat(count = myPosts.size.toString(), label = "Posts")
-                        ProfileStat(
+                        ProfileStatBox(count = myPosts.size.toString(), label = "Posts")
+                        ProfileStatBox(
                             count = (currentUser?.followersList?.size ?: 0).toString(),
                             label = "Followers"
                         )
-                        ProfileStat(
+                        ProfileStatBox(
                             count = (currentUser?.followingList?.size ?: 0).toString(),
                             label = "Following"
                         )
@@ -210,65 +243,30 @@ fun ProfileScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    modifier = Modifier
-                        .background(CosmicCard, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MonetizationOn,
-                        contentDescription = "Coins",
-                        tint = GoldCoin,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "${currentUser?.coins ?: 0L} PIVO Coins",
-                        color = GoldCoin,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
+                Text(
+                    text = currentUser?.fullName?.ifBlank { currentUser?.username.orEmpty() } ?: "PIVO Creator",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
 
-                val displayName = currentUser?.fullName.orEmpty()
-                if (displayName.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = displayName,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-
-                val bioText = currentUser?.bio.orEmpty()
-                if (bioText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = bioText,
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                }
+                val bioText = currentUser?.bio.orEmpty().ifBlank { "Creator | PIVO Next-Gen Social" }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(text = bioText, color = TextSecondary, fontSize = 13.sp)
 
                 val siteText = currentUser?.website.orEmpty()
                 if (siteText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = siteText,
-                        color = ElectricBlue,
-                        fontSize = 12.sp
-                    )
+                    Text(text = siteText, color = ElectricBlue, fontSize = 12.sp)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    Button(
                         onClick = {
                             editFullName = currentUser?.fullName.orEmpty()
                             editBio = currentUser?.bio.orEmpty()
@@ -277,28 +275,74 @@ fun ProfileScreen(
                             showEditDialog = true
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
                     ) {
-                        Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
 
                     Button(
                         onClick = {
-                            verifyName = currentUser?.fullName.orEmpty()
-                            verifyCategory = "Creator"
-                            verifyReason = ""
-                            showVerifyDialog = true
+                            val uname = currentUser?.username.orEmpty().ifBlank { "pivo_user" }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Follow @$uname on PIVO!")
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Profile"))
+                            }
                         },
-                        enabled = currentUser?.isVerified != true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                        colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
                     ) {
-                        Text(
-                            text = if (currentUser?.isVerified == true) "Verified" else "Get Verified",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Text("Share Profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+
+                    if (currentUser?.isVerified != true) {
+                        Button(
+                            onClick = {
+                                verifyName = currentUser?.fullName.orEmpty()
+                                verifyCategory = "Creator"
+                                verifyReason = ""
+                                showVerifyDialog = true
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = "Verify",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(highlights) { title ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(CosmicSurface)
+                                    .border(1.5.dp, DividerSoft, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = title.take(2).uppercase(),
+                                    color = ElectricBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(text = title, color = TextSecondary, fontSize = 11.sp)
+                        }
                     }
                 }
             }
@@ -308,7 +352,7 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(14.dp))
             TabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = VoidBlack,
+                containerColor = Color.Transparent,
                 contentColor = TextPrimary,
                 indicator = { tabPositions ->
                     if (selectedTab < tabPositions.size) {
@@ -318,17 +362,17 @@ fun ProfileScreen(
                         )
                     }
                 },
-                divider = { HorizontalDividerWrapper() }
+                divider = { HorizontalDivider(color = DividerSoft) }
             ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("My Posts", fontWeight = FontWeight.SemiBold) }
+                    icon = { Icon(Icons.Default.GridOn, contentDescription = "Posts") }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Saved", fontWeight = FontWeight.SemiBold) }
+                    icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = "Saved") }
                 )
             }
         }
@@ -339,7 +383,7 @@ fun ProfileScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(32.dp),
+                        .padding(36.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -349,7 +393,7 @@ fun ProfileScreen(
                     )
                 }
             } else {
-                ProfilePostGrid(posts = activeGridPosts)
+                ProfileGridLayout(posts = activeGridPosts)
             }
         }
     }
@@ -441,7 +485,7 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showVerifyDialog = false },
             containerColor = CosmicSurface,
-            title = { Text("Request Verification", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Request Blue Badge", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -488,7 +532,7 @@ fun ProfileScreen(
                                 category = verifyCategory.trim(),
                                 reason = verifyReason.trim()
                             ).onSuccess {
-                                Toast.makeText(context, "Verification request submitted!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Request submitted!", Toast.LENGTH_SHORT).show()
                             }.onFailure {
                                 Toast.makeText(context, it.message ?: "Request failed", Toast.LENGTH_SHORT).show()
                             }
@@ -496,7 +540,7 @@ fun ProfileScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
                 ) {
-                    Text("Submit", color = Color.White)
+                    Text("Submit", color = VoidBlack, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -509,40 +553,21 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun HorizontalDividerWrapper() {
-    androidx.compose.material3.HorizontalDivider(color = DividerSoft)
-}
-
-@Composable
-private fun ProfileStat(count: String, label: String) {
+private fun ProfileStatBox(count: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = count,
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp
-        )
-        Text(
-            text = label,
-            color = TextSecondary,
-            fontSize = 12.sp
-        )
+        Text(text = count, color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+        Text(text = label, color = TextSecondary, fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun ProfilePostGrid(posts: List<Post>) {
+private fun ProfileGridLayout(posts: List<Post>) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(2.dp),
+        modifier = Modifier.fillMaxWidth().padding(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         posts.chunked(3).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 rowItems.forEach { post ->
                     val img = post.thumbnailUrl.ifBlank { post.mediaUrl }
                     Box(
