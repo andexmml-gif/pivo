@@ -233,7 +233,7 @@ class PivoRepository(
         firestore.collection(Constants.COL_USERS).document(uid).update(
             mapOf(
                 "lastUploadAt" to now,
-                "coins" to FieldValue.increment(reward)
+                "coins" to FieldValue.increment(reward.toDouble())
             )
         ).await()
     }
@@ -268,9 +268,9 @@ class PivoRepository(
             val snap = tx.get(ref)
             val likedBy = (snap.get("likedBy") as? List<*>)?.filterIsInstance<String>().orEmpty()
             if (likedBy.contains(uid)) {
-                tx.update(ref, "likedBy", FieldValue.arrayRemove(uid), "likeCount", FieldValue.increment(-1))
+                tx.update(ref, "likedBy", FieldValue.arrayRemove(uid), "likeCount", FieldValue.increment(-1.0))
             } else {
-                tx.update(ref, "likedBy", FieldValue.arrayUnion(uid), "likeCount", FieldValue.increment(1))
+                tx.update(ref, "likedBy", FieldValue.arrayUnion(uid), "likeCount", FieldValue.increment(1.0))
             }
         }.await()
     }
@@ -365,7 +365,7 @@ class PivoRepository(
                 mapOf(
                     "spinDate" to today,
                     "dailySpinsUsed" to (usedToday + 1),
-                    "coins" to FieldValue.increment(won)
+                    "coins" to FieldValue.increment(won.toDouble())
                 )
             )
         }.await()
@@ -394,7 +394,7 @@ class PivoRepository(
     suspend fun grantCoinsToUser(targetUid: String, coins: Long): Result<Unit> = runCatching {
         if (targetUid.isBlank() || coins == 0L) throw IllegalArgumentException("Valid UID aur coins daalo")
         firestore.collection(Constants.COL_USERS).document(targetUid)
-            .update("coins", FieldValue.increment(coins))
+            .update("coins", FieldValue.increment(coins.toDouble()))
             .await()
     }
 
