@@ -35,32 +35,41 @@ class CloudinaryUploader(
         val twoHyphens = "--"
 
         val bodyStream = ByteArrayOutputStream().apply {
-            writeBytes("$twoHyphens$boundary$lineEnd")
-            writeBytes("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd$lineEnd")
-            writeBytes("$uploadPreset$lineEnd")
+            fun writeText(text: String) {
+                write(text.toByteArray(Charsets.UTF_8))
+            }
 
-            val fileName = if (isVideo) "reel_${System.currentTimeMillis()}.mp4" else "post_${System.currentTimeMillis()}.jpg"
-            writeBytes("$twoHyphens$boundary$lineEnd")
-            writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"$fileName\"$lineEnd")
-            writeBytes("Content-Type: application/octet-stream$lineEnd$lineEnd")
+            writeText("$twoHyphens$boundary$lineEnd")
+            writeText("Content-Disposition: form-data; name=\"upload_preset\"$lineEnd$lineEnd")
+            writeText("$uploadPreset$lineEnd")
+
+            val fileName = if (isVideo) {
+                "reel_${System.currentTimeMillis()}.mp4"
+            } else {
+                "post_${System.currentTimeMillis()}.jpg"
+            }
+            writeText("$twoHyphens$boundary$lineEnd")
+            writeText("Content-Disposition: form-data; name=\"file\"; filename=\"$fileName\"$lineEnd")
+            writeText("Content-Type: application/octet-stream$lineEnd$lineEnd")
             write(bytes)
-            writeBytes(lineEnd)
+            writeText(lineEnd)
 
-            writeBytes("$twoHyphens$boundary$twoHyphens$lineEnd")
+            writeText("$twoHyphens$boundary$twoHyphens$lineEnd")
         }
 
+        val bodyBytes = bodyStream.toByteArray()
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 30_000
             readTimeout = 30_000
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            setRequestProperty("Content-Length", bodyStream.size().toString())
+            setRequestProperty("Content-Length", bodyBytes.size.toString())
         }
 
         try {
             connection.outputStream.use { out ->
-                out.write(bodyStream.toByteArray())
+                out.write(bodyBytes)
                 out.flush()
             }
 
