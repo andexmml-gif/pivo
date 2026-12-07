@@ -1,39 +1,46 @@
 package com.pivo.app.data.repository
 
+import android.content.Context
+import android.net.Uri
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.toObject
 import com.pivo.app.core.Constants
 import com.pivo.app.data.model.ChatMessage
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.model.Post
 import com.pivo.app.data.model.Story
+import com.pivo.app.data.remote.CloudinaryUploader
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.random.Random
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-data class LatestReleaseConfig(
-    val versionName: String = "",
-    val notes: String = ""
+data class LatestReleaseInfo(
+    val latestVersionName: String = "1.0.0",
+    val latestVersionCode: Long = 1L,
+    val apkUrl: String = "",
+    val releaseNotes: String = ""
 )
 
 class PivoRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val uploader: CloudinaryUploader = CloudinaryUploader()
 ) {
-
     fun getCurrentUserId(): String? = auth.currentUser?.uid
 
-    suspend fun signIn(email: String, pass: String): Result<FirebaseUser> = runCatching {
-        val result = auth.signInWithEmailAndPassword(email, pass).await()
-        result.user ?: throw IllegalStateException("User not found after login")
+    fun signOut() {
+        auth.signOut()
+    }
+
+    suspend fun signIn(email: String, pass: String): Result<Unit> = runCatching {
+        auth.signInWithEmailAndPassword(email, pass).await()
     }
 
     suspend fun signUp(
@@ -41,337 +48,265 @@ class PivoRepository(
         pass: String,
         username: String,
         fullName: String
-    ): Result<FirebaseUser> = runCatching {
-        val cleanUsername = username.trim().lowercase()
-
-        if (!cleanUsername.matches(Regex("^[a-z0-9_.]{3,20}$"))) {
-            throw IllegalArgumentException("Username must be 3-20 chars, lowercase letters, numbers, or underscores.")
+    ): Result<Unit> = runCatching {
+        val cleanHandle = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
+        if (cleanHandle.length < 3) {
+            throw IllegalArgumentException("Username kam se kam 3 characters ka hona chahiye")
+        }
+        if (cleanHandle in Constants.PROTECTED_HANDLES) {
+            throw IllegalArgumentException("Ye username reserved hai")
         }
 
-        val isOwnerAdmin = cleanUsername == "rahul"
-        if (Constants.PROTECTED_HANDLES.contains(cleanUsername) && !isOwnerAdmin) {
-            throw IllegalStateException("This username is reserved for PIVO officials.")
+        val reservedSnap = firestore.collection(Constants.COL_RESERVED)
+            .document(cleanHandle)
+            .get()
+            .await()
+        if (reservedSnap.exists()) {
+            throw IllegalArgumentException("Ye username pehle se reserved hai")
         }
 
         val authResult = auth.createUserWithEmailAndPassword(email, pass).await()
-        val uid = authResult.user?.uid ?: throw IllegalStateException("Auth creation failed")
+        val uid = authResult.user?.uid ?: throw IllegalStateException("User ID nahi mili")
 
-        db.runTransaction { transaction ->
-            val reservedRef = db.collection(Constants.COL_RESERVED).document(cleanUsername)
-            val userRef = db.collection(Constants.COL_USERS).document(uid)
+        val userProfile = PivoUser(
+            uid = uid,
+            username = cleanHandle,
+            fullName = fullName.trim().ifBlank { cleanHandle },
+            coins = 50L
+        )
 
-            val reservedSnap = transaction.get(reservedRef)
-            val existingOwner = reservedSnap.getString("uid").orEmpty()
-            if (reservedSnap.exists() && existingOwner.isNotBlank() && existingOwner != uid && !isOwnerAdmin) {
-                throw IllegalStateException("Username is already taken!")
-            }
-
-            transaction.set(
-                reservedRef,
-                mapOf(
-                    "uid" to uid,
-                    "reservedAt" to System.currentTimeMillis()
-                )
-            )
-
-            val newUser = PivoUser(
-                uid = uid,
-                username = cleanUsername,
-                fullName = fullName.ifBlank { cleanUsername },
-                coins = 0L,
-                isAdmin = isOwnerAdmin,
-                isVerified = isOwnerAdmin,
-                isPrivate = false,
-                followersList = emptyList(),
-                followingList = emptyList()
-            )
-            transaction.set(userRef, newUser)
-        }.await()
-
-        authResult.user!!
-    }
-
-    fun signOut() {
-        auth.signOut()
+        firestore.collection(Constants.COL_USERS)
+            .document(uid)
+            .set(userProfile)
+            .await()
     }
 
     fun getCurrentUserFlow(): Flow<PivoUser?> = callbackFlow {
-        val uid = getCurrentUserId()
-        if (uid == null) {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
             trySend(null)
             close()
             return@callbackFlow
         }
-        val listener = db.collection(Constants.COL_USERS).document(uid)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    close(error)
+
+        val reg = firestore.collection(Constants.COL_USERS)
+            .document(uid)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(null)
                     return@addSnapshotListener
                 }
-                trySend(snapshot?.toObject<PivoUser>())
+                val user = runCatching { snap?.toObject(PivoUser::class.java)?.copy(uid = snap.id) }.getOrNull()
+                trySend(user)
             }
-        awaitClose { listener.remove() }
+
+        awaitClose { reg.remove() }
     }
 
     fun getAllUsersFlow(): Flow<List<PivoUser>> = callbackFlow {
-        val listener = db.collection(Constants.COL_USERS)
-            .limit(100)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    close(error)
+        val reg = firestore.collection(Constants.COL_USERS)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val users = snapshot?.documents?.mapNotNull { it.toObject<PivoUser>() }.orEmpty()
-                trySend(users)
+                val list = snap.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(PivoUser::class.java)?.copy(uid = doc.id) }.getOrNull()
+                }
+                trySend(list)
             }
-        awaitClose { listener.remove() }
+        awaitClose { reg.remove() }
     }
 
     fun getPostsFlow(): Flow<List<Post>> = callbackFlow {
-        val listener = db.collection(Constants.COL_POSTS)
+        val reg = firestore.collection(Constants.COL_POSTS)
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(50)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    close(error)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val posts = snapshot?.documents?.mapNotNull { it.toObject<Post>() }.orEmpty()
-                trySend(posts)
+                val list = snap.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(Post::class.java)?.copy(id = doc.id) }.getOrNull()
+                }
+                trySend(list)
             }
-        awaitClose { listener.remove() }
+        awaitClose { reg.remove() }
     }
 
     fun getActiveStoriesFlow(): Flow<List<Story>> = callbackFlow {
         val now = System.currentTimeMillis()
-        val listener = db.collection(Constants.COL_STORIES)
-            .whereGreaterThan("expiresAt", now)
-            .orderBy("expiresAt", Query.Direction.ASCENDING)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    close(error)
+        val reg = firestore.collection(Constants.COL_STORIES)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val stories = snapshot?.documents?.mapNotNull { it.toObject<Story>() }.orEmpty()
-                trySend(stories)
+                val list = snap.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(Story::class.java)?.copy(id = doc.id) }.getOrNull()
+                }.filter { it.expiresAt == 0L || it.expiresAt > now }
+                trySend(list)
             }
-        awaitClose { listener.remove() }
+        awaitClose { reg.remove() }
     }
 
     fun getMessagesFlow(roomId: String): Flow<List<ChatMessage>> = callbackFlow {
-        val listener = db.collection(Constants.COL_CHATS).document(roomId)
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+
+        val reg = firestore.collection(Constants.COL_CHATS)
+            .document(roomId)
             .collection("messages")
             .orderBy("timestamp", Query.Direction.ASCENDING)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    close(error)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val msgs = snapshot?.documents?.mapNotNull { it.toObject<ChatMessage>() }.orEmpty()
+                val msgs = snap.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(ChatMessage::class.java)?.copy(id = doc.id) }.getOrNull()
+                }
                 trySend(msgs)
             }
-        awaitClose { listener.remove() }
+        awaitClose { reg.remove() }
     }
 
-    suspend fun sendMessage(
-        roomId: String,
-        text: String,
-        mediaUrl: String = "",
-        messageType: String = "text"
-    ): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        if (text.isBlank() && mediaUrl.isBlank()) {
-            throw IllegalArgumentException("Empty message")
-        }
-        val msg = ChatMessage(
-            senderId = uid,
-            text = text.trim(),
-            mediaUrl = mediaUrl,
-            messageType = messageType,
-            timestamp = System.currentTimeMillis(),
-            likedBy = emptyList()
-        )
-        db.collection(Constants.COL_CHATS).document(roomId)
+    suspend fun sendMessage(roomId: String, text: String): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val msgRef = firestore.collection(Constants.COL_CHATS)
+            .document(roomId)
             .collection("messages")
-            .add(msg)
-            .await()
+            .document()
+
+        val msg = ChatMessage(
+            id = msgRef.id,
+            senderId = uid,
+            text = text,
+            messageType = "text",
+            timestamp = System.currentTimeMillis()
+        )
+        msgRef.set(msg).await()
     }
 
-    suspend fun createPostOrStory(
-        mediaUrl: String,
-        thumbnailUrl: String,
+    suspend fun createPost(
+        context: Context,
+        mediaUri: Uri,
         caption: String,
         location: String,
-        isReel: Boolean,
-        isStory: Boolean
+        isReel: Boolean
     ): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val userRef = db.collection(Constants.COL_USERS).document(uid)
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val userDoc = firestore.collection(Constants.COL_USERS).document(uid).get().await()
+        val user = userDoc.toObject(PivoUser::class.java)
+
         val now = System.currentTimeMillis()
-        val rewardCoins = if (isReel) Constants.COINS_REEL else Constants.COINS_POST
-
-        db.runTransaction { transaction ->
-            val userSnap = transaction.get(userRef)
-            val lastUpload = userSnap.getLong("lastUploadAt") ?: 0L
-
-            if (now - lastUpload < Constants.UPLOAD_COOLDOWN_MS) {
-                throw IllegalStateException("Cooldown active! Please wait 10 seconds.")
-            }
-
-            val updates = mutableMapOf<String, Any>(
-                "lastUploadAt" to now
-            )
-            if (!isStory) {
-                updates["coins"] = FieldValue.increment(rewardCoins.toLong())
-            }
-            transaction.update(userRef, updates)
-        }.await()
-
-        val userProfile = userRef.get().await().toObject<PivoUser>()
-            ?: throw IllegalStateException("User profile missing")
-
-        if (isStory) {
-            val newStory = Story(
-                authorId = uid,
-                authorUsername = userProfile.username,
-                authorAvatar = userProfile.avatarUrl,
-                mediaUrl = mediaUrl,
-                createdAt = Date(),
-                expiresAt = now + (24 * 60 * 60 * 1000L)
-            )
-            db.collection(Constants.COL_STORIES).add(newStory).await()
-        } else {
-            val newPost = Post(
-                authorId = uid,
-                authorUsername = userProfile.username,
-                authorAvatar = userProfile.avatarUrl,
-                authorVerified = userProfile.isVerified,
-                mediaUrl = mediaUrl,
-                thumbnailUrl = thumbnailUrl,
-                mediaType = if (isReel) "video" else "image",
-                isReel = isReel,
-                isVideo = isReel,
-                caption = caption,
-                location = location,
-                createdAt = Date()
-            )
-            db.collection(Constants.COL_POSTS).add(newPost).await()
+        if (now - (user?.lastUploadAt ?: 0L) < Constants.UPLOAD_COOLDOWN_MS) {
+            throw IllegalStateException("Thodi der ruk kar dobara upload karo")
         }
+
+        val uploadedUrl = uploader.uploadMedia(context, mediaUri, isVideo = isReel)
+        val postRef = firestore.collection(Constants.COL_POSTS).document()
+
+        val post = Post(
+            id = postRef.id,
+            authorId = uid,
+            authorUsername = user?.username.orEmpty().ifBlank { "pivo_user" },
+            authorAvatar = user?.avatarUrl.orEmpty(),
+            authorVerified = user?.isVerified == true,
+            mediaUrl = uploadedUrl,
+            thumbnailUrl = uploadedUrl,
+            mediaType = if (isReel) "video" else "image",
+            isReel = isReel,
+            isVideo = isReel,
+            caption = caption,
+            location = location,
+            createdAt = Date()
+        )
+
+        postRef.set(post).await()
+
+        val reward = if (isReel) Constants.COINS_REEL else Constants.COINS_POST
+        firestore.collection(Constants.COL_USERS).document(uid).update(
+            mapOf(
+                "lastUploadAt" to now,
+                "coins" to FieldValue.increment(reward)
+            )
+        ).await()
+    }
+
+    suspend fun createStory(context: Context, mediaUri: Uri): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val userDoc = firestore.collection(Constants.COL_USERS).document(uid).get().await()
+        val user = userDoc.toObject(PivoUser::class.java)
+
+        val uploadedUrl = uploader.uploadMedia(context, mediaUri, isVideo = false)
+        val storyRef = firestore.collection(Constants.COL_STORIES).document()
+        val now = System.currentTimeMillis()
+
+        val story = Story(
+            id = storyRef.id,
+            authorId = uid,
+            authorUsername = user?.username.orEmpty().ifBlank { "pivo_user" },
+            authorAvatar = user?.avatarUrl.orEmpty(),
+            mediaUrl = uploadedUrl,
+            createdAt = Date(),
+            expiresAt = now + 24L * 60L * 60L * 1000L
+        )
+
+        storyRef.set(story).await()
     }
 
     suspend fun toggleLike(postId: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val postRef = db.collection(Constants.COL_POSTS).document(postId)
-
-        db.runTransaction { transaction ->
-            val snap = transaction.get(postRef)
-            @Suppress("UNCHECKED_CAST")
-            val likedBy = (snap.get("likedBy") as? List<String>).orEmpty()
-
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        if (postId.isBlank()) return@runCatching
+        val ref = firestore.collection(Constants.COL_POSTS).document(postId)
+        firestore.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val likedBy = (snap.get("likedBy") as? List<*>)?.filterIsInstance<String>().orEmpty()
             if (likedBy.contains(uid)) {
-                transaction.update(
-                    postRef,
-                    mapOf(
-                        "likedBy" to FieldValue.arrayRemove(uid),
-                        "likeCount" to FieldValue.increment(-1)
-                    )
-                )
+                tx.update(ref, "likedBy", FieldValue.arrayRemove(uid), "likeCount", FieldValue.increment(-1))
             } else {
-                transaction.update(
-                    postRef,
-                    mapOf(
-                        "likedBy" to FieldValue.arrayUnion(uid),
-                        "likeCount" to FieldValue.increment(1)
-                    )
-                )
+                tx.update(ref, "likedBy", FieldValue.arrayUnion(uid), "likeCount", FieldValue.increment(1))
             }
         }.await()
     }
 
     suspend fun toggleSave(postId: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val postRef = db.collection(Constants.COL_POSTS).document(postId)
-
-        db.runTransaction { transaction ->
-            val snap = transaction.get(postRef)
-            @Suppress("UNCHECKED_CAST")
-            val savedBy = (snap.get("savedBy") as? List<String>).orEmpty()
-
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        if (postId.isBlank()) return@runCatching
+        val ref = firestore.collection(Constants.COL_POSTS).document(postId)
+        firestore.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val savedBy = (snap.get("savedBy") as? List<*>)?.filterIsInstance<String>().orEmpty()
             if (savedBy.contains(uid)) {
-                transaction.update(postRef, "savedBy", FieldValue.arrayRemove(uid))
+                tx.update(ref, "savedBy", FieldValue.arrayRemove(uid))
             } else {
-                transaction.update(postRef, "savedBy", FieldValue.arrayUnion(uid))
+                tx.update(ref, "savedBy", FieldValue.arrayUnion(uid))
             }
         }.await()
     }
 
     suspend fun toggleFollow(targetUid: String): Result<Unit> = runCatching {
-        val myUid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        if (myUid == targetUid) throw IllegalArgumentException("You cannot follow yourself")
+        val myUid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        if (targetUid.isBlank() || myUid == targetUid) return@runCatching
 
-        val myRef = db.collection(Constants.COL_USERS).document(myUid)
-        val targetRef = db.collection(Constants.COL_USERS).document(targetUid)
+        val myRef = firestore.collection(Constants.COL_USERS).document(myUid)
+        val targetRef = firestore.collection(Constants.COL_USERS).document(targetUid)
 
-        db.runTransaction { transaction ->
-            val mySnap = transaction.get(myRef)
-            @Suppress("UNCHECKED_CAST")
-            val followingList = (mySnap.get("followingList") as? List<String>).orEmpty()
-
-            if (followingList.contains(targetUid)) {
-                transaction.update(myRef, "followingList", FieldValue.arrayRemove(targetUid))
-                transaction.update(targetRef, "followersList", FieldValue.arrayRemove(myUid))
+        firestore.runTransaction { tx ->
+            val mySnap = tx.get(myRef)
+            val following = (mySnap.get("followingList") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            if (following.contains(targetUid)) {
+                tx.update(myRef, "followingList", FieldValue.arrayRemove(targetUid))
+                tx.update(targetRef, "followersList", FieldValue.arrayRemove(myUid))
             } else {
-                transaction.update(myRef, "followingList", FieldValue.arrayUnion(targetUid))
-                transaction.update(targetRef, "followersList", FieldValue.arrayUnion(myUid))
+                tx.update(myRef, "followingList", FieldValue.arrayUnion(targetUid))
+                tx.update(targetRef, "followersList", FieldValue.arrayUnion(myUid))
             }
-        }.await()
-    }
-
-    suspend fun addComment(postId: String, text: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        if (text.isBlank()) throw IllegalArgumentException("Comment cannot be empty")
-        val userRef = db.collection(Constants.COL_USERS).document(uid)
-        val user = userRef.get().await().toObject<PivoUser>()
-            ?: throw IllegalStateException("User not found")
-
-        val commentData = hashMapOf(
-            "authorId" to uid,
-            "authorUsername" to user.username,
-            "authorAvatar" to user.avatarUrl,
-            "text" to text.trim(),
-            "timestamp" to FieldValue.serverTimestamp()
-        )
-
-        db.collection(Constants.COL_POSTS).document(postId).collection("comments").add(commentData).await()
-        db.collection(Constants.COL_POSTS).document(postId).update("commentCount", FieldValue.increment(1)).await()
-    }
-
-    suspend fun performDailySpin(): Result<Int> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val userRef = db.collection(Constants.COL_USERS).document(uid)
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-        db.runTransaction { transaction ->
-            val snap = transaction.get(userRef)
-            var used = (snap.getLong("dailySpinsUsed") ?: 0L).toInt()
-
-            if (snap.getString("spinDate") != today) used = 0
-            if (used >= Constants.DAILY_SPINS) {
-                throw IllegalStateException("You have already used your ${Constants.DAILY_SPINS} spins for today!")
-            }
-
-            val rewardPool = listOf(25, 30, 35, 40, 45, 50, 25, 30, 40, 50, 15, 75)
-            val earned = rewardPool.random()
-
-            transaction.update(
-                userRef,
-                mapOf(
-                    "coins" to FieldValue.increment(earned.toLong()),
-                    "spinDate" to today,
-                    "dailySpinsUsed" to (used + 1)
-                )
-            )
-            earned
         }.await()
     }
 
@@ -379,77 +314,94 @@ class PivoRepository(
         fullName: String,
         bio: String,
         website: String,
-        isPrivate: Boolean,
-        newAvatarUrl: String? = null
+        isPrivate: Boolean
     ): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val updates = mutableMapOf<String, Any>(
-            "fullName" to fullName,
-            "bio" to bio,
-            "website" to website,
-            "isPrivate" to isPrivate
-        )
-        if (newAvatarUrl != null) updates["avatarUrl"] = newAvatarUrl
-
-        db.collection(Constants.COL_USERS).document(uid).update(updates).await()
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        firestore.collection(Constants.COL_USERS).document(uid).update(
+            mapOf(
+                "fullName" to fullName,
+                "bio" to bio,
+                "website" to website,
+                "isPrivate" to isPrivate
+            )
+        ).await()
     }
 
-    suspend fun submitVerificationRequest(fullName: String, category: String, reason: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        val user = db.collection(Constants.COL_USERS).document(uid).get().await().toObject<PivoUser>()
-            ?: throw IllegalStateException("User not found")
-
-        if (user.isVerified) throw IllegalStateException("You are already verified!")
-
-        val req = hashMapOf(
-            "uid" to uid,
-            "username" to user.username,
-            "fullName" to fullName,
-            "category" to category,
-            "reason" to reason,
-            "status" to "pending",
-            "timestamp" to FieldValue.serverTimestamp()
-        )
-        db.collection(Constants.COL_VERIFY_REQS).document(uid).set(req).await()
+    suspend fun submitVerificationRequest(
+        fullName: String,
+        category: String,
+        reason: String
+    ): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val reqRef = firestore.collection(Constants.COL_VERIFY_REQS).document(uid)
+        reqRef.set(
+            mapOf(
+                "uid" to uid,
+                "fullName" to fullName,
+                "category" to category,
+                "reason" to reason,
+                "status" to "pending",
+                "updatedAt" to System.currentTimeMillis()
+            )
+        ).await()
     }
 
-    suspend fun getLatestReleaseConfig(): Result<LatestReleaseConfig> = runCatching {
-        val snap = db.document(Constants.DOC_LATEST_APP).get().await()
-        if (!snap.exists()) {
-            throw IllegalStateException("App config not found")
-        }
-        val ver = snap.getString("versionName")
-            ?: snap.getString("version")
-            ?: "Latest"
-        val info = snap.getString("notes")
-            ?: snap.getString("changelog")
-            ?: ""
-        LatestReleaseConfig(versionName = ver, notes = info)
-    }
+    suspend fun spinDailyWheel(): Result<Long> = runCatching {
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val userRef = firestore.collection(Constants.COL_USERS).document(uid)
+        val rewards = listOf(10L, 20L, 25L, 50L, 75L, 100L)
+        val won = rewards[Random.nextInt(rewards.size)]
 
-    suspend fun adminReserveUsername(username: String, uid: String): Result<Unit> = runCatching {
-        val cleanUsername = username.trim().lowercase()
-        db.collection(Constants.COL_RESERVED).document(cleanUsername)
-            .set(mapOf("uid" to uid, "reservedAt" to System.currentTimeMillis())).await()
-    }
-
-    suspend fun adminGrantCoins(targetUid: String, amount: Long): Result<Unit> = runCatching {
-        if (amount <= 0) throw IllegalArgumentException("Amount must be positive")
-        db.collection(Constants.COL_USERS).document(targetUid)
-            .update("coins", FieldValue.increment(amount)).await()
-    }
-
-    suspend fun adminApproveVerification(targetUid: String, isApproved: Boolean): Result<Unit> = runCatching {
-        val status = if (isApproved) "approved" else "rejected"
-
-        db.runTransaction { transaction ->
-            val userRef = db.collection(Constants.COL_USERS).document(targetUid)
-            val reqRef = db.collection(Constants.COL_VERIFY_REQS).document(targetUid)
-
-            if (isApproved) {
-                transaction.update(userRef, "isVerified", true)
+        firestore.runTransaction { tx ->
+            val snap = tx.get(userRef)
+            val savedDate = snap.getString("spinDate").orEmpty()
+            val usedToday = if (savedDate == today) (snap.getLong("dailySpinsUsed") ?: 0L).toInt() else 0
+            if (usedToday >= Constants.DAILY_SPINS) {
+                throw IllegalStateException("Aaj ke daily spins poore ho gaye hain")
             }
-            transaction.update(reqRef, "status", status)
+            tx.update(
+                userRef,
+                mapOf(
+                    "spinDate" to today,
+                    "dailySpinsUsed" to (usedToday + 1),
+                    "coins" to FieldValue.increment(won)
+                )
+            )
         }.await()
+
+        won
+    }
+
+    suspend fun getLatestReleaseConfig(): Result<LatestReleaseInfo> = runCatching {
+        val snap = firestore.document(Constants.DOC_LATEST_APP).get().await()
+        LatestReleaseInfo(
+            latestVersionName = snap.getString("latestVersionName").orEmpty().ifBlank { "1.0.0" },
+            latestVersionCode = snap.getLong("latestVersionCode") ?: 1L,
+            apkUrl = snap.getString("apkUrl").orEmpty(),
+            releaseNotes = snap.getString("releaseNotes").orEmpty()
+        )
+    }
+
+    suspend fun reserveHandle(handle: String): Result<Unit> = runCatching {
+        val clean = handle.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
+        if (clean.isBlank()) throw IllegalArgumentException("Valid handle daalo")
+        firestore.collection(Constants.COL_RESERVED).document(clean).set(
+            mapOf("handle" to clean, "reservedAt" to System.currentTimeMillis())
+        ).await()
+    }
+
+    suspend fun grantCoinsToUser(targetUid: String, coins: Long): Result<Unit> = runCatching {
+        if (targetUid.isBlank() || coins == 0L) throw IllegalArgumentException("Valid UID aur coins daalo")
+        firestore.collection(Constants.COL_USERS).document(targetUid)
+            .update("coins", FieldValue.increment(coins))
+            .await()
+    }
+
+    suspend fun setUserVerified(targetUid: String, verified: Boolean): Result<Unit> = runCatching {
+        if (targetUid.isBlank()) throw IllegalArgumentException("Valid UID daalo")
+        firestore.collection(Constants.COL_USERS).document(targetUid)
+            .update("isVerified", verified)
+            .await()
     }
 }
