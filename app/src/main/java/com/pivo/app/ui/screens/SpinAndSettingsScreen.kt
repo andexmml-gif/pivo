@@ -230,7 +230,7 @@ fun SpinAndSettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Support Helpline: ${Constants.SUPPORT_WHATSAPP}",
+                    text = "Support Helpline: 7464963392",
                     color = ElectricBlue,
                     fontSize = 12.sp
                 )
