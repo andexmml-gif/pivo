@@ -20,12 +20,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -42,7 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,7 @@ import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
+import com.pivo.app.ui.theme.PivoGradient
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -70,9 +78,7 @@ fun SpinAndSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val userFlow = remember {
-        repository.getCurrentUserFlow().catch { emit(null) }
-    }
+    val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser by userFlow.collectAsState(initial = null)
 
     var isSpinning by remember { mutableStateOf(false) }
@@ -90,7 +96,9 @@ fun SpinAndSettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF190E30), VoidBlack, VoidBlack))
+            )
             .statusBarsPadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -121,9 +129,9 @@ fun SpinAndSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CosmicSurface)
-                    .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CosmicSurface.copy(alpha = 0.94f))
+                    .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                     .padding(16.dp)
             ) {
                 Row(
@@ -148,7 +156,7 @@ fun SpinAndSettingsScreen(
                         Text(
                             text = "${currentUser?.coins ?: 0L}",
                             color = GoldCoin,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             fontSize = 15.sp
                         )
                     }
@@ -211,13 +219,48 @@ fun SpinAndSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CosmicSurface)
-                    .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CosmicSurface.copy(alpha = 0.94f))
+                    .border(1.dp, DividerSoft, RoundedCornerShape(18.dp))
+                    .padding(vertical = 6.dp)
+            ) {
+                SettingsRowItem(
+                    icon = Icons.Default.Lock,
+                    title = "Privacy & Security",
+                    subtitle = if (currentUser?.isPrivate == true) "Private Account" else "Public Account"
+                )
+                HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                SettingsRowItem(
+                    icon = Icons.Default.Notifications,
+                    title = "Notifications",
+                    subtitle = "Likes, Reels & Live alerts"
+                )
+                HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                SettingsRowItem(
+                    icon = Icons.Default.DarkMode,
+                    title = "Theme",
+                    subtitle = "Cosmic Dark"
+                )
+                HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                SettingsRowItem(
+                    icon = Icons.Default.SupportAgent,
+                    title = "Support Helpline",
+                    subtitle = "7464963392"
+                )
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CosmicSurface.copy(alpha = 0.94f))
+                    .border(1.dp, DividerSoft, RoundedCornerShape(18.dp))
                     .padding(16.dp)
             ) {
                 Text(
-                    text = "App Release & Support",
+                    text = "App Release Status",
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
@@ -227,12 +270,6 @@ fun SpinAndSettingsScreen(
                     text = releaseStatusText,
                     color = TextSecondary,
                     fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Support Helpline: 7464963392",
-                    color = ElectricBlue,
-                    fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -265,9 +302,9 @@ fun SpinAndSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(CosmicCard)
-                        .border(1.dp, PivoViolet, RoundedCornerShape(16.dp))
+                        .border(1.dp, PivoGradient, RoundedCornerShape(18.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -407,6 +444,32 @@ fun SpinAndSettingsScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRowItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = ElectricBlue,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(text = subtitle, color = TextSecondary, fontSize = 12.sp)
         }
     }
 }
