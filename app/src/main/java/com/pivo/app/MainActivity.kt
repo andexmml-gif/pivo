@@ -80,11 +80,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PivoAppRoot() {
     val repository = remember { PivoRepository() }
-    val startRoute = remember {
-        if (repository.getCurrentUserId() != null) PivoRoute.HOME else PivoRoute.SPLASH
-    }
-
-    var currentRoute by remember { mutableStateOf(startRoute) }
+    var currentRoute by remember { mutableStateOf(PivoRoute.SPLASH) }
     var activeChatRoomId by remember { mutableStateOf("") }
     var activeChatPeer by remember { mutableStateOf<PivoUser?>(null) }
 
@@ -148,11 +144,8 @@ private fun PivoAppRoot() {
                 PivoRoute.SPLASH -> {
                     PivoSplashScreen(
                         onSplashFinished = {
-                            currentRoute = if (repository.getCurrentUserId() != null) {
-                                PivoRoute.HOME
-                            } else {
-                                PivoRoute.AUTH
-                            }
+                            val uid = runCatching { repository.getCurrentUserId() }.getOrNull()
+                            currentRoute = if (uid != null) PivoRoute.HOME else PivoRoute.AUTH
                         }
                     )
                 }
