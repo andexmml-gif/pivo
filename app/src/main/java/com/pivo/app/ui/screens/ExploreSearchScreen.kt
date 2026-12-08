@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -43,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -60,10 +59,11 @@ import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.PivoGradient
+import com.pivo.app.ui.theme.PivoScreenShell
+import com.pivo.app.ui.theme.PivoUiStyle
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -118,15 +118,7 @@ fun ExploreSearchScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF170D2E), VoidBlack, VoidBlack))
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
+    PivoScreenShell(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -150,22 +142,24 @@ fun ExploreSearchScreen(
             )
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (PivoUiStyle.layout.showExploreChips) {
+            Spacer(modifier = Modifier.height(8.dp))
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(chips.size) { index ->
-                FilterChip(
-                    selected = selectedFilter == index,
-                    onClick = { selectedFilter = index },
-                    label = { Text(chips[index], fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PivoViolet,
-                        selectedLabelColor = Color.White,
-                        containerColor = CosmicSurface,
-                        labelColor = TextSecondary
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(chips.size) { index ->
+                    FilterChip(
+                        selected = selectedFilter == index,
+                        onClick = { selectedFilter = index },
+                        label = { Text(chips[index], fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PivoViolet,
+                            selectedLabelColor = Color.White,
+                            containerColor = CosmicSurface,
+                            labelColor = TextSecondary
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -241,7 +235,7 @@ fun ExploreSearchScreen(
             } else {
                 items(filteredUsers, key = { it.uid }) { user ->
                     val isFollowing = followingSet.contains(user.uid)
-                    HeavyExploreUserRow(
+                    ExploreUserRow(
                         user = user,
                         isFollowing = isFollowing,
                         onFollowToggle = {
@@ -259,7 +253,7 @@ fun ExploreSearchScreen(
 }
 
 @Composable
-private fun HeavyExploreUserRow(
+private fun ExploreUserRow(
     user: PivoUser,
     isFollowing: Boolean,
     onFollowToggle: () -> Unit
