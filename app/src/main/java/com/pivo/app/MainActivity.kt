@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PivoRootApp(repository: PivoRepository) {
-    var showAuth by remember { mutableStateOf(false) }
+    var showAuth by remember { mutableStateOf(true) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
