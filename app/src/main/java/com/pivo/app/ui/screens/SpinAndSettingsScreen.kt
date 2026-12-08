@@ -70,7 +70,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 @Composable
-fun SpinAndSettingsScreen(
+fun SpinAndSettingsView(
     repository: PivoRepository,
     onBackClick: () -> Unit,
     onSignedOut: () -> Unit
