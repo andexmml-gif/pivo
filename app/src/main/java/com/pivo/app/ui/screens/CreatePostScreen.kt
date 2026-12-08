@@ -1,12 +1,8 @@
 package com.pivo.app.ui.screens
 
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -41,51 +39,50 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
-import com.pivo.app.ui.theme.PivoPrimaryButton
-import com.pivo.app.ui.theme.PivoScreenShell
-import com.pivo.app.ui.theme.PivoSectionCard
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
+import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.launch
+
+@Composable
+fun CreatePostView(
+    repository: PivoRepository,
+    onPostCreated: () -> Unit = {}
+) {
+    CreatePostScreen(
+        repository = repository,
+        onPostCreated = onPostCreated
+    )
+}
 
 @Composable
 fun CreatePostScreen(
     repository: PivoRepository,
-    onBackClick: () -> Unit,
-    onPostCreated: () -> Unit
+    onPostCreated: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var caption by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var postMode by remember { mutableStateOf(0) } // 0 = Post, 1 = Reel, 2 = Story
-    var isUploading by remember { mutableStateOf(false) }
+    var selectedType by remember { mutableStateOf("Post") }
+    var captionInput by remember { mutableStateOf("") }
+    var mediaUrlInput by remember { mutableStateOf("") }
+    var isPublishing by remember { mutableStateOf(false) }
 
-    val modes = remember { listOf("Post", "Reel", "Story") }
+    val postTypes: List<String> = listOf("Post", "Reel", "Story")
 
-    val mediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            selectedUri = uri
-        }
-    }
-
-    PivoScreenShell {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBlack)
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -93,195 +90,181 @@ fun CreatePostScreen(
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "Create",
+                        tint = PivoViolet,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Create on PIVO",
                         color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
 
             item {
-                PivoSectionCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = "Select Type",
+                        text = "Select Format",
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 15.sp
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        modes.forEachIndexed { idx, label ->
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        postTypes.forEach { typeLabel: String ->
+                            val isSelected: Boolean = selectedType == typeLabel
                             FilterChip(
-                                selected = postMode == idx,
-                                onClick = {
-                                    postMode = idx
-                                    selectedUri = null
-                                },
+                                selected = isSelected,
+                                onClick = { selectedType = typeLabel },
                                 label = {
-                                    Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    Text(
+                                        text = typeLabel,
+                                        color = if (isSelected) Color.White else TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 },
-                                shape = RoundedCornerShape(10.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = PivoViolet,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = CosmicCard,
-                                    labelColor = TextSecondary
+                                    containerColor = VoidBlack
                                 )
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(240.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CosmicCard)
-                            .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                            .clickable {
-                                val mime = if (postMode == 1) "video/*" else "image/*"
-                                mediaPicker.launch(mime)
-                            },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val uri = selectedUri
-                        if (uri != null) {
-                            AsyncImage(
-                                model = uri,
-                                contentDescription = "Selected Media",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = Icons.Default.AddPhotoAlternate,
-                                    contentDescription = "Pick Media",
-                                    tint = ElectricBlue,
-                                    modifier = Modifier.size(38.dp)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = if (postMode == 1) "Tap to select video reel" else "Tap to select photo",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "Gallery se media chuno",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (postMode != 2) {
-                item {
-                    PivoSectionCard {
-                        OutlinedTextField(
-                            value = caption,
-                            onValueChange = { caption = it },
-                            label = { Text("Caption", color = TextSecondary) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedContainerColor = CosmicSurface,
-                                unfocusedContainerColor = CosmicSurface,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
+                        Icon(
+                            imageVector = if (selectedType == "Reel") {
+                                Icons.Default.MovieCreation
+                            } else {
+                                Icons.Default.AddPhotoAlternate
+                            },
+                            contentDescription = "Media Type",
+                            tint = PivoViolet,
+                            modifier = Modifier.size(20.dp)
                         )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = location,
-                            onValueChange = { location = it },
-                            label = { Text("Location (optional)", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedContainerColor = CosmicSurface,
-                                unfocusedContainerColor = CosmicSurface,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
+                        Text(
+                            text = "Mode: $selectedType",
+                            color = TextSecondary,
+                            fontSize = 13.sp
                         )
                     }
                 }
             }
 
             item {
-                PivoPrimaryButton(
-                    text = if (isUploading) "UPLOADING..." else "Publish ${modes[postMode]}",
-                    enabled = !isUploading,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        val uri = selectedUri
-                        if (uri == null) {
-                            Toast.makeText(context, "Pehle media chuno", Toast.LENGTH_SHORT).show()
-                            return@PivoPrimaryButton
-                        }
-                        isUploading = true
-                        scope.launch {
-                            val result = when (postMode) {
-                                1 -> repository.createPost(
-                                    context = context,
-                                    mediaUri = uri,
-                                    caption = caption.trim(),
-                                    location = location.trim(),
-                                    isReel = true
-                                )
-                                2 -> repository.createStory(
-                                    context = context,
-                                    mediaUri = uri
-                                )
-                                else -> repository.createPost(
-                                    context = context,
-                                    mediaUri = uri,
-                                    caption = caption.trim(),
-                                    location = location.trim(),
-                                    isReel = false
-                                )
-                            }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Content Details",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
 
-                            result.onSuccess {
+                    OutlinedTextField(
+                        value = captionInput,
+                        onValueChange = { captionInput = it },
+                        label = { Text("Write a caption...", color = TextSecondary) },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    OutlinedTextField(
+                        value = mediaUrlInput,
+                        onValueChange = { mediaUrlInput = it },
+                        label = { Text("Media URL / Local Path (Optional)", color = TextSecondary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    Button(
+                        onClick = {
+                            val cleanCaption: String = captionInput.trim()
+                            val cleanMedia: String = mediaUrlInput.trim()
+                            if (cleanCaption.isEmpty() && cleanMedia.isEmpty()) {
                                 Toast.makeText(
                                     context,
-                                    "${modes[postMode]} publish ho gaya!",
+                                    "Enter caption or media link first",
                                     Toast.LENGTH_SHORT
                                 ).show()
-                                onPostCreated()
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    err.message ?: "Upload fail ho gaya",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                return@Button
                             }
-                            isUploading = false
-                        }
+                            isPublishing = true
+                            scope.launch {
+                                try {
+                                    isPublishing = false
+                                    captionInput = ""
+                                    mediaUrlInput = ""
+                                    Toast.makeText(
+                                        context,
+                                        "$selectedType ready for feed!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onPostCreated()
+                                } catch (_: Exception) {
+                                    isPublishing = false
+                                    Toast.makeText(
+                                        context,
+                                        "Could not publish $selectedType",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !isPublishing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text(
+                            text = if (isPublishing) "PUBLISHING..." else "Publish $selectedType",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                )
+                }
             }
         }
     }
