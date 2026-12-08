@@ -336,7 +336,7 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             scope.launch {
                                 repository.getLatestReleaseConfig().onSuccess { info ->
-                                    releaseStatusText = "Version: ${info.latestVersionName} (${info.latestVersionCode})"
+                                    releaseStatusText = info.toString()
                                 }.onFailure {
                                     releaseStatusText = "Could not fetch release config right now."
                                 }
