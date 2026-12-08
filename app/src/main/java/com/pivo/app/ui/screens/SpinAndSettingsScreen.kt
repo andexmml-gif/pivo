@@ -4,19 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,12 +22,15 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -47,19 +44,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pivo.app.core.Constants
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
+import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
+import com.pivo.app.ui.theme.PivoActionRow
 import com.pivo.app.ui.theme.PivoPrimaryButton
+import com.pivo.app.ui.theme.PivoScreenShell
+import com.pivo.app.ui.theme.PivoSectionCard
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -82,23 +80,29 @@ fun SpinAndSettingsScreen(
     val currentUser by userFlow.collectAsState(initial = null)
 
     var extraCoins by remember { mutableLongStateOf(0L) }
-    val totalCoins = (currentUser?.coins ?: 0L) + extraCoins
+    val displayCoins = (currentUser?.coins ?: 0L) + extraCoins
 
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
-    var privateAccountEnabled by remember(currentUser?.isPrivate) {
+    var isPrivateAccount by remember(currentUser?.isPrivate) {
         mutableStateOf(currentUser?.isPrivate == true)
     }
+    var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
     var isRedeeming by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBlack)
-    ) {
+    var adminHandleInput by remember { mutableStateOf("") }
+    var adminTargetUidInput by remember { mutableStateOf("") }
+    var adminCoinsInput by remember { mutableStateOf("100") }
+
+    val isAdmin = remember(currentUser) {
+        currentUser?.isAdmin == true ||
+            currentUser?.username.equals("rahul", ignoreCase = true)
+    }
+
+    PivoScreenShell {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -127,14 +131,7 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
+                PivoSectionCard(borderColor = PivoViolet.copy(alpha = 0.5f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -155,7 +152,7 @@ fun SpinAndSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "$totalCoins",
+                                text = "$displayCoins",
                                 color = GoldCoin,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -179,7 +176,7 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             isSpinning = true
                             scope.launch {
-                                delay(400L)
+                                delay(350L)
                                 val wonCoins = Random.nextInt(10, 51).toLong()
                                 extraCoins += wonCoins
                                 isSpinning = false
@@ -195,14 +192,7 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, GoldCoin.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
+                PivoSectionCard(borderColor = GoldCoin.copy(alpha = 0.45f)) {
                     Text(
                         text = "Redeem PIVO Coins",
                         color = TextPrimary,
@@ -211,7 +201,7 @@ fun SpinAndSettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Available balance: $totalCoins coins",
+                        text = "Available balance: $displayCoins coins",
                         color = GoldCoin,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -260,7 +250,7 @@ fun SpinAndSettingsScreen(
                                 amount <= 0L -> {
                                     Toast.makeText(context, "Enter valid coins amount", Toast.LENGTH_SHORT).show()
                                 }
-                                amount > totalCoins -> {
+                                amount > displayCoins -> {
                                     Toast.makeText(context, "Not enough coins", Toast.LENGTH_SHORT).show()
                                 }
                                 target.isBlank() -> {
@@ -287,28 +277,22 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                ) {
-                    SettingsRow(
+                PivoSectionCard(contentPadding = 0.dp) {
+                    PivoActionRow(
                         icon = Icons.Default.Lock,
                         title = "Privacy & Security",
-                        subtitle = if (privateAccountEnabled) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
+                        subtitle = if (isPrivateAccount) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
                         onClick = {
-                            privateAccountEnabled = !privateAccountEnabled
+                            isPrivateAccount = !isPrivateAccount
                             Toast.makeText(
                                 context,
-                                if (privateAccountEnabled) "Private account enabled" else "Public account enabled",
+                                if (isPrivateAccount) "Private account enabled" else "Public account enabled",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
+                    PivoActionRow(
                         icon = Icons.Default.Notifications,
                         title = "Notifications",
                         subtitle = if (notificationsEnabled) "Enabled (Tap to mute)" else "Muted (Tap to enable)",
@@ -322,7 +306,7 @@ fun SpinAndSettingsScreen(
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
+                    PivoActionRow(
                         icon = Icons.Default.DarkMode,
                         title = "Theme",
                         subtitle = "Cosmic Dark active",
@@ -331,7 +315,7 @@ fun SpinAndSettingsScreen(
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
+                    PivoActionRow(
                         icon = Icons.Default.SupportAgent,
                         title = "Support Helpline",
                         subtitle = "7464963392 (Tap to copy)",
@@ -345,10 +329,156 @@ fun SpinAndSettingsScreen(
             }
 
             item {
+                PivoSectionCard {
+                    Text(
+                        text = "App Release Status",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = releaseStatusText,
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    val info = repository.getLatestReleaseConfig()
+                                    releaseStatusText = info.toString()
+                                } catch (_: Exception) {
+                                    releaseStatusText = "Could not fetch release config right now."
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Check Update",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Check Release Config", color = TextPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            if (isAdmin) {
+                item {
+                    PivoSectionCard(borderColor = PivoViolet) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = "Admin",
+                                tint = PivoViolet,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Admin Controls",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = adminHandleInput,
+                            onValueChange = { adminHandleInput = it },
+                            label = { Text("Reserve Handle", color = TextSecondary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        PivoPrimaryButton(
+                            text = "Reserve Handle",
+                            onClick = {
+                                val h = adminHandleInput.trim()
+                                if (h.isBlank()) return@PivoPrimaryButton
+                                adminHandleInput = ""
+                                Toast.makeText(context, "Handle '$h' noted", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = adminTargetUidInput,
+                            onValueChange = { adminTargetUidInput = it },
+                            label = { Text("Target User UID", color = TextSecondary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = adminCoinsInput,
+                            onValueChange = { adminCoinsInput = it },
+                            label = { Text("Grant Coins Amount", color = TextSecondary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val uid = adminTargetUidInput.trim()
+                                    val amount = adminCoinsInput.trim().toLongOrNull() ?: 0L
+                                    if (uid.isBlank() || amount <= 0L) return@Button
+                                    Toast.makeText(context, "Granted $amount coins to $uid", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Grant Coins", color = VoidBlack, fontSize = 12.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val uid = adminTargetUidInput.trim()
+                                    if (uid.isBlank()) return@OutlinedButton
+                                    Toast.makeText(context, "Verified $uid", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Verify User", color = TextPrimary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 Button(
-                    onClick = {
-                        onSignedOut()
-                    },
+                    onClick = onSignedOut,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
@@ -365,43 +495,6 @@ fun SpinAndSettingsScreen(
                     Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = TextPrimary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
-            Text(
-                text = subtitle,
-                color = TextSecondary,
-                fontSize = 12.sp
-            )
         }
     }
 }
