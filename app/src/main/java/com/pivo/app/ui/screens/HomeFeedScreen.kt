@@ -98,6 +98,7 @@ fun HomeFeedScreen(
     val stories by storiesFlow.collectAsState(initial = emptyList())
 
     var activeCommentPost by remember { mutableStateOf<Post?>(null) }
+    var activeStory by remember { mutableStateOf<Story?>(null) }
 
     PivoScreenShell {
         LazyColumn(
@@ -184,7 +185,9 @@ fun HomeFeedScreen(
                         items(stories, key = { it.id.ifBlank { "${it.authorId}_${it.expiresAt}" } }) { story ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(72.dp)
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .clickable { activeStory = story }
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -285,6 +288,97 @@ fun HomeFeedScreen(
             onDismiss = { activeCommentPost = null }
         )
     }
+
+    val targetStory = activeStory
+    if (targetStory != null) {
+        StoryViewerDialog(
+            story = targetStory,
+            onDismiss = { activeStory = null }
+        )
+    }
+}
+
+@Composable
+private fun StoryViewerDialog(
+    story: Story,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CosmicSurface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, PivoGradient, CircleShape)
+                            .background(CosmicCard),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (story.authorAvatar.isNotBlank()) {
+                            AsyncImage(
+                                model = story.authorAvatar,
+                                contentDescription = story.authorUsername,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = story.authorUsername.take(1).uppercase().ifBlank { "P" },
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = story.authorUsername.ifBlank { "pivo_user" },
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CosmicCard),
+                contentAlignment = Alignment.Center
+            ) {
+                if (story.mediaUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = story.mediaUrl,
+                        contentDescription = story.authorUsername,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = "No story media available",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            PivoPrimaryButton(
+                text = "Close",
+                onClick = onDismiss
+            )
+        }
+    )
 }
 
 @Composable
