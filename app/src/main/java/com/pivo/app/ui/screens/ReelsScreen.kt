@@ -1,12 +1,13 @@
 package com.pivo.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,29 +15,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,405 +47,342 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.pivo.app.data.model.Post
+import com.pivo.app.core.Constants
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.data.repository.PostComment
-import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
-import com.pivo.app.ui.theme.PivoEmptyBox
-import com.pivo.app.ui.theme.PivoGradient
-import com.pivo.app.ui.theme.PivoMagenta
+import com.pivo.app.ui.theme.GoldCoin
 import com.pivo.app.ui.theme.PivoPrimaryButton
 import com.pivo.app.ui.theme.PivoScreenShell
+import com.pivo.app.ui.theme.PivoSectionCard
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 @Composable
-fun ReelsScreen(
-    repository: PivoRepository
+fun SpinAndSettingsScreen(
+    repository: PivoRepository,
+    onBackClick: () -> Unit,
+    onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val myUid = remember { runCatching { repository.getCurrentUserId() }.getOrNull().orEmpty() }
 
-    val postsFlow = remember { repository.getPostsFlow().catch { emit(emptyList()) } }
-    val allPosts by postsFlow.collectAsState(initial = emptyList())
+    val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
+    val currentUser by userFlow.collectAsState(initial = null)
 
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Reels, 1 = Friends
-    var activeCommentReel by remember { mutableStateOf<Post?>(null) }
+    var isSpinning by remember { mutableStateOf(false) }
+    var notificationsEnabled by remember { mutableStateOf(true) }
 
-    val reels = remember(allPosts, selectedTab, myUid) {
-        val videoPosts = allPosts.filter {
-            it.isReel || it.isVideo || it.mediaType.equals("video", ignoreCase = true)
-        }
-        if (selectedTab == 1 && myUid.isNotBlank()) {
-            videoPosts.filter { it.authorId != myUid }
-        } else {
-            videoPosts
-        }
-    }
+    var redeemCoinsInput by remember { mutableStateOf("100") }
+    var redeemTargetInput by remember { mutableStateOf("") }
+    var isRedeeming by remember { mutableStateOf(false) }
 
     PivoScreenShell {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Reels",
-                color = if (selectedTab == 0) TextPrimary else TextSecondary,
-                fontWeight = if (selectedTab == 0) FontWeight.ExtraBold else FontWeight.Medium,
-                fontSize = 18.sp,
-                modifier = Modifier.clickable { selectedTab = 0 }
-            )
-            Text(
-                text = "Friends",
-                color = if (selectedTab == 1) TextPrimary else TextSecondary,
-                fontWeight = if (selectedTab == 1) FontWeight.ExtraBold else FontWeight.Medium,
-                fontSize = 18.sp,
-                modifier = Modifier.clickable { selectedTab = 1 }
-            )
-        }
-
-        if (reels.isEmpty()) {
-            PivoEmptyBox(
-                icon = Icons.Default.PlayArrow,
-                title = "No Reels yet",
-                subtitle = "Create tab se apni pehli reel upload karo ya feed check karo."
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(reels, key = { it.id.ifBlank { "${it.authorId}_${it.mediaUrl.hashCode()}" } }) { reel ->
-                    val isLiked = myUid.isNotBlank() && reel.likedBy.contains(myUid)
-                    val isSaved = myUid.isNotBlank() && reel.savedBy.contains(myUid)
-
-                    ReelCardItem(
-                        reel = reel,
-                        isLiked = isLiked,
-                        isSaved = isSaved,
-                        onLike = {
-                            scope.launch {
-                                repository.toggleLike(reel.id).onFailure {
-                                    Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        onDoubleTapLike = {
-                            if (!isLiked) {
-                                scope.launch {
-                                    repository.toggleLike(reel.id).onFailure {
-                                        Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        },
-                        onCommentClick = {
-                            activeCommentReel = reel
-                        },
-                        onSave = {
-                            scope.launch {
-                                repository.toggleSave(reel.id).onFailure {
-                                    Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    val targetReel = activeCommentReel
-    if (targetReel != null) {
-        ReelCommentsDialog(
-            reel = targetReel,
-            repository = repository,
-            onDismiss = { activeCommentReel = null }
-        )
-    }
-}
-
-@Composable
-private fun ReelCardItem(
-    reel: Post,
-    isLiked: Boolean,
-    isSaved: Boolean,
-    onLike: () -> Unit,
-    onDoubleTapLike: () -> Unit,
-    onCommentClick: () -> Unit,
-    onSave: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(540.dp)
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(CosmicSurface)
-            .border(1.dp, DividerSoft, RoundedCornerShape(20.dp))
-            .pointerInput(reel.id) {
-                detectTapGestures(
-                    onDoubleTap = { onDoubleTapLike() }
-                )
-            }
-    ) {
-        val previewImg = reel.thumbnailUrl.ifBlank { reel.mediaUrl }
-        if (previewImg.isNotBlank()) {
-            AsyncImage(
-                model = previewImg,
-                contentDescription = reel.caption,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CosmicCard),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Reel",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(56.dp)
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(VoidBlack.copy(alpha = 0.72f))
-                .padding(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(PivoGradient),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = (reel.authorUsername.take(1).ifBlank { "P" }).uppercase(),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = reel.authorUsername.ifBlank { "creator" },
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                        if (reel.authorVerified) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "Verified",
-                                tint = ElectricBlue,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    if (reel.caption.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = reel.caption,
-                            color = TextPrimary,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(onClick = onLike) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Like",
-                            tint = if (isLiked) PivoMagenta else TextPrimary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Text(
-                        text = reel.likeCount.toString(),
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    IconButton(onClick = onCommentClick) {
-                        Icon(
-                            imageVector = Icons.Default.ChatBubbleOutline,
-                            contentDescription = "Comments",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Text(
-                        text = reel.commentCount.toString(),
-                        color = TextPrimary,
-                        fontSize = 12.sp
-                    )
-                    IconButton(onClick = onSave) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = "Save",
-                            tint = if (isSaved) ElectricBlue else TextPrimary,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReelCommentsDialog(
-    reel: Post,
-    repository: PivoRepository,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val commentsFlow = remember(reel.id) {
-        repository.getCommentsFlow(reel.id).catch { emit(emptyList()) }
-    }
-    val comments by commentsFlow.collectAsState(initial = emptyList())
-
-    var draftComment by remember { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CosmicSurface,
-        title = {
-            Text(
-                text = "Reel Comments • ${reel.authorUsername.ifBlank { "Creator" }}",
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (comments.isEmpty()) {
-                    Text(
-                        text = "Abhi koi comment nahi hai. Pehla comment likho!",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(comments, key = { it.id.ifBlank { "${it.authorId}_${it.timestamp}" } }) { item: PostComment ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(CosmicCard)
-                                    .padding(10.dp)
-                            ) {
-                                Text(
-                                    text = item.authorUsername,
-                                    color = ElectricBlue,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = item.text,
-                                    color = TextPrimary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(onClick = onBackClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Spin & Settings",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp
+                    )
+                }
+            }
+
+            item {
+                PivoSectionCard(borderColor = PivoViolet.copy(alpha = 0.5f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Daily Spin & Rewards",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.MonetizationOn,
+                                contentDescription = "Coins",
+                                tint = GoldCoin,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${currentUser?.coins ?: 0L}",
+                                color = GoldCoin,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Daily Spin Limit: ${Constants.DAILY_SPINS} spins/day",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    PivoPrimaryButton(
+                        text = if (isSpinning) "SPINNING..." else "SPIN NOW",
+                        enabled = !isSpinning,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            isSpinning = true
+                            scope.launch {
+                                repository.spinDailyWheel().onSuccess { wonCoins ->
+                                    Toast.makeText(
+                                        context,
+                                        "You won $wonCoins PIVO Coins!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Spin failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                isSpinning = false
+                            }
+                        }
+                    )
+                }
+            }
+
+            item {
+                PivoSectionCard(borderColor = GoldCoin.copy(alpha = 0.45f)) {
+                    Text(
+                        text = "Redeem PIVO Coins",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Available balance: ${currentUser?.coins ?: 0L} coins",
+                        color = GoldCoin,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
                     OutlinedTextField(
-                        value = draftComment,
-                        onValueChange = { draftComment = it },
-                        placeholder = { Text("Comment likho...", color = TextSecondary, fontSize = 12.sp) },
+                        value = redeemCoinsInput,
+                        onValueChange = { redeemCoinsInput = it },
+                        label = { Text("Coins Amount", color = TextSecondary) },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = PivoViolet,
                             focusedTextColor = TextPrimary,
                             unfocusedTextColor = TextPrimary
                         )
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = redeemTargetInput,
+                        onValueChange = { redeemTargetInput = it },
+                        label = { Text("UPI ID / Reward Handle", color = TextSecondary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     PivoPrimaryButton(
-                        text = if (isSending) "..." else "Post",
-                        enabled = !isSending,
+                        text = if (isRedeeming) "SUBMITTING..." else "Redeem Coins",
+                        enabled = !isRedeeming,
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            val textToSend = draftComment.trim()
-                            if (textToSend.isBlank()) return@PivoPrimaryButton
-                            isSending = true
+                            val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
+                            val target = redeemTargetInput.trim()
+                            isRedeeming = true
                             scope.launch {
-                                repository.addComment(reel.id, textToSend).onSuccess {
-                                    draftComment = ""
+                                repository.requestCoinRedemption(amount, target).onSuccess {
+                                    redeemTargetInput = ""
+                                    Toast.makeText(
+                                        context,
+                                        "Redemption request submitted!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }.onFailure { err ->
                                     Toast.makeText(
                                         context,
-                                        err.message ?: "Comment bhejne mein error aaya",
+                                        err.message ?: "Redemption failed",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
-                                isSending = false
+                                isRedeeming = false
                             }
                         }
                     )
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = TextSecondary)
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface.copy(alpha = 0.92f))
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                ) {
+                    SettingsRow(
+                        icon = Icons.Default.Lock,
+                        title = "Privacy & Security",
+                        subtitle = if (currentUser?.isPrivate == true) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
+                        onClick = {
+                            val user = currentUser ?: return@SettingsRow
+                            val nextPrivate = !user.isPrivate
+                            scope.launch {
+                                repository.updateProfile(
+                                    fullName = user.fullName,
+                                    bio = user.bio,
+                                    website = user.website,
+                                    isPrivate = nextPrivate
+                                ).onSuccess {
+                                    Toast.makeText(
+                                        context,
+                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
+                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                    SettingsRow(
+                        icon = Icons.Default.Notifications,
+                        title = "Notifications",
+                        subtitle = if (notificationsEnabled) "Enabled (Tap to mute)" else "Muted (Tap to enable)",
+                        onClick = {
+                            notificationsEnabled = !notificationsEnabled
+                            Toast.makeText(
+                                context,
+                                if (notificationsEnabled) "Notifications enabled" else "Notifications muted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                    SettingsRow(
+                        icon = Icons.Default.DarkMode,
+                        title = "Theme",
+                        subtitle = "Cosmic Dark active",
+                        onClick = {
+                            Toast.makeText(context, "Cosmic Dark theme is active", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
+                    SettingsRow(
+                        icon = Icons.Default.SupportAgent,
+                        title = "Support Helpline",
+                        subtitle = "7464963392 (Tap to copy)",
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Support Helpline", "7464963392"))
+                            Toast.makeText(context, "Helpline number copied", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+
+            item {
+                Button(
+                    onClick = {
+                        onSignedOut()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B))
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Sign Out",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         }
-    )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = TextPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                fontSize = 12.sp
+            )
+        }
+    }
 }
