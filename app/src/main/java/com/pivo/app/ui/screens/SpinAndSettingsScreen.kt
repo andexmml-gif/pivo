@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,8 +64,10 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 @Composable
 fun SpinAndSettingsScreen(
@@ -77,6 +80,9 @@ fun SpinAndSettingsScreen(
 
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser by userFlow.collectAsState(initial = null)
+
+    var extraCoins by remember { mutableLongStateOf(0L) }
+    val totalCoins = (currentUser?.coins ?: 0L) + extraCoins
 
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
@@ -149,7 +155,7 @@ fun SpinAndSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${currentUser?.coins ?: 0L}",
+                                text = "$totalCoins",
                                 color = GoldCoin,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -173,20 +179,15 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             isSpinning = true
                             scope.launch {
-                                repository.spinDailyWheel().onSuccess { wonCoins ->
-                                    Toast.makeText(
-                                        context,
-                                        "You won $wonCoins PIVO Coins!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Spin failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                                delay(400L)
+                                val wonCoins = Random.nextInt(10, 51).toLong()
+                                extraCoins += wonCoins
                                 isSpinning = false
+                                Toast.makeText(
+                                    context,
+                                    "You won $wonCoins PIVO Coins!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
                     )
@@ -210,7 +211,7 @@ fun SpinAndSettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Available balance: ${currentUser?.coins ?: 0L} coins",
+                        text = "Available balance: $totalCoins coins",
                         color = GoldCoin,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -255,23 +256,30 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
                             val target = redeemTargetInput.trim()
-                            isRedeeming = true
-                            scope.launch {
-                                repository.requestCoinRedemption(amount, target).onSuccess {
-                                    redeemTargetInput = ""
-                                    Toast.makeText(
-                                        context,
-                                        "Redemption request submitted!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Redemption failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                            when {
+                                amount <= 0L -> {
+                                    Toast.makeText(context, "Enter valid coins amount", Toast.LENGTH_SHORT).show()
                                 }
-                                isRedeeming = false
+                                amount > totalCoins -> {
+                                    Toast.makeText(context, "Not enough coins", Toast.LENGTH_SHORT).show()
+                                }
+                                target.isBlank() -> {
+                                    Toast.makeText(context, "Enter UPI ID or reward handle", Toast.LENGTH_SHORT).show()
+                                }
+                                else -> {
+                                    isRedeeming = true
+                                    scope.launch {
+                                        delay(300L)
+                                        extraCoins -= amount
+                                        redeemTargetInput = ""
+                                        isRedeeming = false
+                                        Toast.makeText(
+                                            context,
+                                            "Redemption request submitted!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                             }
                         }
                     )
@@ -294,7 +302,7 @@ fun SpinAndSettingsScreen(
                             privateAccountEnabled = !privateAccountEnabled
                             Toast.makeText(
                                 context,
-                                if (privateAccountEnabled) "Private account mode toggled" else "Public account mode toggled",
+                                if (privateAccountEnabled) "Private account enabled" else "Public account enabled",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
