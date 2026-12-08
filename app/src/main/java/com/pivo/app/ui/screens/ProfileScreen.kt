@@ -1,6 +1,5 @@
 package com.pivo.app.ui.screens
 
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,42 +9,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,23 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.pivo.app.data.model.Post
+import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
-import com.pivo.app.ui.theme.PivoGradient
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -82,523 +64,382 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     repository: PivoRepository,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
-    val postsFlow = remember { repository.getPostsFlow().catch { emit(emptyList()) } }
+    val user: PivoUser? by userFlow.collectAsState(initial = null)
 
-    val currentUser by userFlow.collectAsState(initial = null)
-    val allPosts by postsFlow.collectAsState(initial = emptyList())
+    var isEditing by remember { mutableStateOf(false) }
+    var fullNameInput by remember { mutableStateOf("") }
+    var bioInput by remember { mutableStateOf("") }
+    var websiteInput by remember { mutableStateOf("") }
+    var verificationNote by remember { mutableStateOf("") }
+    var verificationRequested by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
 
-    val uid = currentUser?.uid.orEmpty()
-    val myPosts = remember(allPosts, uid) {
-        if (uid.isBlank()) emptyList() else allPosts.filter { it.authorId == uid }
+    LaunchedEffect(user) {
+        if (!isEditing) {
+            fullNameInput = user?.fullName.orEmpty()
+            bioInput = user?.bio.orEmpty()
+            websiteInput = user?.website.orEmpty()
+        }
     }
-    val savedPosts = remember(allPosts, uid) {
-        if (uid.isBlank()) emptyList() else allPosts.filter { it.savedBy.contains(uid) }
-    }
 
-    var selectedTab by remember { mutableStateOf(0) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showVerifyDialog by remember { mutableStateOf(false) }
+    val followersCount: Int = user?.followersList?.filter { id: String -> id.isNotBlank() }?.size ?: 0
+    val followingCount: Int = user?.followingList?.filter { id: String -> id.isNotBlank() }?.size ?: 0
+    val hasBio: Boolean = user?.bio?.trim()?.isEmpty() != false
 
-    var editFullName by remember { mutableStateOf("") }
-    var editBio by remember { mutableStateOf("") }
-    var editWebsite by remember { mutableStateOf("") }
-    var editPrivate by remember { mutableStateOf(false) }
-
-    var verifyName by remember { mutableStateOf("") }
-    var verifyCategory by remember { mutableStateOf("Creator") }
-    var verifyReason by remember { mutableStateOf("") }
-
-    val highlights = remember { listOf("Travel", "Vibes", "Tech", "BTS") }
-
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF190E30), VoidBlack, VoidBlack))
-            )
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+            .background(VoidBlack)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = currentUser?.username?.ifBlank { "pivo_user" } ?: "pivo_user",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp
-                    )
-                    if (currentUser?.isVerified == true) {
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Icon(
-                            imageVector = Icons.Default.Verified,
-                            contentDescription = "Verified",
-                            tint = ElectricBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(CosmicCard)
-                            .border(1.dp, GoldCoin.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MonetizationOn,
-                            contentDescription = "Coins",
-                            tint = GoldCoin,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "${currentUser?.coins ?: 0L}",
-                            color = GoldCoin,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            text = user?.username?.ifBlank { "pivo_user" } ?: "pivo_user",
+                            color = TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
+                        if (user?.isVerified == true) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Verified",
+                                tint = PivoViolet,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
+
                     IconButton(onClick = onOpenSettings) {
                         Icon(
-                            imageVector = Icons.Default.Menu,
+                            imageVector = Icons.Default.Settings,
                             contentDescription = "Settings",
                             tint = TextPrimary
                         )
                     }
                 }
             }
-        }
 
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(82.dp)
-                            .clip(CircleShape)
-                            .border(2.5.dp, PivoGradient, CircleShape)
-                            .padding(3.dp)
-                            .clip(CircleShape)
-                            .background(CosmicSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val avatar = currentUser?.avatarUrl.orEmpty()
-                        if (avatar.isNotBlank()) {
-                            AsyncImage(
-                                model = avatar,
-                                contentDescription = "Avatar",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = (currentUser?.username?.take(1) ?: "P").uppercase(),
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 28.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(18.dp))
-
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        ProfileStatBox(count = myPosts.size.toString(), label = "Posts")
-                        ProfileStatBox(
-                            count = (currentUser?.followersList?.size ?: 0).toString(),
-                            label = "Followers"
-                        )
-                        ProfileStatBox(
-                            count = (currentUser?.followingList?.size ?: 0).toString(),
-                            label = "Following"
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = currentUser?.fullName?.ifBlank { currentUser?.username.orEmpty() } ?: "PIVO Creator",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-
-                val bioText = currentUser?.bio.orEmpty().ifBlank { "Creator | PIVO Next-Gen Social" }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(text = bioText, color = TextSecondary, fontSize = 13.sp)
-
-                val siteText = currentUser?.website.orEmpty()
-                if (siteText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = siteText, color = ElectricBlue, fontSize = 12.sp)
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            editFullName = currentUser?.fullName.orEmpty()
-                            editBio = currentUser?.bio.orEmpty()
-                            editWebsite = currentUser?.website.orEmpty()
-                            editPrivate = currentUser?.isPrivate == true
-                            showEditDialog = true
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
-                    ) {
-                        Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-
-                    Button(
-                        onClick = {
-                            val uname = currentUser?.username.orEmpty().ifBlank { "pivo_user" }
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "Follow @$uname on PIVO!")
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Profile"))
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
-                    ) {
-                        Text("Share Profile", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-
-                    if (currentUser?.isVerified != true) {
-                        Button(
-                            onClick = {
-                                verifyName = currentUser?.fullName.orEmpty()
-                                verifyCategory = "Creator"
-                                verifyReason = ""
-                                showVerifyDialog = true
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "Verify",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(highlights) { title ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(58.dp)
-                                    .clip(CircleShape)
-                                    .background(CosmicSurface)
-                                    .border(1.5.dp, DividerSoft, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = title.take(2).uppercase(),
-                                    color = ElectricBlue,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = title, color = TextSecondary, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(14.dp))
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = Color.Transparent,
-                contentColor = TextPrimary,
-                indicator = { tabPositions ->
-                    if (selectedTab < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = PivoViolet
-                        )
-                    }
-                },
-                divider = { HorizontalDivider(color = DividerSoft) }
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.GridOn, contentDescription = "Posts") }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = "Saved") }
-                )
-            }
-        }
-
-        item {
-            val activeGridPosts = if (selectedTab == 0) myPosts else savedPosts
-            if (activeGridPosts.isEmpty()) {
-                Box(
+            item {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(36.dp),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(PivoViolet.copy(alpha = 0.25f))
+                                .border(1.5.dp, PivoViolet, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "Avatar",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            StatBlock(label = "Followers", value = "$followersCount")
+                            StatBlock(label = "Following", value = "$followingCount")
+                            StatBlock(label = "Coins", value = "${user?.coins ?: 0L}")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Text(
-                        text = if (selectedTab == 0) "No posts uploaded yet." else "No saved posts yet.",
+                        text = user?.fullName?.ifBlank { "PIVO Creator" } ?: "PIVO Creator",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = if (hasBio) "No bio added yet." else user?.bio.orEmpty(),
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
-                }
-            } else {
-                ProfileGridLayout(posts = activeGridPosts)
-            }
-        }
-    }
 
-    if (showEditDialog) {
-        AlertDialog(
-            onDismissRequest = { showEditDialog = false },
-            containerColor = CosmicSurface,
-            title = { Text("Edit Profile", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = editFullName,
-                        onValueChange = { editFullName = it },
-                        label = { Text("Full Name", color = TextSecondary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
+                    if (!user?.website.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = user?.website.orEmpty(),
+                            color = PivoViolet,
+                            fontSize = 12.sp
                         )
-                    )
-                    OutlinedTextField(
-                        value = editBio,
-                        onValueChange = { editBio = it },
-                        label = { Text("Bio", color = TextSecondary) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                    OutlinedTextField(
-                        value = editWebsite,
-                        onValueChange = { editWebsite = it },
-                        label = { Text("Website", color = TextSecondary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Private Account", color = TextPrimary, fontSize = 13.sp)
-                        Switch(
-                            checked = editPrivate,
-                            onCheckedChange = { editPrivate = it },
-                            colors = SwitchDefaults.colors(checkedTrackColor = PivoViolet)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showEditDialog = false
-                        scope.launch {
-                            repository.updateProfile(
-                                fullName = editFullName.trim(),
-                                bio = editBio.trim(),
-                                website = editWebsite.trim(),
-                                isPrivate = editPrivate
-                            ).onSuccess {
-                                Toast.makeText(context, "Profile updated!", Toast.LENGTH_SHORT).show()
-                            }.onFailure {
-                                Toast.makeText(context, it.message ?: "Update failed", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                ) {
-                    Text("Save", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
-
-    if (showVerifyDialog) {
-        AlertDialog(
-            onDismissRequest = { showVerifyDialog = false },
-            containerColor = CosmicSurface,
-            title = { Text("Request Blue Badge", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = verifyName,
-                        onValueChange = { verifyName = it },
-                        label = { Text("Full Name", color = TextSecondary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                    OutlinedTextField(
-                        value = verifyCategory,
-                        onValueChange = { verifyCategory = it },
-                        label = { Text("Category", color = TextSecondary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                    OutlinedTextField(
-                        value = verifyReason,
-                        onValueChange = { verifyReason = it },
-                        label = { Text("Why should you be verified?", color = TextSecondary) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showVerifyDialog = false
-                        scope.launch {
-                            repository.submitVerificationRequest(
-                                fullName = verifyName.trim(),
-                                category = verifyCategory.trim(),
-                                reason = verifyReason.trim()
-                            ).onSuccess {
-                                Toast.makeText(context, "Request submitted!", Toast.LENGTH_SHORT).show()
-                            }.onFailure {
-                                Toast.makeText(context, it.message ?: "Request failed", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                ) {
-                    Text("Submit", color = VoidBlack, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showVerifyDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ProfileStatBox(count: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = count, color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-        Text(text = label, color = TextSecondary, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ProfileGridLayout(posts: List<Post>) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        posts.chunked(3).forEach { rowItems ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                rowItems.forEach { post ->
-                    val img = post.thumbnailUrl.ifBlank { post.mediaUrl }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .background(CosmicCard),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (img.isNotBlank()) {
-                            AsyncImage(
-                                model = img,
-                                contentDescription = post.caption,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                        OutlinedButton(
+                            onClick = { isEditing = !isEditing },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit Profile",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(16.dp)
                             )
-                        } else {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = post.caption.take(14).ifBlank { "PIVO" },
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = if (isEditing) "Cancel" else "Edit Profile",
+                                color = TextPrimary,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MonetizationOn,
+                                contentDescription = "Coins",
+                                tint = GoldCoin,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Spin & Coins",
+                                color = GoldCoin,
+                                fontSize = 13.sp
                             )
                         }
                     }
                 }
-                repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
+            }
+
+            if (isEditing) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CosmicSurface)
+                            .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Edit Profile",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+
+                        OutlinedTextField(
+                            value = fullNameInput,
+                            onValueChange = { fullNameInput = it },
+                            label = { Text("Full Name", color = TextSecondary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        OutlinedTextField(
+                            value = bioInput,
+                            onValueChange = { bioInput = it },
+                            label = { Text("Bio", color = TextSecondary) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        OutlinedTextField(
+                            value = websiteInput,
+                            onValueChange = { websiteInput = it },
+                            label = { Text("Website / Link", color = TextSecondary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PivoViolet,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        Button(
+                            onClick = {
+                                isSaving = true
+                                scope.launch {
+                                    val result = repository.updateProfile(
+                                        fullName = fullNameInput.trim(),
+                                        bio = bioInput.trim(),
+                                        website = websiteInput.trim(),
+                                        isPrivate = user?.isPrivate == true
+                                    )
+                                    isSaving = false
+                                    result.onSuccess {
+                                        isEditing = false
+                                        Toast.makeText(context, "Profile updated", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.message ?: "Could not update profile",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            enabled = !isSaving,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                        ) {
+                            Text(
+                                text = if (isSaving) "SAVING..." else "Save Profile",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = "Verification",
+                            tint = PivoViolet,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Creator Verification",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    }
+
+                    Text(
+                        text = if (user?.isVerified == true) {
+                            "Your account is verified."
+                        } else if (verificationRequested) {
+                            "Verification request noted locally."
+                        } else {
+                            "Submit details to request profile verification."
+                        },
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+
+                    OutlinedTextField(
+                        value = verificationNote,
+                        onValueChange = { verificationNote = it },
+                        label = { Text("Channel / Social Proof Link", color = TextSecondary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    Button(
+                        onClick = {
+                            val note = verificationNote.trim()
+                            if (note.isEmpty()) {
+                                Toast.makeText(context, "Enter proof link first", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            verificationRequested = true
+                            verificationNote = ""
+                            Toast.makeText(context, "Verification note saved", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text(
+                            text = "Submit Verification Request",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatBlock(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            color = TextPrimary,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 16.sp
+        )
+        Text(
+            text = label,
+            color = TextSecondary,
+            fontSize = 12.sp
+        )
     }
 }
