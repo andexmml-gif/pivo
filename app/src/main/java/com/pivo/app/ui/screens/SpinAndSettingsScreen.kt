@@ -294,7 +294,6 @@ fun SpinAndSettingsScreen(
                                 repository.updateProfile(
                                     fullName = user.fullName,
                                     bio = user.bio,
-                                    website = user.website,
                                     isPrivate = nextPrivate
                                 ).onSuccess {
                                     Toast.makeText(
