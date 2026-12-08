@@ -1,6 +1,5 @@
 package com.pivo.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,68 +28,72 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pivo.app.data.model.ChatMessage
-import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
+
+private data class DirectChatMessage(
+    val id: String,
+    val senderName: String,
+    val text: String,
+    val isMine: Boolean
+)
 
 @Composable
 fun ChatScreen(
     repository: PivoRepository,
-    roomId: String,
-    peerUser: PivoUser?,
-    onBackClick: () -> Unit
+    chatId: String = "chat_1",
+    peerUsername: String = "pivo_user",
+    onBackClick: () -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val myUid = remember { runCatching { repository.getCurrentUserId() }.getOrNull().orEmpty() }
+    val cleanPeer: String = peerUsername.ifBlank { "pivo_user" }
+    var messageInput by remember { mutableStateOf("") }
 
-    var draftText by remember { mutableStateOf("") }
-
-    val messagesFlow = remember(roomId) {
-        if (roomId.isBlank()) {
-            kotlinx.coroutines.flow.flowOf(emptyList())
-        } else {
-            repository.getMessagesFlow(roomId).catch { emit(emptyList()) }
-        }
+    val messages = remember {
+        mutableStateListOf(
+            DirectChatMessage(
+                id = "m_1",
+                senderName = cleanPeer,
+                text = "Hey! Chat thread ($chatId) is active.",
+                isMine = false
+            ),
+            DirectChatMessage(
+                id = "m_2",
+                senderName = "You",
+                text = "Awesome, getting PIVO ready for launch!",
+                isMine = true
+            )
+        )
     }
-    val messages by messagesFlow.collectAsState(initial = emptyList())
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
+            .padding(12.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
                 .background(CosmicSurface)
-                .border(1.dp, DividerSoft)
+                .border(1.dp, DividerSoft, RoundedCornerShape(14.dp))
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -103,102 +104,112 @@ fun ChatScreen(
                     tint = TextPrimary
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(PivoViolet),
-                contentAlignment = Alignment.Center
-            ) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Column {
                 Text(
-                    text = (peerUser?.username?.take(1).orEmpty().ifBlank { "C" }).uppercase(),
-                    color = Color.White,
+                    text = "@$cleanPeer",
+                    color = TextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = "Online",
+                    color = TextSecondary,
+                    fontSize = 12.sp
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = peerUser?.username?.ifBlank { "Chat" } ?: "Chat",
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(
-                messages,
-                key = { it.id.ifBlank { "${it.senderId}_${it.timestamp}_${it.text.hashCode()}" } }
-            ) { msg: ChatMessage ->
-                val isMine = myUid.isNotBlank() && msg.senderId == myUid
+            items(messages, key = { item: DirectChatMessage -> item.id }) { msg: DirectChatMessage ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+                    horizontalArrangement = if (msg.isMine) Arrangement.End else Arrangement.Start
                 ) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 270.dp)
+                            .widthIn(max = 280.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isMine) PivoViolet else CosmicCard)
+                            .background(if (msg.isMine) PivoViolet else CosmicSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (msg.isMine) PivoViolet else DividerSoft,
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text(
-                            text = msg.text.ifBlank { "[media]" },
-                            color = if (isMine) Color.White else TextPrimary,
-                            fontSize = 14.sp
-                        )
+                        Column {
+                            Text(
+                                text = msg.senderName,
+                                color = if (msg.isMine) Color.White.copy(alpha = 0.85f) else TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = msg.text,
+                                color = if (msg.isMine) Color.White else TextPrimary,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 }
             }
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CosmicSurface)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
-                value = draftText,
-                onValueChange = { draftText = it },
+                value = messageInput,
+                onValueChange = { messageInput = it },
                 placeholder = { Text("Type a message...", color = TextSecondary) },
+                singleLine = true,
                 modifier = Modifier.weight(1f),
-                maxLines = 3,
-                shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PivoViolet,
-                    focusedContainerColor = CosmicCard,
-                    unfocusedContainerColor = CosmicCard,
                     focusedTextColor = TextPrimary,
                     unfocusedTextColor = TextPrimary
                 )
             )
+
             Spacer(modifier = Modifier.width(8.dp))
+
             IconButton(
                 onClick = {
-                    val clean = draftText.trim()
-                    if (clean.isBlank() || roomId.isBlank()) return@IconButton
-                    draftText = ""
-                    scope.launch {
-                        repository.sendMessage(roomId = roomId, text = clean).onFailure {
-                            Toast.makeText(context, it.message ?: "Send failed", Toast.LENGTH_SHORT).show()
-                        }
+                    val trimmed: String = messageInput.trim()
+                    if (trimmed.isNotEmpty()) {
+                        messages.add(
+                            DirectChatMessage(
+                                id = "m_${messages.size + 1}",
+                                senderName = "You",
+                                text = trimmed,
+                                isMine = true
+                            )
+                        )
+                        messageInput = ""
                     }
-                }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(PivoViolet)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send",
-                    tint = PivoViolet
+                    tint = Color.White
                 )
             }
         }
