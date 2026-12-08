@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,332 +16,259 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.pivo.app.data.model.PivoUser
-import com.pivo.app.data.model.Post
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
-import com.pivo.app.ui.theme.PivoGradient
-import com.pivo.app.ui.theme.PivoScreenShell
-import com.pivo.app.ui.theme.PivoUiStyle
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
+import com.pivo.app.ui.theme.VoidBlack
+import java.util.Locale
 
 @Composable
 fun ExploreSearchScreen(
-    repository: PivoRepository
+    repository: PivoRepository,
+    onOpenUserProfile: (PivoUser) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(0) } // 0=For You, 1=Trending, 2=Reels, 3=People
-    val chips = remember { listOf("For You", "Trending", "Reels", "People") }
+    var searchQuery by remember { mutableStateOf("") }
+    val followedUids = remember { mutableStateListOf<String>() }
 
-    val myUid = remember { runCatching { repository.getCurrentUserId() }.getOrNull().orEmpty() }
-
-    val usersFlow = remember { repository.getAllUsersFlow().catch { emit(emptyList()) } }
-    val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
-    val postsFlow = remember { repository.getPostsFlow().catch { emit(emptyList()) } }
-
-    val allUsers by usersFlow.collectAsState(initial = emptyList())
-    val currentUser by currentUserFlow.collectAsState(initial = null)
-    val allPosts by postsFlow.collectAsState(initial = emptyList())
-
-    val followingSet = remember(currentUser) {
-        currentUser?.followingList?.toSet().orEmpty()
-    }
-
-    val filteredUsers = remember(allUsers, query, myUid) {
-        val q = query.trim().lowercase()
-        allUsers
-            .filter { it.uid.isNotBlank() && it.uid != myUid }
-            .filter { user ->
-                q.isEmpty() ||
-                    user.username.lowercase().contains(q) ||
-                    user.fullName.lowercase().contains(q)
-            }
-    }
-
-    val filteredPosts = remember(allPosts, query, selectedFilter) {
-        val q = query.trim().lowercase()
-        allPosts.filter { post ->
-            val matchesQuery = q.isEmpty() ||
-                post.caption.lowercase().contains(q) ||
-                post.authorUsername.lowercase().contains(q)
-            val matchesChip = when (selectedFilter) {
-                1 -> post.likeCount >= 0L
-                2 -> post.isReel || post.isVideo
-                else -> true
-            }
-            matchesQuery && matchesChip
-        }
-    }
-
-    PivoScreenShell(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search Pivo creators, tags, reels...", color = TextSecondary) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = ElectricBlue
-                )
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = PivoViolet,
-                focusedContainerColor = CosmicSurface,
-                unfocusedContainerColor = CosmicSurface,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
+    val creators: List<PivoUser> = remember {
+        listOf(
+            PivoUser(
+                uid = "u_rahul",
+                username = "rahul_pivo",
+                fullName = "Rahul Singh",
+                bio = "Building PIVO & testing dark cosmic UI.",
+                isVerified = true
+            ),
+            PivoUser(
+                uid = "u_creator2",
+                username = "cosmic_reels",
+                fullName = "Cosmic Reels",
+                bio = "Short-form edits & audio experiments.",
+                isVerified = false
+            ),
+            PivoUser(
+                uid = "u_builder3",
+                username = "fzd_tech",
+                fullName = "FZD Tech Lab",
+                bio = "Hardware, electronics & Android builds.",
+                isVerified = true
             )
         )
+    }
 
-        if (PivoUiStyle.layout.showExploreChips) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(chips.size) { index ->
-                    FilterChip(
-                        selected = selectedFilter == index,
-                        onClick = { selectedFilter = index },
-                        label = { Text(chips[index], fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PivoViolet,
-                            selectedLabelColor = Color.White,
-                            containerColor = CosmicSurface,
-                            labelColor = TextSecondary
-                        )
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (selectedFilter != 3 && filteredPosts.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        filteredPosts.chunked(3).forEach { rowPosts ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                rowPosts.forEach { post ->
-                                    val img = post.thumbnailUrl.ifBlank { post.mediaUrl }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(CosmicCard),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (img.isNotBlank()) {
-                                            AsyncImage(
-                                                model = img,
-                                                contentDescription = post.caption,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Text(
-                                                text = post.authorUsername.take(1).uppercase().ifBlank { "P" },
-                                                color = TextSecondary,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                                repeat(3 - rowPosts.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Text(
-                    text = "Creators & Community",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-            }
-
-            if (filteredUsers.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("No creators found", color = TextSecondary, fontSize = 13.sp)
-                    }
-                }
-            } else {
-                items(filteredUsers, key = { it.uid }) { user ->
-                    val isFollowing = followingSet.contains(user.uid)
-                    ExploreUserRow(
-                        user = user,
-                        isFollowing = isFollowing,
-                        onFollowToggle = {
-                            scope.launch {
-                                repository.toggleFollow(user.uid).onFailure {
-                                    Toast.makeText(context, it.message ?: "Action failed", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    )
-                }
+    val cleanQuery: String = searchQuery.trim().lowercase(Locale.ROOT)
+    val filteredCreators: List<PivoUser> = remember(cleanQuery, creators) {
+        if (cleanQuery.isEmpty()) {
+            creators
+        } else {
+            creators.filter { user: PivoUser ->
+                user.username.lowercase(Locale.ROOT).contains(cleanQuery) ||
+                    user.fullName.lowercase(Locale.ROOT).contains(cleanQuery)
             }
         }
     }
-}
 
-@Composable
-private fun ExploreUserRow(
-    user: PivoUser,
-    isFollowing: Boolean,
-    onFollowToggle: () -> Unit
-) {
-    Row(
+    val totalCreatorsCount: Int = filteredCreators.size
+
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(CosmicSurface.copy(alpha = 0.92f))
-            .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .fillMaxSize()
+            .background(VoidBlack)
+            .padding(16.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .border(1.5.dp, PivoGradient, CircleShape)
-                .padding(2.dp)
-                .clip(CircleShape)
-                .background(CosmicCard),
-            contentAlignment = Alignment.Center
-        ) {
-            if (user.avatarUrl.isNotBlank()) {
-                AsyncImage(
-                    model = user.avatarUrl,
-                    contentDescription = user.username,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = (user.username.take(1).ifBlank { "P" }).uppercase(),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-            }
-        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = "Explore Creators",
+                color = TextPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
 
-        Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = user.username.ifBlank { "pivo_user" },
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (user.isVerified) {
-                    Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "$totalCreatorsCount creators available",
+                color = TextSecondary,
+                fontSize = 12.sp
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                leadingIcon = {
                     Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = "Verified",
-                        tint = ElectricBlue,
-                        modifier = Modifier.size(15.dp)
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = TextSecondary
+                    )
+                },
+                placeholder = { Text("Search username or name...", color = TextSecondary) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PivoViolet,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (filteredCreators.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching creators found.",
+                        color = TextSecondary,
+                        fontSize = 14.sp
                     )
                 }
-            }
-            if (user.fullName.isNotBlank()) {
-                Text(
-                    text = user.fullName,
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredCreators, key = { item: PivoUser -> item.uid.ifBlank { item.username } }) { creator: PivoUser ->
+                        val creatorId: String = creator.uid.ifBlank { creator.username }
+                        val isFollowed: Boolean = followedUids.contains(creatorId)
+                        val initialLetter: String = creator.username
+                            .take(1)
+                            .uppercase(Locale.ROOT)
+                            .ifBlank { "P" }
 
-        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CosmicSurface)
+                                .border(1.dp, DividerSoft, RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(PivoViolet.copy(alpha = 0.25f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = initialLetter,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
+                            }
 
-        if (isFollowing) {
-            OutlinedButton(
-                onClick = onFollowToggle,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("Following", color = TextPrimary, fontSize = 12.sp)
-            }
-        } else {
-            Button(
-                onClick = onFollowToggle,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-            ) {
-                Text("Follow", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = creator.fullName.ifBlank { creator.username },
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    if (creator.isVerified) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Verified",
+                                            tint = PivoViolet,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "@${creator.username}",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                                if (creator.bio.isNotBlank()) {
+                                    Text(
+                                        text = creator.bio,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Button(
+                                    onClick = {
+                                        if (isFollowed) {
+                                            followedUids.remove(creatorId)
+                                            Toast.makeText(context, "Unfollowed @${creator.username}", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            followedUids.add(creatorId)
+                                            Toast.makeText(context, "Following @${creator.username}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isFollowed) CosmicSurface else PivoViolet
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isFollowed) "Following" else "Follow",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onOpenUserProfile(creator) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("View", color = TextPrimary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
