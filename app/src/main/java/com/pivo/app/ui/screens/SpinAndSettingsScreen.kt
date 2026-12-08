@@ -4,13 +4,19 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,20 +50,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pivo.app.core.Constants
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
-import com.pivo.app.ui.theme.PivoActionRow
 import com.pivo.app.ui.theme.PivoPrimaryButton
-import com.pivo.app.ui.theme.PivoScreenShell
-import com.pivo.app.ui.theme.PivoSectionCard
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -102,7 +108,11 @@ fun SpinAndSettingsScreen(
             currentUser?.username.equals("rahul", ignoreCase = true)
     }
 
-    PivoScreenShell {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBlack)
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -131,7 +141,14 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                PivoSectionCard(borderColor = PivoViolet.copy(alpha = 0.5f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,7 +209,14 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                PivoSectionCard(borderColor = GoldCoin.copy(alpha = 0.45f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, GoldCoin.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
                     Text(
                         text = "Redeem PIVO Coins",
                         color = TextPrimary,
@@ -277,8 +301,14 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                PivoSectionCard(contentPadding = 0.dp) {
-                    PivoActionRow(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                ) {
+                    SettingsRow(
                         icon = Icons.Default.Lock,
                         title = "Privacy & Security",
                         subtitle = if (isPrivateAccount) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
@@ -292,7 +322,7 @@ fun SpinAndSettingsScreen(
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
+                    SettingsRow(
                         icon = Icons.Default.Notifications,
                         title = "Notifications",
                         subtitle = if (notificationsEnabled) "Enabled (Tap to mute)" else "Muted (Tap to enable)",
@@ -306,7 +336,7 @@ fun SpinAndSettingsScreen(
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
+                    SettingsRow(
                         icon = Icons.Default.DarkMode,
                         title = "Theme",
                         subtitle = "Cosmic Dark active",
@@ -315,7 +345,7 @@ fun SpinAndSettingsScreen(
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
+                    SettingsRow(
                         icon = Icons.Default.SupportAgent,
                         title = "Support Helpline",
                         subtitle = "7464963392 (Tap to copy)",
@@ -329,7 +359,14 @@ fun SpinAndSettingsScreen(
             }
 
             item {
-                PivoSectionCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
                     Text(
                         text = "App Release Status",
                         color = TextPrimary,
@@ -371,7 +408,14 @@ fun SpinAndSettingsScreen(
 
             if (isAdmin) {
                 item {
-                    PivoSectionCard(borderColor = PivoViolet) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CosmicSurface)
+                            .border(1.dp, PivoViolet, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Security,
@@ -495,6 +539,43 @@ fun SpinAndSettingsScreen(
                     Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = TextPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                fontSize = 12.sp
+            )
         }
     }
 }
