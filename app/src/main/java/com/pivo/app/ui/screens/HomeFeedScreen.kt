@@ -280,7 +280,7 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        items(comments, key = { c: FeedCommentItem -> c.id }) { comment: FeedCommentItem ->
+                        comments.forEach { comment: FeedCommentItem ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
