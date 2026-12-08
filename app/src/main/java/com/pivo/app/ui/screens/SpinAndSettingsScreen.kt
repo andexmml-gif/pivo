@@ -80,7 +80,9 @@ fun SpinAndSettingsScreen(
 
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
-    var isUpdatingPrivacy by remember { mutableStateOf(false) }
+    var privateAccountEnabled by remember(currentUser?.isPrivate) {
+        mutableStateOf(currentUser?.isPrivate == true)
+    }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
@@ -287,27 +289,14 @@ fun SpinAndSettingsScreen(
                     SettingsRow(
                         icon = Icons.Default.Lock,
                         title = "Privacy & Security",
-                        subtitle = if (currentUser?.isPrivate == true) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
+                        subtitle = if (privateAccountEnabled) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
                         onClick = {
-                            val user = currentUser ?: return@SettingsRow
-                            if (isUpdatingPrivacy) return@SettingsRow
-                            val nextPrivate = !user.isPrivate
-                            isUpdatingPrivacy = true
-                            scope.launch {
-                                runCatching {
-                                    repository.updateProfile(
-                                        fullName = user.fullName,
-                                        bio = user.bio,
-                                        isPrivate = nextPrivate
-                                    )
-                                }
-                                Toast.makeText(
-                                    context,
-                                    if (nextPrivate) "Private account enabled" else "Public account enabled",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                isUpdatingPrivacy = false
-                            }
+                            privateAccountEnabled = !privateAccountEnabled
+                            Toast.makeText(
+                                context,
+                                if (privateAccountEnabled) "Private account mode toggled" else "Public account mode toggled",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
