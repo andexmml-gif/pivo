@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +51,6 @@ import androidx.compose.ui.unit.sp
 import com.pivo.app.core.Constants
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
 import com.pivo.app.ui.theme.PivoActionRow
 import com.pivo.app.ui.theme.PivoPrimaryButton
@@ -61,7 +59,6 @@ import com.pivo.app.ui.theme.PivoSectionCard
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -84,15 +81,6 @@ fun SpinAndSettingsScreen(
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
     var isRedeeming by remember { mutableStateOf(false) }
-
-    var adminHandleInput by remember { mutableStateOf("") }
-    var adminTargetUidInput by remember { mutableStateOf("") }
-    var adminCoinsInput by remember { mutableStateOf("100") }
-
-    val isAdmin = remember(currentUser) {
-        currentUser?.isAdmin == true ||
-            currentUser?.username.equals("rahul", ignoreCase = true)
-    }
 
     PivoScreenShell {
         LazyColumn(
@@ -368,71 +356,28 @@ fun SpinAndSettingsScreen(
                 }
             }
 
-            if (isAdmin) {
-                item {
-                    PivoSectionCard(borderColor = PivoViolet) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Security,
-                                contentDescription = "Admin",
-                                tint = PivoViolet,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Admin Controls",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = adminHandleInput,
-                            onValueChange = { adminHandleInput = it },
-                            label = { Text("Reserve Handle", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        PivoPrimaryButton(
-                            text = "Reserve Handle",
-                            onClick = {
-                                val h = adminHandleInput.trim()
-                                if (h.isBlank()) return@PivoPrimaryButton
-                                scope.launch {
-                                    repository.reserveHandle(h).onSuccess {
-                                        adminHandleInput = ""
-                                        Toast.makeText(context, "Handle reserved", Toast.LENGTH_SHORT).show()
-                                    }.onFailure {
-                                        Toast.makeText(context, it.message ?: "Failed", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = adminTargetUidInput,
-                            onValueChange = { adminTargetUidInput = it },
-                            label = { Text("Target User UID", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-
-                        Spacer(
+            item {
+                Button(
+                    onClick = {
+                        runCatching { repository.signOut() }
+                        onSignedOut()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B))
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Sign Out",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
