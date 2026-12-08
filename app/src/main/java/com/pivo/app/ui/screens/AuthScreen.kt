@@ -149,24 +149,43 @@ fun AuthScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "pivo_live_logo")
-    val ringRotation by infiniteTransition.animateFloat(
+    // Heavy Cosmic Logo Animation (Outer Ring + Inner Reverse Ring + Aura Pulse)
+    val infiniteTransition = rememberInfiniteTransition(label = "pivo_heavy_anim")
+    val outerAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5500, easing = LinearEasing),
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "ring_rotation"
+        label = "outer_angle"
     )
-    val logoPulse by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
+    val innerAngle by infiniteTransition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "inner_angle"
+    )
+    val auraPulse by infiniteTransition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "logo_pulse"
+        label = "aura_pulse"
+    )
+    val coreScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "core_scale"
     )
 
     fun resolveEmailFromIdentifier(
@@ -222,7 +241,7 @@ fun AuthScreen(
                 Brush.verticalGradient(
                     colors = listOf(
                         VoidBlack,
-                        Color(0xFF140B29),
+                        Color(0xFF170A30),
                         VoidBlack
                     )
                 )
@@ -235,11 +254,11 @@ fun AuthScreen(
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
                 .clip(RoundedCornerShape(24.dp))
-                .background(CosmicSurface.copy(alpha = 0.92f))
+                .background(CosmicSurface.copy(alpha = 0.94f))
                 .border(
-                    width = 1.2.dp,
+                    width = 1.4.dp,
                     brush = Brush.linearGradient(
-                        colors = listOf(PivoViolet, ElectricBlue, PivoViolet)
+                        colors = listOf(PivoViolet, ElectricBlue, GoldCoin, PivoViolet)
                     ),
                     shape = RoundedCornerShape(24.dp)
                 )
@@ -247,55 +266,69 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // LIVE ANIMATED LOGO
+            // HEAVY ANIMATED PIVO EMBLEM
             Box(
-                modifier = Modifier
-                    .size(92.dp)
-                    .scale(logoPulse),
+                modifier = Modifier.size(116.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    rotate(ringRotation) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxRadius = size.minDimension / 2f
+
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PivoViolet.copy(alpha = 0.36f * auraPulse),
+                                ElectricBlue.copy(alpha = 0.14f * auraPulse),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = maxRadius * auraPulse
+                        ),
+                        radius = maxRadius * auraPulse,
+                        center = center
+                    )
+
+                    rotate(outerAngle, pivot = center) {
                         drawArc(
                             brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    PivoViolet,
-                                    ElectricBlue,
-                                    GoldCoin,
-                                    PivoViolet
-                                )
+                                colors = listOf(PivoViolet, ElectricBlue, GoldCoin, PivoViolet)
                             ),
                             startAngle = 0f,
-                            sweepAngle = 310f,
+                            sweepAngle = 290f,
                             useCenter = false,
                             style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
                         )
                     }
-                    drawCircle(
-                        color = PivoViolet.copy(alpha = 0.16f),
-                        radius = size.minDimension / 2.4f,
-                        center = Offset(size.width / 2f, size.height / 2f)
-                    )
+
+                    rotate(innerAngle, pivot = center) {
+                        val inset = 12.dp.toPx()
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(ElectricBlue, PivoViolet, ElectricBlue)
+                            ),
+                            startAngle = 35f,
+                            sweepAngle = 220f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = androidx.compose.ui.geometry.Size(
+                                width = size.width - inset * 2f,
+                                height = size.height - inset * 2f
+                            ),
+                            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "PIVO",
-                        color = TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.SansSerif,
-                        letterSpacing = 2.sp
-                    )
-                    Text(
-                        text = "LIVE",
-                        color = ElectricBlue,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.5.sp
-                    )
-                }
+                Text(
+                    text = "PIVO",
+                    color = TextPrimary,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.SansSerif,
+                    letterSpacing = 2.5.sp,
+                    modifier = Modifier.scale(coreScale)
+                )
             }
 
             // ROTATING TAGLINES WITH DIFFERENT FONTS
