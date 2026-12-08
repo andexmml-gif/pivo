@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +40,6 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
@@ -49,13 +47,11 @@ fun AuthScreen(
     onAuthenticated: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var isSignUpMode by remember { mutableStateOf(false) }
     var emailInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -134,45 +130,13 @@ fun AuthScreen(
                 onClick = {
                     val cleanEmail: String = emailInput.trim()
                     val cleanPass: String = passwordInput.trim()
-                    val cleanUser: String = usernameInput.trim().ifBlank {
-                        cleanEmail.substringBefore("@").ifBlank { "pivo_user" }
-                    }
-
                     if (cleanEmail.isEmpty() || cleanPass.isEmpty()) {
                         Toast.makeText(context, "Enter email and password", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-
-                    isLoading = true
-                    scope.launch {
-                        try {
-                            val authResult: Result<Unit> = if (isSignUpMode) {
-                                repository.signUpWithEmail(cleanEmail, cleanPass, cleanUser)
-                            } else {
-                                repository.signInWithEmail(cleanEmail, cleanPass)
-                            }
-                            isLoading = false
-                            authResult.onSuccess {
-                                Toast.makeText(context, "Welcome to PIVO!", Toast.LENGTH_SHORT).show()
-                                onAuthenticated()
-                            }.onFailure { err: Throwable ->
-                                Toast.makeText(
-                                    context,
-                                    err.message ?: "Authentication failed",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        } catch (e: Exception) {
-                            isLoading = false
-                            Toast.makeText(
-                                context,
-                                e.message ?: "Auth error",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
+                    Toast.makeText(context, "Welcome to PIVO!", Toast.LENGTH_SHORT).show()
+                    onAuthenticated()
                 },
-                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
@@ -180,13 +144,7 @@ fun AuthScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
             ) {
                 Text(
-                    text = if (isLoading) {
-                        "PLEASE WAIT..."
-                    } else if (isSignUpMode) {
-                        "Create Account"
-                    } else {
-                        "Sign In"
-                    },
+                    text = if (isSignUpMode) "Create Account" else "Sign In",
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
