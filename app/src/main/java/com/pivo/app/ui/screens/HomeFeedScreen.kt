@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,15 +29,13 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,14 +53,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,16 +64,20 @@ import coil.compose.AsyncImage
 import com.pivo.app.data.model.Post
 import com.pivo.app.data.model.Story
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.data.repository.PostComment
 import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
+import com.pivo.app.ui.theme.PivoEmptyBox
 import com.pivo.app.ui.theme.PivoGradient
 import com.pivo.app.ui.theme.PivoMagenta
+import com.pivo.app.ui.theme.PivoPrimaryButton
+import com.pivo.app.ui.theme.PivoScreenShell
+import com.pivo.app.ui.theme.PivoUiStyle
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -99,34 +97,11 @@ fun HomeFeedScreen(
     val posts by postsFlow.collectAsState(initial = emptyList())
     val stories by storiesFlow.collectAsState(initial = emptyList())
 
-    var isLiveActive by remember { mutableStateOf(false) }
-    var liveTitle by remember { mutableStateOf("") }
-    var showLiveDialog by remember { mutableStateOf(false) }
+    var activeCommentPost by remember { mutableStateOf<Post?>(null) }
 
-    val ambientBg = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color(0xFF1A0F33), Color(0xFF0B0917), VoidBlack, VoidBlack)
-        )
-    }
-    val cornerGlow = remember {
-        Brush.radialGradient(
-            colors = listOf(PivoViolet.copy(alpha = 0.25f), PivoMagenta.copy(alpha = 0.12f), Color.Transparent),
-            center = Offset(180f, 90f),
-            radius = 650f
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ambientBg)
-    ) {
-        Box(modifier = Modifier.fillMaxSize().background(cornerGlow))
-
+    PivoScreenShell {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             item {
@@ -137,62 +112,24 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(PivoGradient),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("P", color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Pivo",
-                            fontSize = 25.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            style = TextStyle(brush = PivoGradient)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (isLiveActive) Color(0xFFDC2626) else CosmicCard)
-                                .border(
-                                    1.dp,
-                                    if (isLiveActive) Color(0xFFFCA5A5) else PivoMagenta.copy(alpha = 0.65f),
-                                    RoundedCornerShape(999.dp)
-                                )
-                                .clickable { showLiveDialog = true }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isLiveActive) Color.White else PivoMagenta)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (isLiveActive) "LIVE" else "GO LIVE",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            )
-                        }
-                    }
+                    Text(
+                        text = "PIVO",
+                        color = TextPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            Toast.makeText(context, "Activity & Likes up to date", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(
-                                imageVector = Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Notifications",
-                                tint = TextPrimary
-                            )
+                        if (PivoUiStyle.layout.showHomeAlertsIcon) {
+                            IconButton(onClick = {
+                                Toast.makeText(context, "No new alerts", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Notifications",
+                                    tint = TextPrimary
+                                )
+                            }
                         }
                         IconButton(onClick = onOpenMessages) {
                             Icon(
@@ -205,154 +142,106 @@ fun HomeFeedScreen(
                 }
             }
 
-            if (isLiveActive) {
+            if (PivoUiStyle.layout.showHomeStoryBar) {
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.horizontalGradient(listOf(Color(0xFF500724), Color(0xFF2E1065)))
-                            )
-                            .border(1.dp, PivoMagenta.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "● LIVE STREAMING • 1.2K VIEWING",
-                                color = Color(0xFFF9A8D4),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 10.sp
-                            )
-                            Text(
-                                text = liveTitle.ifBlank { "PIVO Live Hangout" },
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TextButton(onClick = { isLiveActive = false }) {
-                            Text("End", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
-                ) {
-                    item {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(72.dp)
-                                .clickable(onClick = onAddStory)
-                        ) {
-                            Box(
+                        item {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .size(66.dp)
-                                    .clip(CircleShape)
-                                    .background(CosmicCard)
-                                    .border(2.dp, PivoGradient, CircleShape),
-                                contentAlignment = Alignment.Center
+                                    .width(72.dp)
+                                    .clickable(onClick = onAddStory)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Your Story",
-                                    tint = TextPrimary
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(CosmicCard)
+                                        .border(2.dp, PivoGradient, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add Story",
+                                        tint = TextPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = "Your Story",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = "Your story",
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        }
+
+                        items(stories, key = { it.id.ifBlank { "${it.authorId}_${it.expiresAt}" } }) { story ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(72.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .border(2.dp, PivoGradient, CircleShape)
+                                        .padding(3.dp)
+                                        .clip(CircleShape)
+                                        .background(CosmicCard),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (story.authorAvatar.isNotBlank()) {
+                                        AsyncImage(
+                                            model = story.authorAvatar,
+                                            contentDescription = story.authorUsername,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = story.authorUsername.take(1).uppercase().ifBlank { "P" },
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = story.authorUsername.ifBlank { "user" },
+                                    color = TextPrimary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-
-                    items(stories, key = { it.id.ifBlank { "${it.authorId}_${it.expiresAt}" } }) { story ->
-                        StoryRingBubble(story = story)
-                    }
+                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.6f))
                 }
-                HorizontalDivider(color = DividerSoft.copy(alpha = 0.6f))
             }
 
             if (posts.isEmpty()) {
                 item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 28.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(CosmicSurface.copy(alpha = 0.92f))
-                            .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .background(PivoGradient),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LiveTv,
-                                contentDescription = "Pivo",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Welcome to Pivo",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Apni pehli photo ya reel share karo, ya abhi LIVE jaake dosto se connect karo.",
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = onAddStory,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                            ) {
-                                Text("Create Story", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                            Button(
-                                onClick = { showLiveDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PivoMagenta)
-                            ) {
-                                Text("Go Live", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
+                    PivoEmptyBox(
+                        icon = Icons.Default.PhotoLibrary,
+                        title = "Feed abhi khaali hai",
+                        subtitle = "Apni pehli photo ya reel post karke feed shuru karo.",
+                        actionText = "Create Story / Post",
+                        onActionClick = onAddStory
+                    )
                 }
             } else {
                 items(posts, key = { it.id.ifBlank { "${it.authorId}_${it.caption.hashCode()}" } }) { post ->
                     val isLiked = myUid.isNotBlank() && post.likedBy.contains(myUid)
                     val isSaved = myUid.isNotBlank() && post.savedBy.contains(myUid)
 
-                    FullBleedFeedCard(
+                    FeedPostItem(
                         post = post,
                         isLiked = isLiked,
                         isSaved = isSaved,
@@ -362,6 +251,9 @@ fun HomeFeedScreen(
                                     Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
                                 }
                             }
+                        },
+                        onCommentClick = {
+                            activeCommentPost = post
                         },
                         onToggleSave = {
                             scope.launch {
@@ -385,93 +277,143 @@ fun HomeFeedScreen(
         }
     }
 
-    if (showLiveDialog) {
-        AlertDialog(
-            onDismissRequest = { showLiveDialog = false },
-            containerColor = CosmicSurface,
-            title = { Text("Start PIVO Live", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = liveTitle,
-                    onValueChange = { liveTitle = it },
-                    placeholder = { Text("Live stream title...", color = TextSecondary) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoMagenta,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        isLiveActive = true
-                        showLiveDialog = false
-                        Toast.makeText(context, "You are LIVE now!", Toast.LENGTH_SHORT).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PivoMagenta)
-                ) {
-                    Text("Go Live", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLiveDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
+    val targetPost = activeCommentPost
+    if (targetPost != null) {
+        PostCommentsDialog(
+            post = targetPost,
+            repository = repository,
+            onDismiss = { activeCommentPost = null }
         )
     }
 }
 
 @Composable
-private fun StoryRingBubble(story: Story) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(72.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(66.dp)
-                .clip(CircleShape)
-                .border(2.5.dp, PivoGradient, CircleShape)
-                .padding(3.dp)
-                .clip(CircleShape)
-                .background(CosmicCard),
-            contentAlignment = Alignment.Center
-        ) {
-            if (story.authorAvatar.isNotBlank()) {
-                AsyncImage(
-                    model = story.authorAvatar,
-                    contentDescription = story.authorUsername,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = story.authorUsername.take(1).uppercase().ifBlank { "P" },
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
+private fun PostCommentsDialog(
+    post: Post,
+    repository: PivoRepository,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val commentsFlow = remember(post.id) {
+        repository.getCommentsFlow(post.id).catch { emit(emptyList()) }
+    }
+    val comments by commentsFlow.collectAsState(initial = emptyList())
+
+    var draftComment by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CosmicSurface,
+        title = {
+            Text(
+                text = "Comments • ${post.authorUsername.ifBlank { "Post" }}",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (comments.isEmpty()) {
+                    Text(
+                        text = "Abhi koi comment nahi hai. Pehla comment likho!",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(comments, key = { it.id.ifBlank { "${it.authorId}_${it.timestamp}" } }) { item: PostComment ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CosmicCard)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = item.authorUsername,
+                                    color = ElectricBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.text,
+                                    color = TextPrimary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = draftComment,
+                        onValueChange = { draftComment = it },
+                        placeholder = { Text("Comment likho...", color = TextSecondary, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    PivoPrimaryButton(
+                        text = if (isSending) "..." else "Post",
+                        enabled = !isSending,
+                        onClick = {
+                            val textToSend = draftComment.trim()
+                            if (textToSend.isBlank()) return@PivoPrimaryButton
+                            isSending = true
+                            scope.launch {
+                                repository.addComment(post.id, textToSend).onSuccess {
+                                    draftComment = ""
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Comment bhejne mein error aaya",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                isSending = false
+                            }
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
             }
         }
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = story.authorUsername.ifBlank { "user" },
-            color = TextPrimary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    )
 }
 
 @Composable
-private fun FullBleedFeedCard(
+private fun FeedPostItem(
     post: Post,
     isLiked: Boolean,
     isSaved: Boolean,
     onToggleLike: () -> Unit,
+    onCommentClick: () -> Unit,
     onToggleSave: () -> Unit,
     onShareClick: () -> Unit
 ) {
@@ -489,9 +431,6 @@ private fun FullBleedFeedCard(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(CircleShape)
-                    .border(1.5.dp, PivoGradient, CircleShape)
-                    .padding(2.dp)
                     .clip(CircleShape)
                     .background(CosmicCard),
                 contentAlignment = Alignment.Center
@@ -585,13 +524,14 @@ private fun FullBleedFeedCard(
                     fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Default.ChatBubbleOutline,
-                    contentDescription = "Comments",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(onClick = onCommentClick) {
+                    Icon(
+                        imageVector = Icons.Default.ChatBubbleOutline,
+                        contentDescription = "Comments",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
                 Text(
                     text = "${post.commentCount}",
                     color = TextPrimary,
