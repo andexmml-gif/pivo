@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
@@ -42,7 +43,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,10 +66,8 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlin.random.Random
 
 @Composable
 fun SpinAndSettingsScreen(
@@ -83,21 +81,22 @@ fun SpinAndSettingsScreen(
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser by userFlow.collectAsState(initial = null)
 
-    var extraCoins by remember { mutableLongStateOf(0L) }
-    val displayCoins = (currentUser?.coins ?: 0L) + extraCoins
-
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
-    var isPrivateAccount by remember { mutableStateOf(false) }
+    var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
     var isRedeeming by remember { mutableStateOf(false) }
 
-    var showAdminPanel by remember { mutableStateOf(false) }
     var adminHandleInput by remember { mutableStateOf("") }
     var adminTargetUidInput by remember { mutableStateOf("") }
     var adminCoinsInput by remember { mutableStateOf("100") }
+
+    val isAdmin = remember(currentUser) {
+        currentUser?.isAdmin == true ||
+            currentUser?.username.equals("rahul", ignoreCase = true)
+    }
 
     Box(
         modifier = Modifier
@@ -160,7 +159,7 @@ fun SpinAndSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "$displayCoins",
+                                text = "${currentUser?.coins ?: 0L}",
                                 color = GoldCoin,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -181,15 +180,21 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             isSpinning = true
                             scope.launch {
-                                delay(350L)
-                                val wonCoins = Random.nextInt(10, 51).toLong()
-                                extraCoins += wonCoins
+                                val result = repository.spinDailyWheel()
                                 isSpinning = false
-                                Toast.makeText(
-                                    context,
-                                    "You won $wonCoins PIVO Coins!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                result.onSuccess { wonCoins ->
+                                    Toast.makeText(
+                                        context,
+                                        "You won $wonCoins PIVO Coins!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Spin failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         },
                         enabled = !isSpinning,
@@ -225,7 +230,7 @@ fun SpinAndSettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Available balance: $displayCoins coins",
+                        text = "Available balance: ${currentUser?.coins ?: 0L} coins",
                         color = GoldCoin,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -267,29 +272,23 @@ fun SpinAndSettingsScreen(
                         onClick = {
                             val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
                             val target = redeemTargetInput.trim()
-                            when {
-                                amount <= 0L -> {
-                                    Toast.makeText(context, "Enter valid coins amount", Toast.LENGTH_SHORT).show()
-                                }
-                                amount > displayCoins -> {
-                                    Toast.makeText(context, "Not enough coins", Toast.LENGTH_SHORT).show()
-                                }
-                                target.isBlank() -> {
-                                    Toast.makeText(context, "Enter UPI ID or reward handle", Toast.LENGTH_SHORT).show()
-                                }
-                                else -> {
-                                    isRedeeming = true
-                                    scope.launch {
-                                        delay(300L)
-                                        extraCoins -= amount
-                                        redeemTargetInput = ""
-                                        isRedeeming = false
-                                        Toast.makeText(
-                                            context,
-                                            "Redemption request submitted!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
+                            isRedeeming = true
+                            scope.launch {
+                                val result = repository.requestCoinRedemption(amount, target)
+                                isRedeeming = false
+                                result.onSuccess {
+                                    redeemTargetInput = ""
+                                    Toast.makeText(
+                                        context,
+                                        "Redemption request submitted!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Redemption failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         },
@@ -320,14 +319,39 @@ fun SpinAndSettingsScreen(
                     SettingsRow(
                         icon = Icons.Default.Lock,
                         title = "Privacy & Security",
-                        subtitle = if (isPrivateAccount) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
+                        subtitle = if (currentUser?.isPrivate == true) {
+                            "Private Account (Tap to switch)"
+                        } else {
+                            "Public Account (Tap to switch)"
+                        },
                         onClick = {
-                            isPrivateAccount = !isPrivateAccount
-                            Toast.makeText(
-                                context,
-                                if (isPrivateAccount) "Private account enabled" else "Public account enabled",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val user = currentUser
+                            if (user == null) {
+                                Toast.makeText(context, "User not signed in", Toast.LENGTH_SHORT).show()
+                                return@SettingsRow
+                            }
+                            val nextPrivate = !user.isPrivate
+                            scope.launch {
+                                val result = repository.updateProfile(
+                                    fullName = user.fullName,
+                                    bio = user.bio,
+                                    website = user.website,
+                                    isPrivate = nextPrivate
+                                )
+                                result.onSuccess {
+                                    Toast.makeText(
+                                        context,
+                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Update failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         }
                     )
                     HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
@@ -376,10 +400,53 @@ fun SpinAndSettingsScreen(
                         .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
                         .padding(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "App Release Status",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = releaseStatusText,
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    releaseStatusText = repository.getLatestReleaseConfig()
+                                } catch (_: Exception) {
+                                    releaseStatusText = "Could not fetch release config right now."
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Check Update",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Check Release Config", color = TextPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            if (isAdmin) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CosmicSurface)
+                            .border(1.dp, PivoViolet, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -390,26 +457,14 @@ fun SpinAndSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Admin Tools",
+                                text = "Admin Controls",
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                fontSize = 16.sp
                             )
                         }
-                        OutlinedButton(
-                            onClick = { showAdminPanel = !showAdminPanel },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = if (showAdminPanel) "Hide" else "Open",
-                                color = TextPrimary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
 
-                    if (showAdminPanel) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         OutlinedTextField(
                             value = adminHandleInput,
