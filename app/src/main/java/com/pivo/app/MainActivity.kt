@@ -3,16 +3,16 @@ package com.pivo.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -26,19 +26,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
-import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.ui.screens.AuthScreen
 import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.CreatePostScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
-import com.pivo.app.ui.screens.MessagesScreen
-import com.pivo.app.ui.screens.PivoAuthScreen
-import com.pivo.app.ui.screens.PivoSplashScreen
+import com.pivo.app.ui.screens.MessageScreen
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
-import com.pivo.app.ui.screens.SpinAndSettingsScreen
+import com.pivo.app.ui.screens.SpinAndSettingsView
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.PivoTheme
@@ -47,89 +44,100 @@ import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 
-private enum class PivoRoute {
-    SPLASH,
-    AUTH,
-    HOME,
-    EXPLORE,
-    CREATE,
-    REELS,
-    PROFILE,
-    MESSAGES,
-    CHAT,
-    SPIN_SETTINGS
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Default.Home),
+    EXPLORE("Explore", Icons.Default.Search),
+    CREATE("Create", Icons.Default.AddCircle),
+    REELS("Reels", Icons.Default.Movie),
+    CHATS("Chats", Icons.AutoMirrored.Filled.Chat),
+    PROFILE("Profile", Icons.Default.Person)
 }
-
-private data class BottomNavTab(
-    val route: PivoRoute,
-    val label: String,
-    val icon: ImageVector
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val repository = PivoRepository()
+
         setContent {
             PivoTheme {
-                PivoAppRoot()
+                PivoRootApp(repository = repository)
             }
         }
     }
 }
 
 @Composable
-private fun PivoAppRoot() {
-    val repository = remember { PivoRepository() }
-    var currentRoute by remember { mutableStateOf(PivoRoute.SPLASH) }
-    var activeChatRoomId by remember { mutableStateOf("") }
-    var activeChatPeer by remember { mutableStateOf<PivoUser?>(null) }
+private fun PivoRootApp(repository: PivoRepository) {
+    var showAuth by remember { mutableStateOf(false) }
+    var showSpinAndSettings by remember { mutableStateOf(false) }
+    var activeChatId by remember { mutableStateOf<String?>(null) }
+    var activeChatPeer by remember { mutableStateOf("pivo_user") }
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
-    val bottomTabs = remember {
-        listOf(
-            BottomNavTab(PivoRoute.HOME, "Home", Icons.Default.Home),
-            BottomNavTab(PivoRoute.EXPLORE, "Explore", Icons.Default.Explore),
-            BottomNavTab(PivoRoute.CREATE, "Create", Icons.Default.AddCircle),
-            BottomNavTab(PivoRoute.REELS, "Reels", Icons.Default.PlayCircle),
-            BottomNavTab(PivoRoute.PROFILE, "Profile", Icons.Default.Person)
+    if (showAuth) {
+        AuthScreen(
+            repository = repository,
+            onAuthenticated = {
+                showAuth = false
+                currentTab = MainTab.HOME
+            }
         )
+        return
     }
 
-    val showBottomBar = currentRoute in setOf(
-        PivoRoute.HOME,
-        PivoRoute.EXPLORE,
-        PivoRoute.REELS,
-        PivoRoute.PROFILE
-    )
+    if (showSpinAndSettings) {
+        SpinAndSettingsView(
+            repository = repository,
+            onBackClick = { showSpinAndSettings = false },
+            onSignedOut = {
+                showSpinAndSettings = false
+                showAuth = true
+            }
+        )
+        return
+    }
+
+    val currentChatId: String? = activeChatId
+    if (currentChatId != null) {
+        ChatScreen(
+            repository = repository,
+            chatId = currentChatId,
+            peerUsername = activeChatPeer,
+            onBackClick = { activeChatId = null }
+        )
+        return
+    }
 
     Scaffold(
         containerColor = VoidBlack,
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = CosmicSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    bottomTabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { currentRoute = tab.route },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = PivoViolet,
-                                selectedTextColor = TextPrimary,
-                                unselectedIconColor = TextSecondary,
-                                unselectedTextColor = TextSecondary,
-                                indicatorColor = DividerSoft
+            NavigationBar(
+                containerColor = CosmicSurface,
+                contentColor = TextPrimary
+            ) {
+                MainTab.entries.forEach { tab: MainTab ->
+                    val selected: Boolean = currentTab == tab
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { currentTab = tab },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label
                             )
+                        },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                color = if (selected) TextPrimary else TextSecondary
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = PivoViolet,
+                            unselectedIconColor = TextSecondary,
+                            indicatorColor = DividerSoft.copy(alpha = 0.25f)
                         )
-                    }
+                    )
                 }
             }
         }
@@ -137,87 +145,42 @@ private fun PivoAppRoot() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(VoidBlack)
-                .padding(bottom = if (showBottomBar) innerPadding.calculateBottomPadding() else 0.dp)
+                .padding(innerPadding)
         ) {
-            when (currentRoute) {
-                PivoRoute.SPLASH -> {
-                    PivoSplashScreen(
-                        onSplashFinished = {
-                            val uid = runCatching { repository.getCurrentUserId() }.getOrNull()
-                            currentRoute = if (uid != null) PivoRoute.HOME else PivoRoute.AUTH
-                        }
-                    )
-                }
+            when (currentTab) {
+                MainTab.HOME -> HomeFeedScreen(
+                    repository = repository,
+                    onOpenReels = { currentTab = MainTab.REELS },
+                    onOpenMessages = { currentTab = MainTab.CHATS }
+                )
 
-                PivoRoute.AUTH -> {
-                    PivoAuthScreen(
-                        repository = repository,
-                        onAuthSuccess = { currentRoute = PivoRoute.HOME }
-                    )
-                }
+                MainTab.EXPLORE -> ExploreSearchScreen(
+                    repository = repository,
+                    onOpenUserProfile = { _ -> currentTab = MainTab.PROFILE }
+                )
 
-                PivoRoute.HOME -> {
-                    HomeFeedScreen(
-                        repository = repository,
-                        onOpenMessages = { currentRoute = PivoRoute.MESSAGES },
-                        onAddStory = { currentRoute = PivoRoute.CREATE }
-                    )
-                }
+                MainTab.CREATE -> CreatePostScreen(
+                    repository = repository,
+                    onPostCreated = { currentTab = MainTab.HOME }
+                )
 
-                PivoRoute.EXPLORE -> {
-                    ExploreSearchScreen(
-                        repository = repository
-                    )
-                }
+                MainTab.REELS -> ReelsScreen(
+                    repository = repository,
+                    onOpenSpinAndSettings = { showSpinAndSettings = true }
+                )
 
-                PivoRoute.CREATE -> {
-                    CreatePostScreen(
-                        repository = repository,
-                        onPostCreated = { currentRoute = PivoRoute.HOME },
-                        onBackClick = { currentRoute = PivoRoute.HOME }
-                    )
-                }
+                MainTab.CHATS -> MessageScreen(
+                    repository = repository,
+                    onOpenChat = { chatId: String ->
+                        activeChatId = chatId
+                        activeChatPeer = "pivo_creator"
+                    }
+                )
 
-                PivoRoute.REELS -> {
-                    ReelsScreen(repository = repository)
-                }
-
-                PivoRoute.PROFILE -> {
-                    ProfileScreen(
-                        repository = repository,
-                        onOpenSettings = { currentRoute = PivoRoute.SPIN_SETTINGS }
-                    )
-                }
-
-                PivoRoute.MESSAGES -> {
-                    MessagesScreen(
-                        repository = repository,
-                        onBackClick = { currentRoute = PivoRoute.HOME },
-                        onOpenChatRoom = { roomId, peer ->
-                            activeChatRoomId = roomId
-                            activeChatPeer = peer
-                            currentRoute = PivoRoute.CHAT
-                        }
-                    )
-                }
-
-                PivoRoute.CHAT -> {
-                    ChatScreen(
-                        repository = repository,
-                        roomId = activeChatRoomId,
-                        peerUser = activeChatPeer,
-                        onBackClick = { currentRoute = PivoRoute.MESSAGES }
-                    )
-                }
-
-                PivoRoute.SPIN_SETTINGS -> {
-                    SpinAndSettingsScreen(
-                        repository = repository,
-                        onBackClick = { currentRoute = PivoRoute.PROFILE },
-                        onSignedOut = { currentRoute = PivoRoute.AUTH }
-                    )
-                }
+                MainTab.PROFILE -> ProfileScreen(
+                    repository = repository,
+                    onOpenSettings = { showSpinAndSettings = true }
+                )
             }
         }
     }
