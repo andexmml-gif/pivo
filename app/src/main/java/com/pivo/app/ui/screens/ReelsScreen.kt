@@ -4,17 +4,19 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,22 +27,19 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Send
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,8 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -58,12 +57,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.pivo.app.data.model.Post
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.data.repository.PostComment
 import com.pivo.app.ui.theme.CosmicCard
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
+import com.pivo.app.ui.theme.PivoEmptyBox
 import com.pivo.app.ui.theme.PivoGradient
 import com.pivo.app.ui.theme.PivoMagenta
+import com.pivo.app.ui.theme.PivoPrimaryButton
+import com.pivo.app.ui.theme.PivoScreenShell
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -82,298 +85,114 @@ fun ReelsScreen(
     val postsFlow = remember { repository.getPostsFlow().catch { emit(emptyList()) } }
     val allPosts by postsFlow.collectAsState(initial = emptyList())
 
-    var selectedTopTab by remember { mutableStateOf(0) } // 0 = Reels, 1 = Friends, 2 = LIVE Stage
-    var liveCommentInput by remember { mutableStateOf("") }
-    val liveMessages = remember {
-        mutableStateListOf(
-            "aryan_vibes: 🔥 PIVO stage lit hai!",
-            "neha_singh: Love this energy!",
-            "rahul_dev: Full vibe mode on"
-        )
-    }
+    var selectedTab by remember { mutableStateOf(0) } // 0 = Reels, 1 = Friends
+    var activeCommentReel by remember { mutableStateOf<Post?>(null) }
 
-    val reels = remember(allPosts, selectedTopTab) {
+    val reels = remember(allPosts, selectedTab, myUid) {
         val videoPosts = allPosts.filter {
             it.isReel || it.isVideo || it.mediaType.equals("video", ignoreCase = true)
         }
-        if (selectedTopTab == 1 && myUid.isNotBlank()) {
+        if (selectedTab == 1 && myUid.isNotBlank()) {
             videoPosts.filter { it.authorId != myUid }
         } else {
             videoPosts
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBlack)
-            .statusBarsPadding()
-    ) {
+    PivoScreenShell {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Reels",
-                    color = if (selectedTopTab == 0) TextPrimary else TextSecondary,
-                    fontWeight = if (selectedTopTab == 0) FontWeight.ExtraBold else FontWeight.Medium,
-                    fontSize = 18.sp,
-                    modifier = Modifier.clickable { selectedTopTab = 0 }
-                )
-                Text(
-                    text = "Friends",
-                    color = if (selectedTopTab == 1) TextPrimary else TextSecondary,
-                    fontWeight = if (selectedTopTab == 1) FontWeight.ExtraBold else FontWeight.Medium,
-                    fontSize = 18.sp,
-                    modifier = Modifier.clickable { selectedTopTab = 1 }
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selectedTopTab == 2) Color(0xFFDC2626) else CosmicCard)
-                    .border(1.dp, PivoMagenta.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    .clickable { selectedTopTab = if (selectedTopTab == 2) 0 else 2 }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LiveTv,
-                    contentDescription = "LIVE Stage",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "LIVE • 4.3K",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        if (selectedTopTab == 2) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF2E1065), Color(0xFF130924), VoidBlack))
-                    )
-                    .border(1.dp, PivoMagenta.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFDC2626))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("👁 4,321", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Button(
-                        onClick = { selectedTopTab = 0 },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CosmicCard)
-                    ) {
-                        Text("Exit Live", color = TextPrimary, fontSize = 12.sp)
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clip(CircleShape)
-                            .border(3.dp, PivoGradient, CircleShape)
-                            .background(CosmicSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LiveTv,
-                            contentDescription = "Stage",
-                            tint = ElectricBlue,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "PIVO Creator Live Stage",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Live chat aur community reactions chal rahe hain.",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(VoidBlack.copy(alpha = 0.78f))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    liveMessages.takeLast(3).forEach { msg ->
-                        Text(
-                            text = msg,
-                            color = TextPrimary,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(CosmicCard.copy(alpha = 0.85f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = liveCommentInput,
-                            onValueChange = { liveCommentInput = it },
-                            placeholder = { Text("Add a live comment...", color = TextSecondary, fontSize = 12.sp) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(999.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoMagenta,
-                                focusedContainerColor = CosmicCard,
-                                unfocusedContainerColor = CosmicCard,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = {
-                                val text = liveCommentInput.trim()
-                                if (text.isNotBlank()) {
-                                    liveMessages.add("you: $text")
-                                    liveCommentInput = ""
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Send,
-                                contentDescription = "Send Live Comment",
-                                tint = PivoMagenta
-                            )
-                        }
-                    }
-                }
-            }
-            return
+            Text(
+                text = "Reels",
+                color = if (selectedTab == 0) TextPrimary else TextSecondary,
+                fontWeight = if (selectedTab == 0) FontWeight.ExtraBold else FontWeight.Medium,
+                fontSize = 18.sp,
+                modifier = Modifier.clickable { selectedTab = 0 }
+            )
+            Text(
+                text = "Friends",
+                color = if (selectedTab == 1) TextPrimary else TextSecondary,
+                fontWeight = if (selectedTab == 1) FontWeight.ExtraBold else FontWeight.Medium,
+                fontSize = 18.sp,
+                modifier = Modifier.clickable { selectedTab = 1 }
+            )
         }
 
         if (reels.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF1A0E33), VoidBlack))
-                    ),
-                contentAlignment = Alignment.Center
+            PivoEmptyBox(
+                icon = Icons.Default.PlayArrow,
+                title = "No Reels yet",
+                subtitle = "Create tab se apni pehli reel upload karo ya feed check karo."
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(PivoGradient),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Reels",
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "No Reels yet",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Create tab se Reel upload karo ya upar LIVE stage dekho.",
-                        color = TextSecondary,
-                        fontSize = 13.sp
+                items(reels, key = { it.id.ifBlank { "${it.authorId}_${it.mediaUrl.hashCode()}" } }) { reel ->
+                    val isLiked = myUid.isNotBlank() && reel.likedBy.contains(myUid)
+                    val isSaved = myUid.isNotBlank() && reel.savedBy.contains(myUid)
+
+                    ReelCardItem(
+                        reel = reel,
+                        isLiked = isLiked,
+                        isSaved = isSaved,
+                        onLike = {
+                            scope.launch {
+                                repository.toggleLike(reel.id).onFailure {
+                                    Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onDoubleTapLike = {
+                            if (!isLiked) {
+                                scope.launch {
+                                    repository.toggleLike(reel.id).onFailure {
+                                        Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        },
+                        onCommentClick = {
+                            activeCommentReel = reel
+                        },
+                        onSave = {
+                            scope.launch {
+                                repository.toggleSave(reel.id).onFailure {
+                                    Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     )
                 }
             }
-            return
         }
+    }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(reels, key = { it.id.ifBlank { "${it.authorId}_${it.mediaUrl.hashCode()}" } }) { reel ->
-                val isLiked = myUid.isNotBlank() && reel.likedBy.contains(myUid)
-                val isSaved = myUid.isNotBlank() && reel.savedBy.contains(myUid)
-
-                HeavyReelCard(
-                    reel = reel,
-                    isLiked = isLiked,
-                    isSaved = isSaved,
-                    onLike = {
-                        scope.launch {
-                            repository.toggleLike(reel.id).onFailure {
-                                Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    onSave = {
-                        scope.launch {
-                            repository.toggleSave(reel.id).onFailure {
-                                Toast.makeText(context, it.message ?: "Error", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                )
-            }
-        }
+    val targetReel = activeCommentReel
+    if (targetReel != null) {
+        ReelCommentsDialog(
+            reel = targetReel,
+            repository = repository,
+            onDismiss = { activeCommentReel = null }
+        )
     }
 }
 
 @Composable
-private fun HeavyReelCard(
+private fun ReelCardItem(
     reel: Post,
     isLiked: Boolean,
     isSaved: Boolean,
     onLike: () -> Unit,
+    onDoubleTapLike: () -> Unit,
+    onCommentClick: () -> Unit,
     onSave: () -> Unit
 ) {
     Box(
@@ -384,6 +203,11 @@ private fun HeavyReelCard(
             .clip(RoundedCornerShape(20.dp))
             .background(CosmicSurface)
             .border(1.dp, DividerSoft, RoundedCornerShape(20.dp))
+            .pointerInput(reel.id) {
+                detectTapGestures(
+                    onDoubleTap = { onDoubleTapLike() }
+                )
+            }
     ) {
         val previewImg = reel.thumbnailUrl.ifBlank { reel.mediaUrl }
         if (previewImg.isNotBlank()) {
@@ -413,11 +237,7 @@ private fun HeavyReelCard(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, VoidBlack.copy(alpha = 0.85f))
-                    )
-                )
+                .background(VoidBlack.copy(alpha = 0.72f))
                 .padding(14.dp)
         ) {
             Row(
@@ -484,14 +304,14 @@ private fun HeavyReelCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
-                    Icon(
-                        imageVector = Icons.Default.ChatBubbleOutline,
-                        contentDescription = "Comments",
-                        tint = TextPrimary,
-                        modifier = Modifier
-                            .padding(top = 10.dp, bottom = 6.dp)
-                            .size(24.dp)
-                    )
+                    IconButton(onClick = onCommentClick) {
+                        Icon(
+                            imageVector = Icons.Default.ChatBubbleOutline,
+                            contentDescription = "Comments",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Text(
                         text = reel.commentCount.toString(),
                         color = TextPrimary,
@@ -509,4 +329,124 @@ private fun HeavyReelCard(
             }
         }
     }
+}
+
+@Composable
+private fun ReelCommentsDialog(
+    reel: Post,
+    repository: PivoRepository,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val commentsFlow = remember(reel.id) {
+        repository.getCommentsFlow(reel.id).catch { emit(emptyList()) }
+    }
+    val comments by commentsFlow.collectAsState(initial = emptyList())
+
+    var draftComment by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CosmicSurface,
+        title = {
+            Text(
+                text = "Reel Comments • ${reel.authorUsername.ifBlank { "Creator" }}",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (comments.isEmpty()) {
+                    Text(
+                        text = "Abhi koi comment nahi hai. Pehla comment likho!",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(comments, key = { it.id.ifBlank { "${it.authorId}_${it.timestamp}" } }) { item: PostComment ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CosmicCard)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = item.authorUsername,
+                                    color = ElectricBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.text,
+                                    color = TextPrimary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = draftComment,
+                        onValueChange = { draftComment = it },
+                        placeholder = { Text("Comment likho...", color = TextSecondary, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    PivoPrimaryButton(
+                        text = if (isSending) "..." else "Post",
+                        enabled = !isSending,
+                        onClick = {
+                            val textToSend = draftComment.trim()
+                            if (textToSend.isBlank()) return@PivoPrimaryButton
+                            isSending = true
+                            scope.launch {
+                                repository.addComment(reel.id, textToSend).onSuccess {
+                                    draftComment = ""
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Comment bhejne mein error aaya",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                isSending = false
+                            }
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        }
+    )
 }
