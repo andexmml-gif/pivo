@@ -1,320 +1,109 @@
-package com.pivo.app.ui.screens
+package com.pivo.app.data.repository
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SupportAgent
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.pivo.app.core.Constants
-import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
-import com.pivo.app.ui.theme.GoldCoin
-import com.pivo.app.ui.theme.PivoActionRow
-import com.pivo.app.ui.theme.PivoPrimaryButton
-import com.pivo.app.ui.theme.PivoScreenShell
-import com.pivo.app.ui.theme.PivoSectionCard
-import com.pivo.app.ui.theme.PivoViolet
-import com.pivo.app.ui.theme.TextPrimary
-import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.snapshots
+import com.pivo.app.data.model.PivoUser
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlin.random.Random
 
-@Composable
-fun SpinAndSettingsScreen(
-    repository: PivoRepository,
-    onBackClick: () -> Unit,
-    onSignedOut: () -> Unit
+class PivoRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
-    val currentUser by userFlow.collectAsState(initial = null)
-
-    var isSpinning by remember { mutableStateOf(false) }
-    var notificationsEnabled by remember { mutableStateOf(true) }
-    var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
-
-    var redeemCoinsInput by remember { mutableStateOf("100") }
-    var redeemTargetInput by remember { mutableStateOf("") }
-    var isRedeeming by remember { mutableStateOf(false) }
-
-    var adminHandleInput by remember { mutableStateOf("") }
-    var adminTargetUidInput by remember { mutableStateOf("") }
-    var adminCoinsInput by remember { mutableStateOf("100") }
-
-    val isAdmin = remember(currentUser) {
-        currentUser?.isAdmin == true ||
-            currentUser?.username.equals("rahul", ignoreCase = true)
+    fun getCurrentUserFlow(): Flow<PivoUser?> {
+        val uid = auth.currentUser?.uid ?: return emptyFlow()
+        return firestore.collection("users")
+            .document(uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObject(PivoUser::class.java)?.copy(
+                    uid = snap.id.ifBlank { uid }
+                )
+            }
     }
 
-    PivoScreenShell {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Spin & Settings",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp
+    suspend fun spinDailyWheel(): Result<Long> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("User not signed in"))
+        return try {
+            delay(300L)
+            val wonCoins = Random.nextInt(10, 51).toLong()
+            val userRef = firestore.collection("users").document(uid)
+            firestore.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val currentCoins = snap.getLong("coins") ?: 0L
+                val spinsUsed = (snap.getLong("dailySpinsUsed") ?: 0L) + 1L
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coins" to (currentCoins + wonCoins),
+                        "dailySpinsUsed" to spinsUsed
                     )
-                }
+                )
             }
+            Result.success(wonCoins)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
-            item {
-                PivoSectionCard(borderColor = PivoViolet.copy(alpha = 0.5f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Daily Spin & Rewards",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Coins",
-                                tint = GoldCoin,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${currentUser?.coins ?: 0L}",
-                                color = GoldCoin,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Daily Spin Limit: ${Constants.DAILY_SPINS} spins/day",
-                        color = TextSecondary,
-                        fontSize = 12.sp
+    suspend fun requestCoinRedemption(amount: Long, target: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("User not signed in"))
+        if (amount <= 0L) return Result.failure(IllegalArgumentException("Enter valid coins amount"))
+        if (target.isBlank()) return Result.failure(IllegalArgumentException("Enter UPI ID or reward handle"))
+        return try {
+            val userRef = firestore.collection("users").document(uid)
+            val reqRef = firestore.collection("redemption_requests").document()
+            firestore.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                val currentCoins = snap.getLong("coins") ?: 0L
+                require(currentCoins >= amount) { "Not enough coins" }
+                tx.update(userRef, "coins", currentCoins - amount)
+                tx.set(
+                    reqRef,
+                    mapOf(
+                        "uid" to uid,
+                        "amount" to amount,
+                        "target" to target,
+                        "status" to "pending",
+                        "createdAt" to System.currentTimeMillis()
                     )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    PivoPrimaryButton(
-                        text = if (isSpinning) "SPINNING..." else "SPIN NOW",
-                        enabled = !isSpinning,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            isSpinning = true
-                            scope.launch {
-                                repository.spinDailyWheel().onSuccess { wonCoins ->
-                                    Toast.makeText(
-                                        context,
-                                        "You won $wonCoins PIVO Coins!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Spin failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                isSpinning = false
-                            }
-                        }
-                    )
-                }
+                )
             }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
-            item {
-                PivoSectionCard(borderColor = GoldCoin.copy(alpha = 0.45f)) {
-                    Text(
-                        text = "Redeem PIVO Coins",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+    suspend fun updateProfile(
+        fullName: String,
+        bio: String,
+        website: String,
+        isPrivate: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("User not signed in"))
+        return try {
+            firestore.collection("users")
+                .document(uid)
+                .update(
+                    mapOf(
+                        "fullName" to fullName,
+                        "bio" to bio,
+                        "website" to website,
+                        "isPrivate" to isPrivate
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Available balance: ${currentUser?.coins ?: 0L} coins",
-                        color = GoldCoin,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = redeemCoinsInput,
-                        onValueChange = { redeemCoinsInput = it },
-                        label = { Text("Coins Amount", color = TextSecondary) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = redeemTargetInput,
-                        onValueChange = { redeemTargetInput = it },
-                        label = { Text("UPI ID / Reward Handle", color = TextSecondary) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PivoPrimaryButton(
-                        text = if (isRedeeming) "SUBMITTING..." else "Redeem Coins",
-                        enabled = !isRedeeming,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
-                            val target = redeemTargetInput.trim()
-                            isRedeeming = true
-                            scope.launch {
-                                repository.requestCoinRedemption(amount, target).onSuccess {
-                                    redeemTargetInput = ""
-                                    Toast.makeText(
-                                        context,
-                                        "Redemption request submitted!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Redemption failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                isRedeeming = false
-                            }
-                        }
-                    )
-                }
-            }
-
-            item {
-                PivoSectionCard(contentPadding = 0.dp) {
-                    PivoActionRow(
-                        icon = Icons.Default.Lock,
-                        title = "Privacy & Security",
-                        subtitle = if (currentUser?.isPrivate == true) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
-                        onClick = {
-                            val user = currentUser ?: return@PivoActionRow
-                            val nextPrivate = !user.isPrivate
-                            scope.launch {
-                                repository.updateProfile(
-                                    fullName = user.fullName,
-                                    bio = user.bio,
-                                    website = user.website,
-                                    isPrivate = nextPrivate
-                                ).onSuccess {
-                                    Toast.makeText(
-                                        context,
-                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
-                        icon = Icons.Default.Notifications,
-                        title = "Notifications",
-                        subtitle = if (notificationsEnabled) "Enabled (Tap to mute)" else "Muted (Tap to enable)",
-                        onClick = {
-                            notificationsEnabled = !notificationsEnabled
-                            Toast.makeText(
-                                context,
-                                if (notificationsEnabled) "Notifications enabled" else "Notifications muted",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
-                        icon = Icons.Default.DarkMode,
-                        title = "Theme",
-                        subtitle = "Cosmic Dark active",
-                        onClick = {
-                            Toast.makeText(context, "Cosmic Dark theme is active", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    PivoActionRow(
-                        icon = Icons.Default.SupportAgent,
-                        title = "Support Helpline",
+    suspend fun getLatestReleaseConfig(): String {
+        return "PIVO App Config Ready"
+    }
+}
