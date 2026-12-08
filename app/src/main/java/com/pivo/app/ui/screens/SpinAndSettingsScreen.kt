@@ -88,22 +88,16 @@ fun SpinAndSettingsScreen(
 
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
-    var isPrivateAccount by remember(currentUser?.isPrivate) {
-        mutableStateOf(currentUser?.isPrivate == true)
-    }
+    var isPrivateAccount by remember { mutableStateOf(false) }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
     var isRedeeming by remember { mutableStateOf(false) }
 
+    var showAdminPanel by remember { mutableStateOf(false) }
     var adminHandleInput by remember { mutableStateOf("") }
     var adminTargetUidInput by remember { mutableStateOf("") }
     var adminCoinsInput by remember { mutableStateOf("100") }
-
-    val isAdmin = remember(currentUser) {
-        currentUser?.isAdmin == true ||
-            currentUser?.username.equals("rahul", ignoreCase = true)
-    }
 
     Box(
         modifier = Modifier
@@ -373,15 +367,19 @@ fun SpinAndSettingsScreen(
                 }
             }
 
-            if (isAdmin) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CosmicSurface)
-                            .border(1.dp, PivoViolet, RoundedCornerShape(16.dp))
-                            .padding(16.dp)
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -392,14 +390,26 @@ fun SpinAndSettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Admin Controls",
+                                text = "Admin Tools",
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                                fontSize = 15.sp
                             )
                         }
+                        OutlinedButton(
+                            onClick = { showAdminPanel = !showAdminPanel },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = if (showAdminPanel) "Hide" else "Open",
+                                color = TextPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (showAdminPanel) {
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedTextField(
                             value = adminHandleInput,
