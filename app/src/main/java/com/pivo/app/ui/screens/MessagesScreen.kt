@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -41,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +54,8 @@ import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.PivoGradient
+import com.pivo.app.ui.theme.PivoScreenShell
+import com.pivo.app.ui.theme.PivoUiStyle
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -96,15 +96,7 @@ fun MessagesScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF190E30), VoidBlack, VoidBlack))
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
+    PivoScreenShell(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -211,22 +203,24 @@ fun MessagesScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        if (PivoUiStyle.layout.showMessagesTabs) {
+            Spacer(modifier = Modifier.height(10.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            folders.forEachIndexed { idx, label ->
-                FilterChip(
-                    selected = selectedFolder == idx,
-                    onClick = { selectedFolder = idx },
-                    label = { Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PivoViolet,
-                        selectedLabelColor = Color.White,
-                        containerColor = CosmicSurface,
-                        labelColor = TextSecondary
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                folders.forEachIndexed { idx, label ->
+                    FilterChip(
+                        selected = selectedFolder == idx,
+                        onClick = { selectedFolder = idx },
+                        label = { Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PivoViolet,
+                            selectedLabelColor = Color.White,
+                            containerColor = CosmicSurface,
+                            labelColor = TextSecondary
+                        )
                     )
-                )
+                }
             }
         }
 
