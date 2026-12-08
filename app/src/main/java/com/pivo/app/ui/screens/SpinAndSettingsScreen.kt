@@ -80,6 +80,7 @@ fun SpinAndSettingsScreen(
 
     var isSpinning by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
+    var isUpdatingPrivacy by remember { mutableStateOf(false) }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
@@ -289,19 +290,23 @@ fun SpinAndSettingsScreen(
                         subtitle = if (currentUser?.isPrivate == true) "Private Account (Tap to switch)" else "Public Account (Tap to switch)",
                         onClick = {
                             val user = currentUser ?: return@SettingsRow
+                            if (isUpdatingPrivacy) return@SettingsRow
                             val nextPrivate = !user.isPrivate
+                            isUpdatingPrivacy = true
                             scope.launch {
-                                repository.updateProfile(
-                                    fullName = user.fullName,
-                                    bio = user.bio,
-                                    isPrivate = nextPrivate
-                                ).onSuccess {
-                                    Toast.makeText(
-                                        context,
-                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                runCatching {
+                                    repository.updateProfile(
+                                        fullName = user.fullName,
+                                        bio = user.bio,
+                                        isPrivate = nextPrivate
+                                    )
                                 }
+                                Toast.makeText(
+                                    context,
+                                    if (nextPrivate) "Private account enabled" else "Public account enabled",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                isUpdatingPrivacy = false
                             }
                         }
                     )
