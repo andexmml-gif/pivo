@@ -28,6 +28,14 @@ data class LatestReleaseInfo(
     val releaseNotes: String = ""
 )
 
+data class PostComment(
+    val id: String = "",
+    val authorId: String = "",
+    val authorUsername: String = "",
+    val text: String = "",
+    val timestamp: Long = 0L
+)
+
 class PivoRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
@@ -173,6 +181,63 @@ class PivoRepository(
                 trySend(msgs)
             }
         awaitClose { reg.remove() }
+    }
+
+    fun getCommentsFlow(postId: String): Flow<List<PostComment>> = callbackFlow {
+        if (postId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+
+        val reg = firestore.collection(Constants.COL_POSTS)
+            .document(postId)
+            .collection("comments")
+            .orderBy("timestamp", Query.Direction.ASCENDING)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap.documents.mapNotNull { doc ->
+                    runCatching {
+                        PostComment(
+                            id = doc.id,
+                            authorId = doc.getString("authorId").orEmpty(),
+                            authorUsername = doc.getString("authorUsername").orEmpty().ifBlank { "pivo_user" },
+                            text = doc.getString("text").orEmpty(),
+                            timestamp = doc.getLong("timestamp") ?: 0L
+                        )
+                    }.getOrNull()
+                }
+                trySend(list)
+            }
+
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun addComment(postId: String, text: String): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: throw IllegalStateException("Login zaroori hai")
+        val cleanText = text.trim()
+        if (postId.isBlank() || cleanText.isBlank()) {
+            throw IllegalArgumentException("Comment likho")
+        }
+
+        val userDoc = firestore.collection(Constants.COL_USERS).document(uid).get().await()
+        val username = userDoc.getString("username").orEmpty().ifBlank { "pivo_user" }
+
+        val postRef = firestore.collection(Constants.COL_POSTS).document(postId)
+        val commentRef = postRef.collection("comments").document()
+
+        val commentData = mapOf(
+            "authorId" to uid,
+            "authorUsername" to username,
+            "text" to cleanText,
+            "timestamp" to System.currentTimeMillis()
+        )
+
+        commentRef.set(commentData).await()
+        postRef.update("commentCount", FieldValue.increment(1.0)).await()
     }
 
     suspend fun sendMessage(roomId: String, text: String): Result<Unit> = runCatching {
