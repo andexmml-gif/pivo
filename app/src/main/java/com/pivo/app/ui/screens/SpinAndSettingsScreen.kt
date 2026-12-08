@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
@@ -63,7 +62,6 @@ import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
-import com.pivo.app.ui.theme.PivoPrimaryButton
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -93,7 +91,6 @@ fun SpinAndSettingsScreen(
     var isPrivateAccount by remember(currentUser?.isPrivate) {
         mutableStateOf(currentUser?.isPrivate == true)
     }
-    var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
 
     var redeemCoinsInput by remember { mutableStateOf("100") }
     var redeemTargetInput by remember { mutableStateOf("") }
@@ -186,10 +183,7 @@ fun SpinAndSettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    PivoPrimaryButton(
-                        text = if (isSpinning) "SPINNING..." else "SPIN NOW",
-                        enabled = !isSpinning,
-                        modifier = Modifier.fillMaxWidth(),
+                    Button(
                         onClick = {
                             isSpinning = true
                             scope.launch {
@@ -203,8 +197,20 @@ fun SpinAndSettingsScreen(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
-                    )
+                        },
+                        enabled = !isSpinning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text(
+                            text = if (isSpinning) "SPINNING..." else "SPIN NOW",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -263,10 +269,7 @@ fun SpinAndSettingsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    PivoPrimaryButton(
-                        text = if (isRedeeming) "SUBMITTING..." else "Redeem Coins",
-                        enabled = !isRedeeming,
-                        modifier = Modifier.fillMaxWidth(),
+                    Button(
                         onClick = {
                             val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
                             val target = redeemTargetInput.trim()
@@ -295,8 +298,20 @@ fun SpinAndSettingsScreen(
                                     }
                                 }
                             }
-                        }
-                    )
+                        },
+                        enabled = !isRedeeming,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text(
+                            text = if (isRedeeming) "SUBMITTING..." else "Redeem Coins",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -358,54 +373,6 @@ fun SpinAndSettingsScreen(
                 }
             }
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "App Release Status",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = releaseStatusText,
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    val info = repository.getLatestReleaseConfig()
-                                    releaseStatusText = info.toString()
-                                } catch (_: Exception) {
-                                    releaseStatusText = "Could not fetch release config right now."
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Check Update",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Release Config", color = TextPrimary, fontSize = 13.sp)
-                    }
-                }
-            }
-
             if (isAdmin) {
                 item {
                     Column(
@@ -449,15 +416,18 @@ fun SpinAndSettingsScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        PivoPrimaryButton(
-                            text = "Reserve Handle",
+                        Button(
                             onClick = {
                                 val h = adminHandleInput.trim()
-                                if (h.isBlank()) return@PivoPrimaryButton
+                                if (h.isBlank()) return@Button
                                 adminHandleInput = ""
                                 Toast.makeText(context, "Handle '$h' noted", Toast.LENGTH_SHORT).show()
-                            }
-                        )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                        ) {
+                            Text("Reserve Handle", color = Color.White, fontSize = 12.sp)
+                        }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
