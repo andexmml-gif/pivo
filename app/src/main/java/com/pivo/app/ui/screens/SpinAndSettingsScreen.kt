@@ -359,7 +359,7 @@ fun SpinAndSettingsScreen(
             item {
                 Button(
                     onClick = {
-                        runCatching { repository.signOut() }
+                        repository.signOut()
                         onSignedOut()
                     },
                     modifier = Modifier
