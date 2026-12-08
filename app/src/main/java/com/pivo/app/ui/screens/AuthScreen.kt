@@ -1,9 +1,6 @@
 package com.pivo.app.ui.screens
 
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityLauncher
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -31,13 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.LockReset
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -55,7 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,7 +74,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.remote.CloudinaryUploader
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
 import com.pivo.app.ui.theme.PivoViolet
@@ -90,7 +82,6 @@ import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.util.Locale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private data class TaglineStyle(
     val text: String,
@@ -105,7 +96,6 @@ fun AuthScreen(
     onAuthenticated: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     val auth = remember { FirebaseAuth.getInstance() }
@@ -115,12 +105,11 @@ fun AuthScreen(
     var isSignUpMode by remember { mutableStateOf(false) }
     var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
-    var identifierInput by remember { mutableStateOf("") } // Email OR Username for Login
+    var identifierInput by remember { mutableStateOf("") }
     var signUpEmailInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var uploadedAvatarUrl by remember { mutableStateOf("") }
-    var isUploadingAvatar by remember { mutableStateOf(false) }
+    var avatarUrlInput by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
     val taglines = remember {
@@ -160,7 +149,6 @@ fun AuthScreen(
         }
     }
 
-    // Live Logo Animations
     val infiniteTransition = rememberInfiniteTransition(label = "pivo_live_logo")
     val ringRotation by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -181,33 +169,6 @@ fun AuthScreen(
         label = "logo_pulse"
     )
 
-    val avatarPickerLauncher = rememberLauncherForActivityLauncher(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            isUploadingAvatar = true
-            scope.launch {
-                try {
-                    val url = uploader.uploadMedia(
-                        context = context,
-                        uri = uri,
-                        isVideo = false
-                    )
-                    uploadedAvatarUrl = url
-                    isUploadingAvatar = false
-                    Toast.makeText(context, "Avatar uploaded!", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    isUploadingAvatar = false
-                    Toast.makeText(
-                        context,
-                        e.message ?: "Photo upload failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-    }
-
     fun resolveEmailFromIdentifier(
         rawInput: String,
         onResolved: (String) -> Unit,
@@ -223,16 +184,14 @@ fun AuthScreen(
             return
         }
 
-        // Username se email dhoondho (pehle usernameLower, phir username field)
         firestore.collection("users")
             .whereEqualTo("usernameLower", cleaned)
             .limit(1)
             .get()
             .addOnSuccessListener { snap ->
-                val doc = snap.documents.firstOrNull()
-                val foundEmail = doc?.getString("email").orEmpty().trim()
-                if (foundEmail.isNotBlank()) {
-                    onResolved(foundEmail)
+                val email1 = snap.documents.firstOrNull()?.getString("email").orEmpty().trim()
+                if (email1.isNotBlank()) {
+                    onResolved(email1)
                 } else {
                     firestore.collection("users")
                         .whereEqualTo("username", cleaned)
@@ -339,7 +298,7 @@ fun AuthScreen(
                 }
             }
 
-            // ALAG-ALAG FONT MEIN ROTATING ATTRACTIVE LINES
+            // ROTATING TAGLINES WITH DIFFERENT FONTS
             val currentTagline = taglines[taglineIndex]
             AnimatedContent(
                 targetState = currentTagline,
@@ -368,51 +327,6 @@ fun AuthScreen(
             )
 
             if (isSignUpMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(PivoViolet.copy(alpha = 0.2f))
-                            .border(1.5.dp, PivoViolet, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Avatar",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { avatarPickerLauncher.launch("image/*") },
-                        enabled = !isUploadingAvatar && !isSubmitting,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CloudUpload,
-                            contentDescription = "Upload Photo",
-                            tint = PivoViolet,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                isUploadingAvatar -> "Uploading..."
-                                uploadedAvatarUrl.isNotBlank() -> "Photo Ready"
-                                else -> "Upload Avatar"
-                            },
-                            color = TextPrimary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-
                 OutlinedTextField(
                     value = fullNameInput,
                     onValueChange = { fullNameInput = it },
@@ -443,6 +357,19 @@ fun AuthScreen(
                     value = signUpEmailInput,
                     onValueChange = { signUpEmailInput = it },
                     label = { Text("Email Address", color = TextSecondary) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PivoViolet,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                OutlinedTextField(
+                    value = avatarUrlInput,
+                    onValueChange = { avatarUrlInput = it },
+                    label = { Text("Avatar URL (Cloudinary)", color = TextSecondary) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -497,7 +424,6 @@ fun AuthScreen(
                 )
             )
 
-            // RESET PASSWORD OPTION (LOGIN MODE MEIN)
             if (!isSignUpMode) {
                 Row(
                     modifier = Modifier
@@ -595,7 +521,7 @@ fun AuthScreen(
                                         "username" to cleanUser,
                                         "usernameLower" to cleanUserLower,
                                         "email" to cleanEmail,
-                                        "avatarUrl" to uploadedAvatarUrl,
+                                        "avatarUrl" to avatarUrlInput.trim(),
                                         "coins" to 50L,
                                         "isVerified" to false,
                                         "isPrivate" to false
@@ -651,7 +577,7 @@ fun AuthScreen(
                         )
                     }
                 },
-                enabled = !isSubmitting && !isUploadingAvatar,
+                enabled = !isSubmitting,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
