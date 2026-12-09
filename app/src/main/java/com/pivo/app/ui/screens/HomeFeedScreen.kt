@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -157,7 +160,8 @@ private data class SelectedPostMenuData(
 fun HomeFeedScreen(
     repository: PivoRepository,
     onOpenReels: () -> Unit = {},
-    onOpenMessages: () -> Unit = {}
+    onOpenMessages: () -> Unit = {},
+    onOpenCreateStory: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -227,6 +231,9 @@ fun HomeFeedScreen(
     var activeCommentPostAuthor by remember { mutableStateOf("") }
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
+
+    // Swipe gesture state (Instagram style: Swipe Right -> Camera/Story, Swipe Left -> Messages)
+    var totalDragX by remember { mutableFloatStateOf(0f) }
 
     val forYouLabel = when (langCode) {
         "hi" -> "आपके लिए"
@@ -326,6 +333,22 @@ fun HomeFeedScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDragX = 0f },
+                    onHorizontalDrag = { _, dragAmount -> totalDragX += dragAmount },
+                    onDragEnd = {
+                        if (totalDragX > 140f) {
+                            // Swipe Right -> Open Story/Reel Camera
+                            onOpenCreateStory()
+                        } else if (totalDragX < -140f) {
+                            // Swipe Left -> Open Messages/Chats
+                            onOpenMessages()
+                        }
+                        totalDragX = 0f
+                    }
+                )
+            }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
@@ -476,7 +499,7 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 2. STORIES BAR
+            // 2. STORIES BAR (Pink border ONLY when story is actually active!)
             item {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -484,16 +507,17 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item(key = "your_story_slot") {
+                        val hasActiveStory = myActiveStory != null
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.clickable {
-                                if (myActiveStory != null) {
-                                    val cap = myActiveStory["caption"]?.toString()
-                                        ?: myActiveStory["text"]?.toString()
+                                if (hasActiveStory) {
+                                    val cap = myActiveStory?.get("caption")?.toString()
+                                        ?: myActiveStory?.get("text")?.toString()
                                         ?: "Your active story"
                                     Toast.makeText(context, cap, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, "Tap '+' below to add your story", Toast.LENGTH_SHORT).show()
+                                    onOpenCreateStory()
                                 }
                             }
                         ) {
@@ -502,12 +526,23 @@ fun HomeFeedScreen(
                                     modifier = Modifier
                                         .size(66.dp)
                                         .clip(CircleShape)
-                                        .border(
-                                            width = 2.dp,
-                                            brush = Brush.linearGradient(
-                                                colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
-                                            ),
-                                            shape = CircleShape
+                                        .then(
+                                            if (hasActiveStory) {
+                                                Modifier.border(
+                                                    width = 2.dp,
+                                                    brush = Brush.linearGradient(
+                                                        colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
+                                                    ),
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                // No active story -> Subtle neutral border, NO pink glow ring
+                                                Modifier.border(
+                                                    width = 1.dp,
+                                                    color = Color.White.copy(alpha = 0.16f),
+                                                    shape = CircleShape
+                                                )
+                                            }
                                         )
                                         .padding(3.5.dp)
                                         .clip(CircleShape)
@@ -541,7 +576,8 @@ fun HomeFeedScreen(
                                                 colors = listOf(Color(0xFFF472B6), Color(0xFF9333EA))
                                             )
                                         )
-                                        .border(1.5.dp, VoidBlack, CircleShape),
+                                        .border(1.5.dp, VoidBlack, CircleShape)
+                                        .clickable { onOpenCreateStory() },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -800,7 +836,6 @@ fun HomeFeedScreen(
                     val isLiked = currentUid.isNotBlank() && likedByList.contains(currentUid)
                     val isSaved = savedPostIds.contains(postId)
 
-                    // Apni post YA purane orphan post (jiska user account ab exist nahi karta) dono par Delete/Edit milega
                     val isMine = authorUid == currentUid && currentUid.isNotBlank()
                     val isLegacyOrphanPost = authorObj == null && authorUsername == "pivo_user"
                     val canDeleteOrEdit = isMine || isLegacyOrphanPost
@@ -816,7 +851,6 @@ fun HomeFeedScreen(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Post Header
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -907,7 +941,6 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        // Post Image (Sirf success state mein size lega — broken image par 0dp height, koi black box nahi)
                         if (mediaUrl.startsWith("http")) {
                             SubcomposeAsyncImage(
                                 model = mediaUrl,
@@ -925,7 +958,6 @@ fun HomeFeedScreen(
                             )
                         }
 
-                        // Action Bar
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
