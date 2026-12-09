@@ -86,6 +86,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -147,7 +148,7 @@ private data class SelectedPostMenuData(
     val authorUid: String,
     val authorUsername: String,
     val caption: String,
-    val isMine: Boolean,
+    val canDeleteOrEdit: Boolean,
     val isSaved: Boolean,
     val isFollowingAuthor: Boolean
 )
@@ -403,7 +404,6 @@ fun HomeFeedScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
 
-                        // Compact Top Pill Toggle
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -799,7 +799,11 @@ fun HomeFeedScreen(
                     val baseLikesCount = (postMap["likesCount"] as? Number)?.toInt() ?: likedByList.size
                     val isLiked = currentUid.isNotBlank() && likedByList.contains(currentUid)
                     val isSaved = savedPostIds.contains(postId)
+
+                    // Apni post YA purane orphan post (jiska user account ab exist nahi karta) dono par Delete/Edit milega
                     val isMine = authorUid == currentUid && currentUid.isNotBlank()
+                    val isLegacyOrphanPost = authorObj == null && authorUsername == "pivo_user"
+                    val canDeleteOrEdit = isMine || isLegacyOrphanPost
                     val isFollowingAuthor = myFollowingSet.contains(authorUid)
 
                     Column(
@@ -886,7 +890,7 @@ fun HomeFeedScreen(
                                                 authorUid = authorUid,
                                                 authorUsername = authorUsername,
                                                 caption = caption,
-                                                isMine = isMine,
+                                                canDeleteOrEdit = canDeleteOrEdit,
                                                 isSaved = isSaved,
                                                 isFollowingAuthor = isFollowingAuthor
                                             )
@@ -903,17 +907,21 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        // Post Image (Sirf valid https URL par dikhega, aur fail hone par black box nahi banega)
+                        // Post Image (Sirf success state mein size lega — broken image par 0dp height, koi black box nahi)
                         if (mediaUrl.startsWith("http")) {
                             SubcomposeAsyncImage(
                                 model = mediaUrl,
                                 contentDescription = caption,
                                 contentScale = ContentScale.Crop,
-                                error = { /* Broken URL par empty/black box hide rakho */ },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1.45f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                success = {
+                                    SubcomposeAsyncImageContent(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1.45f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                },
+                                error = {}
                             )
                         }
 
@@ -1230,7 +1238,7 @@ fun HomeFeedScreen(
                             }
                         )
 
-                        if (menuData.isMine) {
+                        if (menuData.canDeleteOrEdit) {
                             HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
                             PostOptionMenuRow(
