@@ -104,11 +104,11 @@ fun AuthScreen(
     val auth = remember { FirebaseAuth.getInstance() }
     val firestore = remember { FirebaseFirestore.getInstance() }
 
-    // India ki saari main languages
+    // Default English pehle number par, baaki sabhi main Indian languages
     val indianLanguages = remember {
         listOf(
-            IndianLanguageOption("hi", "Hindi", "हिन्दी"),
             IndianLanguageOption("en", "English", "English"),
+            IndianLanguageOption("hi", "Hindi", "हिन्दी"),
             IndianLanguageOption("hinglish", "Hinglish", "Hinglish"),
             IndianLanguageOption("bn", "Bengali", "বাংলা"),
             IndianLanguageOption("mr", "Marathi", "मराठी"),
@@ -979,7 +979,7 @@ fun AuthScreen(
                 )
             }
 
-            // 9. Indian Languages Selector Button
+            // 9. Indian Languages Selector Button (Default: English)
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
