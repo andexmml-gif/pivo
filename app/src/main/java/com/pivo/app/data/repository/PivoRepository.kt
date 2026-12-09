@@ -1,7 +1,6 @@
 package com.pivo.app.data.repository
 
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
@@ -61,11 +60,22 @@ class PivoRepository(
             .whereArrayContains("participants", uid)
             .snapshots()
             .map { snapshot ->
-                snapshot.documents.map { doc: DocumentSnapshot ->
-                    val data = doc.data.orEmpty().toMutableMap()
-                    data["chatId"] = doc.id
-                    data
+                val resultList = mutableListOf>()
+                for (doc in snapshot.documents) {
+                    val item = mutableMapOf<String, Any>()
+                    item["chatId"] = doc.id
+                    val rawData = doc.data
+                    if (rawData != null) {
+                        for (entry in rawData.entries) {
+                            val value = entry.value
+                            if (value != null) {
+                                item[entry.key] = value
+                            }
+                        }
+                    }
+                    resultList.add(item)
                 }
+                resultList
             }
     }
 
@@ -77,11 +87,22 @@ class PivoRepository(
             .orderBy("timestamp", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot ->
-                snapshot.documents.map { doc: DocumentSnapshot ->
-                    val data = doc.data.orEmpty().toMutableMap()
-                    data["messageId"] = doc.id
-                    data
+                val resultList = mutableListOf>()
+                for (doc in snapshot.documents) {
+                    val item = mutableMapOf<String, Any>()
+                    item["messageId"] = doc.id
+                    val rawData = doc.data
+                    if (rawData != null) {
+                        for (entry in rawData.entries) {
+                            val value = entry.value
+                            if (value != null) {
+                                item[entry.key] = value
+                            }
+                        }
+                    }
+                    resultList.add(item)
                 }
+                resultList
             }
     }
 
