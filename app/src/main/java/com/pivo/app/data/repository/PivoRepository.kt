@@ -5,6 +5,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import com.pivo.app.data.model.PivoUser
+import java.util.ArrayList
+import java.util.HashMap
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -28,45 +30,61 @@ class PivoRepository(
             }
     }
 
-    fun getFollowersIdsFlow(userId: String? = auth.currentUser?.uid): Flow<List<String>> {
+    fun getFollowersIdsFlow(userId: String? = auth.currentUser?.uid): Flow<ArrayList<String>> {
         val targetUid = userId ?: return emptyFlow()
         return firestore.collection("users")
             .document(targetUid)
             .collection("followers")
             .snapshots()
-            .map { snapshot -> snapshot.documents.map { it.id } }
+            .map { snapshot ->
+                val ids = ArrayList<String>()
+                for (doc in snapshot.documents) {
+                    ids.add(doc.id)
+                }
+                ids
+            }
     }
 
     fun getFollowersCountFlow(userId: String? = auth.currentUser?.uid): Flow<Int> {
-        return getFollowersIdsFlow(userId).map { it.size }
+        return getFollowersIdsFlow(userId).map { list -> list.size }
     }
 
-    fun getFollowingIdsFlow(userId: String? = auth.currentUser?.uid): Flow<List<String>> {
+    fun getFollowingIdsFlow(userId: String? = auth.currentUser?.uid): Flow<ArrayList<String>> {
         val targetUid = userId ?: return emptyFlow()
         return firestore.collection("users")
             .document(targetUid)
             .collection("following")
             .snapshots()
-            .map { snapshot -> snapshot.documents.map { it.id } }
+            .map { snapshot ->
+                val ids = ArrayList<String>()
+                for (doc in snapshot.documents) {
+                    ids.add(doc.id)
+                }
+                ids
+            }
     }
 
     fun getFollowingCountFlow(userId: String? = auth.currentUser?.uid): Flow<Int> {
-        return getFollowingIdsFlow(userId).map { it.size }
+        return getFollowingIdsFlow(userId).map { list -> list.size }
     }
 
-    fun getUserChatsFlow(): Flow<List>> {
+    fun getUserChatsFlow(): Flow<ArrayList<HashMap<String, Any>>> {
         val uid = auth.currentUser?.uid ?: return emptyFlow()
         return firestore.collection("chats")
             .whereArrayContains("participants", uid)
             .snapshots()
             .map { snapshot ->
-                val out = mutableListOf>()
+                val out = ArrayList<HashMap<String, Any>>()
                 for (doc in snapshot.documents) {
-                    val row = mutableMapOf<String, Any>()
+                    val row = HashMap<String, Any>()
                     row["chatId"] = doc.id
-                    doc.data?.forEach { (k, v) ->
-                        if (v != null) {
-                            row[k] = v
+                    val raw = doc.data
+                    if (raw != null) {
+                        for (entry in raw.entries) {
+                            val v = entry.value
+                            if (v != null) {
+                                row[entry.key] = v
+                            }
                         }
                     }
                     out.add(row)
@@ -75,7 +93,7 @@ class PivoRepository(
             }
     }
 
-    fun getChatMessagesFlow(chatId: String): Flow<List>> {
+    fun getChatMessagesFlow(chatId: String): Flow<ArrayList<HashMap<String, Any>>> {
         if (chatId.isBlank()) return emptyFlow()
         return firestore.collection("chats")
             .document(chatId)
@@ -83,13 +101,17 @@ class PivoRepository(
             .orderBy("timestamp", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot ->
-                val out = mutableListOf>()
+                val out = ArrayList<HashMap<String, Any>>()
                 for (doc in snapshot.documents) {
-                    val row = mutableMapOf<String, Any>()
+                    val row = HashMap<String, Any>()
                     row["messageId"] = doc.id
-                    doc.data?.forEach { (k, v) ->
-                        if (v != null) {
-                            row[k] = v
+                    val raw = doc.data
+                    if (raw != null) {
+                        for (entry in raw.entries) {
+                            val v = entry.value
+                            if (v != null) {
+                                row[entry.key] = v
+                            }
                         }
                     }
                     out.add(row)
