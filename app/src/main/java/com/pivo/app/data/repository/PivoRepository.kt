@@ -3,6 +3,7 @@ package com.pivo.app.data.repository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import com.pivo.app.data.model.PivoUser
 import java.util.ArrayList
@@ -288,6 +289,47 @@ class PivoRepository(
                         "isPrivate" to isPrivate
                     )
                 ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // 12. चैट में असली मैसेज भेजने और Firestore में सेव करने के लिए
+    suspend fun sendChatMessage(
+        chatId: String,
+        peerUid: String,
+        text: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        val cleanText = text.trim()
+        if (cleanText.isEmpty() || chatId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Empty message"))
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            val chatRef = firestore.collection("pivo_chats").document(chatId)
+            val msgRef = chatRef.collection("messages").document()
+
+            val participantsList = if (peerUid.isNotBlank()) listOf(uid, peerUid) else listOf(uid)
+            chatRef.set(
+                mapOf(
+                    "participants" to participantsList,
+                    "lastMessage" to cleanText,
+                    "lastTimestamp" to now
+                ),
+                SetOptions.merge()
+            ).await()
+
+            msgRef.set(
+                mapOf(
+                    "senderId" to uid,
+                    "text" to cleanText,
+                    "timestamp" to now
+                )
+            ).await()
+
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
