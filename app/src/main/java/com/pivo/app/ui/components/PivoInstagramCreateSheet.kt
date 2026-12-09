@@ -1,6 +1,12 @@
 package com.pivo.app.ui.components
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,13 +26,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,11 +47,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,17 +71,108 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.storage.FirebaseStorage
-import com.pivo.app.music.PivoMediaType
-import com.pivo.app.music.PivoSmartAudioSync
-import com.pivo.app.music.PivoSong
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+data class PivoSongItem(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val coverUrl: String,
+    val previewAudioUrl: String,
+    val autoHookStartSec: Int
+)
+
+private suspend fun searchPivoSongs(query: String): List<PivoSongItem> = withContext(Dispatchers.IO) {
+    if (query.isBlank()) return@withContext emptyList()
+    val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+    val url = URL("https://api.deezer.com/search?q=$encoded&limit=15")
+    val conn = (url.openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 8000
+        readTimeout = 8000
+    }
+    try {
+        val response = conn.inputStream.bufferedReader().use { it.readText() }
+        val dataArray = JSONObject(response).optJSONArray("data") ?: return@withContext emptyList()
+        val list = mutableListOf<PivoSongItem>()
+        for (i in 0 until dataArray.length()) {
+            val item = dataArray.getJSONObject(i)
+            val preview = item.optString("preview")
+            if (preview.isBlank()) continue
+            val duration = item.optInt("duration", 30)
+            val hookStart = if (duration <= 30) 0 else (duration * 0.40).toInt().coerceAtMost(duration - 30)
+            list.add(
+                PivoSongItem(
+                    id = item.optLong("id").toString(),
+                    title = item.optString("title_short", item.optString("title")),
+                    artist = item.optJSONObject("artist")?.optString("name").orEmpty(),
+                    coverUrl = item.optJSONObject("album")?.optString("cover_medium").orEmpty(),
+                    previewAudioUrl = preview,
+                    autoHookStartSec = hookStart
+                )
+            )
+        }
+        list
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun getSelectedVideoDurationMs(context: Context, uri: Uri): Long {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 30_000L
+    } catch (_: Exception) {
+        30_000L
+    } finally {
+        try {
+            retriever.release()
+        } catch (_: Exception) {
+        }
+    }
+}
+
+private suspend fun encodeImageUriToDataUrl(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+    try {
+        val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext ""
+        val original = BitmapFactory.decodeStream(inputStream)
+        inputStream.close()
+        if (original == null) return@withContext ""
+
+        val maxDim = 900
+        val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+        val scaled = Bitmap.createScaledBitmap(
+            original,
+            (original.width * ratio).toInt().coerceAtLeast(1),
+            (original.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        "data:image/jpeg;base64,$b64"
+    } catch (_: Exception) {
+        ""
+    }
+}
 
 @Composable
 fun PivoInstagramCreateSheet(
@@ -77,20 +182,19 @@ fun PivoInstagramCreateSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
-    val storage = remember { FirebaseStorage.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
-    var selectedMode by remember { mutableIntStateOf(initialMode) } // 0=POST, 1=STORY, 2=REEL
+    var selectedMode by remember { mutableIntStateOf(initialMode) }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var isVideoSelected by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
-    var selectedSong by remember { mutableStateOf<PivoSong?>(null) }
+    var selectedSong by remember { mutableStateOf<PivoSongItem?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
     var isUploading by remember { mutableStateOf(false) }
 
-    // Camera temp file URI
     val tempPhotoUri = remember {
         val file = File(context.cacheDir, "pivo_cam_${System.currentTimeMillis()}.jpg")
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -100,7 +204,6 @@ fun PivoInstagramCreateSheet(
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    // 1. Gallery Picker (Photos & Videos)
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -111,7 +214,6 @@ fun PivoInstagramCreateSheet(
         }
     }
 
-    // 2. Direct Camera Photo Launcher
     val cameraPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
@@ -121,7 +223,6 @@ fun PivoInstagramCreateSheet(
         }
     }
 
-    // 3. Direct Camera Video Recorder Launcher (for Reels & Video Stories)
     val cameraVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CaptureVideo()
     ) { success ->
@@ -157,7 +258,7 @@ fun PivoInstagramCreateSheet(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Mode Switcher: POST | STORY | REEL
+                // POST | STORY | REEL Switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -193,12 +294,11 @@ fun PivoInstagramCreateSheet(
                     }
                 }
 
-                // Gallery + Direct Camera Photo + Direct Camera Video Buttons
+                // Gallery + Camera + Record Video Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Gallery Button
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -221,7 +321,6 @@ fun PivoInstagramCreateSheet(
                         Text("Gallery", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
 
-                    // Direct Camera (Photo)
                     if (selectedMode != 2) {
                         Column(
                             modifier = Modifier
@@ -239,7 +338,6 @@ fun PivoInstagramCreateSheet(
                         }
                     }
 
-                    // Direct Video Camera (for Reels & Story)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -350,19 +448,23 @@ fun PivoInstagramCreateSheet(
                     if (currentUid.isBlank()) return@Button
 
                     isUploading = true
-                    val docId = UUID.randomUUID().toString()
-                    val now = System.currentTimeMillis()
+                    scope.launch {
+                        val docId = UUID.randomUUID().toString()
+                        val now = System.currentTimeMillis()
+                        val videoMs = if (isVideoSelected && uri != null) {
+                            getSelectedVideoDurationMs(context, uri)
+                        } else {
+                            30_000L
+                        }
+                        val targetAudioMs = if (isVideoSelected && videoMs > 30_000L) videoMs else 30_000L
+                        val shouldLoopLongVideo = isVideoSelected && videoMs > 30_000L
 
-                    // Smart Audio Sync Plan (Photo = 30s, Long Video = Auto Extended)
-                    val videoMs = if (isVideoSelected && uri != null) {
-                        PivoSmartAudioSync.getVideoDurationMs(context, uri)
-                    } else 0L
-                    val audioPlan = PivoSmartAudioSync.buildAudioPlan(
-                        mediaType = if (isVideoSelected) PivoMediaType.VIDEO else PivoMediaType.SINGLE_PHOTO,
-                        videoDurationMs = videoMs
-                    )
+                        val mediaDataString = when {
+                            uri == null -> ""
+                            isVideoSelected -> uri.toString()
+                            else -> encodeImageUriToDataUrl(context, uri)
+                        }
 
-                    fun saveToFirestore(downloadUrl: String) {
                         val collectionName = when (selectedMode) {
                             1 -> "pivo_stories"
                             2 -> "pivo_reels"
@@ -374,14 +476,15 @@ fun PivoInstagramCreateSheet(
                             "storyId" to docId,
                             "reelId" to docId,
                             "uid" to currentUid,
+                            "userId" to currentUid,
                             "authorId" to currentUid,
                             "username" to username.ifBlank { "user" },
                             "authorUsername" to username.ifBlank { "user" },
                             "avatarUrl" to avatarUrl,
                             "authorAvatar" to avatarUrl,
-                            "mediaUrl" to downloadUrl,
-                            "videoUrl" to if (isVideoSelected) downloadUrl else "",
-                            "thumbnailUrl" to downloadUrl,
+                            "mediaUrl" to mediaDataString,
+                            "videoUrl" to if (isVideoSelected) mediaDataString else "",
+                            "thumbnailUrl" to mediaDataString,
                             "caption" to caption.trim(),
                             "location" to location.trim(),
                             "isVideo" to isVideoSelected,
@@ -398,8 +501,9 @@ fun PivoInstagramCreateSheet(
                                 "songTitle" to song.title,
                                 "songArtist" to song.artist,
                                 "songAudioUrl" to song.previewAudioUrl,
-                                "audioDurationMs" to audioPlan.targetDurationMs,
-                                "autoExtended" to audioPlan.shouldLoopForLongVideo
+                                "hookStartSec" to song.autoHookStartSec,
+                                "audioDurationMs" to targetAudioMs,
+                                "autoExtended" to shouldLoopLongVideo
                             )
                         }
 
@@ -415,25 +519,6 @@ fun PivoInstagramCreateSheet(
                                 Toast.makeText(context, err.message ?: "Upload failed", Toast.LENGTH_SHORT).show()
                             }
                     }
-
-                    if (uri != null) {
-                        val ext = if (isVideoSelected) "mp4" else "jpg"
-                        val ref = storage.reference.child("pivo_uploads/$currentUid/$docId.$ext")
-                        ref.putFile(uri)
-                            .continueWithTask { task ->
-                                if (!task.isSuccessful) task.exception?.let { throw it }
-                                ref.downloadUrl
-                            }
-                            .addOnSuccessListener { downloadUri ->
-                                saveToFirestore(downloadUri.toString())
-                            }
-                            .addOnFailureListener { err ->
-                                isUploading = false
-                                Toast.makeText(context, err.message ?: "Media upload error", Toast.LENGTH_SHORT).show()
-                            }
-                    } else {
-                        saveToFirestore("")
-                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
             ) {
@@ -447,12 +532,138 @@ fun PivoInstagramCreateSheet(
     )
 
     if (showMusicDialog) {
-        PivoMusicPickerDialog(
+        EmbeddedMusicPickerDialog(
             onDismiss = { showMusicDialog = false },
-            onSongSelected = { song, _ ->
+            onSongSelected = { song ->
                 selectedSong = song
                 showMusicDialog = false
             }
         )
     }
+}
+
+@Composable
+private fun EmbeddedMusicPickerDialog(
+    onDismiss: () -> Unit,
+    onSongSelected: (PivoSongItem) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("Arijit Singh") }
+    var songs by remember { mutableStateOf<List<PivoSongItem>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var activeSong by remember { mutableStateOf<PivoSongItem?>(null) }
+    val mediaPlayer = remember { MediaPlayer() }
+
+    LaunchedEffect(searchQuery) {
+        isLoading = true
+        delay(400L)
+        songs = searchPivoSongs(searchQuery)
+        isLoading = false
+    }
+
+    LaunchedEffect(activeSong) {
+        val song = activeSong ?: return@LaunchedEffect
+        try {
+            mediaPlayer.reset()
+            mediaPlayer.setDataSource(song.previewAudioUrl)
+            mediaPlayer.prepareAsync()
+            mediaPlayer.setOnPreparedListener { it.start() }
+        } catch (_: Exception) {
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CosmicSurface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFFEC4899))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Pivo Music Library", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search songs, artists...", color = TextSecondary, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PivoViolet,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                val current = activeSong
+                if (current != null) {
+                    Button(
+                        onClick = { onSongSelected(current) },
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Attach ${current.title} (30s Hook)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (isLoading) {
+                    Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PivoViolet, modifier = Modifier.size(28.dp))
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(songs, key = { it.id }) { song ->
+                            val isSelected = activeSong?.id == song.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSelected) PivoViolet.copy(alpha = 0.25f) else VoidBlack.copy(alpha = 0.45f))
+                                    .clickable { activeSong = song }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = song.coverUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(song.title, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(song.artist, color = TextSecondary, fontSize = 11.5.sp, maxLines = 1)
+                                }
+                                Text("0:30", color = Color(0xFFD8B4FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
 }
