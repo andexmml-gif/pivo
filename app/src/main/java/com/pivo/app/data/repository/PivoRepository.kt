@@ -60,22 +60,18 @@ class PivoRepository(
             .whereArrayContains("participants", uid)
             .snapshots()
             .map { snapshot ->
-                val resultList = mutableListOf>()
+                val out = mutableListOf>()
                 for (doc in snapshot.documents) {
-                    val item = mutableMapOf<String, Any>()
-                    item["chatId"] = doc.id
-                    val rawData = doc.data
-                    if (rawData != null) {
-                        for (entry in rawData.entries) {
-                            val value = entry.value
-                            if (value != null) {
-                                item[entry.key] = value
-                            }
+                    val row = mutableMapOf<String, Any>()
+                    row["chatId"] = doc.id
+                    doc.data?.forEach { (k, v) ->
+                        if (v != null) {
+                            row[k] = v
                         }
                     }
-                    resultList.add(item)
+                    out.add(row)
                 }
-                resultList
+                out
             }
     }
 
@@ -87,22 +83,18 @@ class PivoRepository(
             .orderBy("timestamp", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot ->
-                val resultList = mutableListOf>()
+                val out = mutableListOf>()
                 for (doc in snapshot.documents) {
-                    val item = mutableMapOf<String, Any>()
-                    item["messageId"] = doc.id
-                    val rawData = doc.data
-                    if (rawData != null) {
-                        for (entry in rawData.entries) {
-                            val value = entry.value
-                            if (value != null) {
-                                item[entry.key] = value
-                            }
+                    val row = mutableMapOf<String, Any>()
+                    row["messageId"] = doc.id
+                    doc.data?.forEach { (k, v) ->
+                        if (v != null) {
+                            row[k] = v
                         }
                     }
-                    resultList.add(item)
+                    out.add(row)
                 }
-                resultList
+                out
             }
     }
 
