@@ -128,6 +128,13 @@ fun AuthScreen(
     var selectedLang by remember { mutableStateOf(indianLanguages[0]) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
+    // App khulte hi saved global language ko load karo (Default: English)
+    LaunchedEffect(Unit) {
+        PivoAppLanguage.init(context)
+        val savedCode = PivoAppLanguage.currentLangCode.value
+        selectedLang = indianLanguages.find { it.code == savedCode } ?: indianLanguages[0]
+    }
+
     var isSignUpMode by remember { mutableStateOf(false) }
     var identifierInput by remember { mutableStateOf("") }
     var fullNameInput by remember { mutableStateOf("") }
@@ -139,11 +146,10 @@ fun AuthScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
 
-    // Live Username Availability State: null = empty, true = available, false = already taken
+    // Live Username Availability Check
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingUsername by remember { mutableStateOf(false) }
 
-    // टाइप करते ही लाइव चेक करेगा कि यूज़रनेम खाली है या पहले से लिया जा चुका है
     LaunchedEffect(usernameInput, isSignUpMode) {
         if (!isSignUpMode) {
             isUsernameAvailable = null
@@ -327,7 +333,6 @@ fun AuthScreen(
             }
     }
 
-    // Hard check: Account create karne se theek pehle Firestore mein username check karna
     fun checkUsernameUniqueAndCreateAccount(
         cleanName: String,
         cleanUser: String,
@@ -352,7 +357,6 @@ fun AuthScreen(
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
-                    // Double-check normal "username" field for older accounts
                     firestore.collection("pivo_users")
                         .whereEqualTo("username", cleanUser)
                         .limit(1)
@@ -367,7 +371,6 @@ fun AuthScreen(
                                     Toast.LENGTH_LONG
                                 ).show()
                             } else {
-                                // Username 100% unique hai — ab Firebase Auth mein account banao
                                 auth.createUserWithEmailAndPassword(authEmail, cleanPass)
                                     .addOnSuccessListener { authRes ->
                                         val uid = authRes.user?.uid.orEmpty()
@@ -476,7 +479,7 @@ fun AuthScreen(
         ) {
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 1. Peeche se aate hue ek jagah tikne wala Glowing "P" App Icon
+            // 1. Glowing "P" App Icon with Spring Entrance Animation
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.graphicsLayer {
@@ -607,7 +610,6 @@ fun AuthScreen(
                         OutlinedTextField(
                             value = usernameInput,
                             onValueChange = { raw ->
-                                // Spaces hata kar clean lowercase username allow karna
                                 usernameInput = raw.replace(" ", "")
                             },
                             placeholder = { Text("Username (e.g. rahul)", color = TextSecondary, fontSize = 13.5.sp) },
@@ -1142,7 +1144,7 @@ fun AuthScreen(
                 )
             }
 
-            // 9. Indian Languages Selector Button
+            // 9. Indian Languages Selector Button (Syncs across entire app via PivoAppLanguage)
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -1215,6 +1217,7 @@ fun AuthScreen(
                                     )
                                     .clickable {
                                         selectedLang = lang
+                                        PivoAppLanguage.setLanguage(context, lang.code)
                                         showLanguageDialog = false
                                         Toast.makeText(
                                             context,
