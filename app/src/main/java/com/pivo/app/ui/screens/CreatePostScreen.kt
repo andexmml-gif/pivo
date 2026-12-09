@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
@@ -50,7 +54,10 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.util.Locale
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 fun CreatePostView(
@@ -70,6 +77,10 @@ fun CreatePostScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+
+    val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
+    val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
     var selectedType by remember { mutableStateOf("Post") }
     var captionInput by remember { mutableStateOf("") }
@@ -229,23 +240,60 @@ fun CreatePostScreen(
                                 ).show()
                                 return@Button
                             }
+                            if (currentUid.isBlank()) {
+                                Toast.makeText(context, "Please sign in first", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+
                             isPublishing = true
                             scope.launch {
                                 try {
+                                    val db = FirebaseFirestore.getInstance()
+                                    val now = System.currentTimeMillis()
+                                    val uname = currentUser?.username?.ifBlank { "राहुल" } ?: "राहुल"
+
+                                    if (selectedType == "Story") {
+                                        val storyData = hashMapOf(
+                                            "userId" to currentUid,
+                                            "uid" to currentUid,
+                                            "username" to uname,
+                                            "caption" to cleanCaption,
+                                            "mediaUrl" to cleanMedia,
+                                            "timestamp" to now
+                                        )
+                                        db.collection("pivo_stories").add(storyData).await()
+                                    } else {
+                                        val postData = hashMapOf(
+                                            "userId" to currentUid,
+                                            "uid" to currentUid,
+                                            "username" to uname,
+                                            "type" to selectedType.lowercase(Locale.ROOT),
+                                            "caption" to cleanCaption,
+                                            "mediaUrl" to cleanMedia,
+                                            "videoUrl" to if (selectedType == "Reel") cleanMedia else "",
+                                            "likes" to emptyList<String>(),
+                                            "likesCount" to 0L,
+                                            "comments" to emptyList>(),
+                                            "isVerified" to (currentUser?.isVerified == true),
+                                            "timestamp" to now
+                                        )
+                                        db.collection("pivo_posts").add(postData).await()
+                                    }
+
                                     isPublishing = false
                                     captionInput = ""
                                     mediaUrlInput = ""
                                     Toast.makeText(
                                         context,
-                                        "$selectedType ready for feed!",
+                                        "$selectedType published live!",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     onPostCreated()
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
                                     isPublishing = false
                                     Toast.makeText(
                                         context,
-                                        "Could not publish $selectedType",
+                                        e.message ?: "Could not publish $selectedType",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
