@@ -85,7 +85,9 @@ import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private data class IndianLanguageOption(
     val code: String,
@@ -104,7 +106,6 @@ fun AuthScreen(
     val auth = remember { FirebaseAuth.getInstance() }
     val firestore = remember { FirebaseFirestore.getInstance() }
 
-    // Default English pehle number par, baaki sabhi main Indian languages
     val indianLanguages = remember {
         listOf(
             IndianLanguageOption("en", "English", "English"),
@@ -127,7 +128,6 @@ fun AuthScreen(
     var selectedLang by remember { mutableStateOf(indianLanguages[0]) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
-    // Login & Instagram-Style Sign-Up States
     var isSignUpMode by remember { mutableStateOf(false) }
     var identifierInput by remember { mutableStateOf("") }
     var fullNameInput by remember { mutableStateOf("") }
@@ -139,7 +139,47 @@ fun AuthScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
 
-    // Selected language ke hisaab se dynamic labels
+    // Live Username Availability State: null = empty, true = available, false = already taken
+    var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var isCheckingUsername by remember { mutableStateOf(false) }
+
+    // टाइप करते ही लाइव चेक करेगा कि यूज़रनेम खाली है या पहले से लिया जा चुका है
+    LaunchedEffect(usernameInput, isSignUpMode) {
+        if (!isSignUpMode) {
+            isUsernameAvailable = null
+            return@LaunchedEffect
+        }
+        val cleanLower = usernameInput.trim().removePrefix("@").lowercase(Locale.ROOT)
+        if (cleanLower.length < 3) {
+            isUsernameAvailable = null
+            isCheckingUsername = false
+            return@LaunchedEffect
+        }
+        isCheckingUsername = true
+        delay(450L)
+        try {
+            val snap1 = firestore.collection("pivo_users")
+                .whereEqualTo("usernameLower", cleanLower)
+                .limit(1)
+                .get()
+                .await()
+            if (!snap1.isEmpty) {
+                isUsernameAvailable = false
+            } else {
+                val snap2 = firestore.collection("pivo_users")
+                    .whereEqualTo("username", cleanLower)
+                    .limit(1)
+                    .get()
+                    .await()
+                isUsernameAvailable = snap2.isEmpty
+            }
+        } catch (_: Exception) {
+            isUsernameAvailable = null
+        } finally {
+            isCheckingUsername = false
+        }
+    }
+
     val welcomeTitle = when (selectedLang.code) {
         "hi" -> if (isSignUpMode) "नया अकाउंट बनाएं" else "वापसी पर स्वागत है"
         "bn" -> if (isSignUpMode) "অ্যাকাউন্ট তৈরি করুন" else "আবার স্বাগতম"
@@ -165,7 +205,6 @@ fun AuthScreen(
         else -> if (isSignUpMode) "Sign up" else "Log in"
     }
 
-    // Peeche se aate hue ek jagah tikne wala Logo Entrance Animation
     val logoEntranceScale = remember { Animatable(0.18f) }
     val logoEntranceAlpha = remember { Animatable(0f) }
     val titleOffsetY = remember { Animatable(28f) }
@@ -288,12 +327,104 @@ fun AuthScreen(
             }
     }
 
+    // Hard check: Account create karne se theek pehle Firestore mein username check karna
+    fun checkUsernameUniqueAndCreateAccount(
+        cleanName: String,
+        cleanUser: String,
+        cleanUserLower: String,
+        authEmail: String,
+        rawPhone: String,
+        cleanDob: String,
+        cleanPass: String
+    ) {
+        isSubmitting = true
+        firestore.collection("pivo_users")
+            .whereEqualTo("usernameLower", cleanUserLower)
+            .limit(1)
+            .get()
+            .addOnSuccessListener { snap ->
+                if (!snap.isEmpty) {
+                    isSubmitting = false
+                    isUsernameAvailable = false
+                    Toast.makeText(
+                        context,
+                        "@$cleanUser pehle se kisi aur ne le rakha hai! Doosra username chuno",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    // Double-check normal "username" field for older accounts
+                    firestore.collection("pivo_users")
+                        .whereEqualTo("username", cleanUser)
+                        .limit(1)
+                        .get()
+                        .addOnSuccessListener { snap2 ->
+                            if (!snap2.isEmpty) {
+                                isSubmitting = false
+                                isUsernameAvailable = false
+                                Toast.makeText(
+                                    context,
+                                    "@$cleanUser pehle se kisi aur ne le rakha hai! Doosra username chuno",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                // Username 100% unique hai — ab Firebase Auth mein account banao
+                                auth.createUserWithEmailAndPassword(authEmail, cleanPass)
+                                    .addOnSuccessListener { authRes ->
+                                        val uid = authRes.user?.uid.orEmpty()
+                                        if (uid.isNotBlank()) {
+                                            val userMap = hashMapOf(
+                                                "uid" to uid,
+                                                "fullName" to cleanName,
+                                                "username" to cleanUser,
+                                                "usernameLower" to cleanUserLower,
+                                                "email" to authEmail,
+                                                "phone" to rawPhone,
+                                                "dob" to cleanDob,
+                                                "gender" to genderInput,
+                                                "bio" to "",
+                                                "website" to "",
+                                                "avatarUrl" to "",
+                                                "coins" to 100L,
+                                                "followersList" to emptyList<String>(),
+                                                "followingList" to emptyList<String>(),
+                                                "isVerified" to false,
+                                                "isPrivate" to false,
+                                                "language" to selectedLang.code,
+                                                "createdAt" to System.currentTimeMillis()
+                                            )
+                                            firestore.collection("pivo_users").document(uid).set(userMap)
+                                        }
+                                        isSubmitting = false
+                                        Toast.makeText(
+                                            context,
+                                            "Welcome to Pivo, @$cleanUser! +100 Coins",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onAuthenticated()
+                                    }
+                                    .addOnFailureListener { err ->
+                                        isSubmitting = false
+                                        Toast.makeText(context, err.message ?: "Sign up failed", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        }
+                        .addOnFailureListener { err ->
+                            isSubmitting = false
+                            Toast.makeText(context, err.message ?: "Verification error", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+            .addOnFailureListener { err ->
+                isSubmitting = false
+                Toast.makeText(context, err.message ?: "Network error", Toast.LENGTH_SHORT).show()
+            }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // Cosmic Nebula Pink & Purple Smoke Glow Background
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -472,25 +603,70 @@ fun AuthScreen(
                         )
                     )
 
-                    OutlinedTextField(
-                        value = usernameInput,
-                        onValueChange = { usernameInput = it },
-                        placeholder = { Text("Username (e.g. rahul)", color = TextSecondary, fontSize = 13.5.sp) },
-                        leadingIcon = {
-                            Text("@", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = inputBg,
-                            unfocusedContainerColor = inputBg,
-                            focusedBorderColor = pinkMagenta,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(
+                            value = usernameInput,
+                            onValueChange = { raw ->
+                                // Spaces hata kar clean lowercase username allow karna
+                                usernameInput = raw.replace(" ", "")
+                            },
+                            placeholder = { Text("Username (e.g. rahul)", color = TextSecondary, fontSize = 13.5.sp) },
+                            leadingIcon = {
+                                Text("@", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            },
+                            trailingIcon = {
+                                when (isUsernameAvailable) {
+                                    true -> Icon(Icons.Default.Check, contentDescription = "Available", tint = Color(0xFF22C55E), modifier = Modifier.size(18.dp))
+                                    false -> Icon(Icons.Default.Close, contentDescription = "Taken", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                                    null -> {}
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = inputBg,
+                                unfocusedContainerColor = inputBg,
+                                focusedBorderColor = when (isUsernameAvailable) {
+                                    true -> Color(0xFF22C55E)
+                                    false -> Color(0xFFEF4444)
+                                    null -> pinkMagenta
+                                },
+                                unfocusedBorderColor = when (isUsernameAvailable) {
+                                    true -> Color(0xFF22C55E).copy(alpha = 0.6f)
+                                    false -> Color(0xFFEF4444).copy(alpha = 0.6f)
+                                    null -> Color.White.copy(alpha = 0.14f)
+                                },
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
                         )
-                    )
+
+                        if (isCheckingUsername) {
+                            Text(
+                                text = "Checking username...",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        } else if (isUsernameAvailable == false) {
+                            Text(
+                                text = "Ye username pehle se kisi aur ka hai, doosra try karo",
+                                color = Color(0xFFEF4444),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        } else if (isUsernameAvailable == true) {
+                            Text(
+                                text = "Username available hai!",
+                                color = Color(0xFF22C55E),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                    }
 
                     OutlinedTextField(
                         value = contactInput,
@@ -697,11 +873,22 @@ fun AuthScreen(
                             if (isSignUpMode) {
                                 val cleanName = fullNameInput.trim()
                                 val cleanUser = usernameInput.trim().removePrefix("@")
+                                val cleanUserLower = cleanUser.lowercase(Locale.ROOT)
                                 val cleanContact = contactInput.trim().lowercase(Locale.ROOT)
                                 val cleanDob = dobInput.trim()
 
                                 if (cleanName.isEmpty() || cleanUser.isEmpty() || cleanContact.isEmpty() || cleanDob.isEmpty()) {
                                     Toast.makeText(context, "Saari details (Name, Username, Contact, DOB) bharo", Toast.LENGTH_SHORT).show()
+                                    return@clickable
+                                }
+
+                                if (cleanUserLower.length < 3) {
+                                    Toast.makeText(context, "Username kam se kam 3 letters ka rakho", Toast.LENGTH_SHORT).show()
+                                    return@clickable
+                                }
+
+                                if (isUsernameAvailable == false) {
+                                    Toast.makeText(context, "Ye username pehle se liya ja chuka hai!", Toast.LENGTH_SHORT).show()
                                     return@clickable
                                 }
 
@@ -716,41 +903,17 @@ fun AuthScreen(
                                     "$digits@pivo.app"
                                 }
 
-                                isSubmitting = true
-                                auth.createUserWithEmailAndPassword(authEmail, cleanPass)
-                                    .addOnSuccessListener { authRes ->
-                                        val uid = authRes.user?.uid.orEmpty()
-                                        if (uid.isNotBlank()) {
-                                            val userMap = hashMapOf(
-                                                "uid" to uid,
-                                                "fullName" to cleanName,
-                                                "username" to cleanUser,
-                                                "usernameLower" to cleanUser.lowercase(Locale.ROOT),
-                                                "email" to authEmail,
-                                                "phone" to if (!cleanContact.contains("@")) cleanContact else "",
-                                                "dob" to cleanDob,
-                                                "gender" to genderInput,
-                                                "bio" to "",
-                                                "website" to "",
-                                                "avatarUrl" to "",
-                                                "coins" to 100L,
-                                                "followersList" to emptyList<String>(),
-                                                "followingList" to emptyList<String>(),
-                                                "isVerified" to false,
-                                                "isPrivate" to false,
-                                                "language" to selectedLang.code,
-                                                "createdAt" to System.currentTimeMillis()
-                                            )
-                                            firestore.collection("pivo_users").document(uid).set(userMap)
-                                        }
-                                        isSubmitting = false
-                                        Toast.makeText(context, "Welcome to Pivo, @$cleanUser! +100 Coins", Toast.LENGTH_SHORT).show()
-                                        onAuthenticated()
-                                    }
-                                    .addOnFailureListener { err ->
-                                        isSubmitting = false
-                                        Toast.makeText(context, err.message ?: "Sign up failed", Toast.LENGTH_SHORT).show()
-                                    }
+                                val rawPhone = if (!cleanContact.contains("@")) cleanContact else ""
+
+                                checkUsernameUniqueAndCreateAccount(
+                                    cleanName = cleanName,
+                                    cleanUser = cleanUser,
+                                    cleanUserLower = cleanUserLower,
+                                    authEmail = authEmail,
+                                    rawPhone = rawPhone,
+                                    cleanDob = cleanDob,
+                                    cleanPass = cleanPass
+                                )
                             } else {
                                 val rawIdentifier = identifierInput.trim()
                                 if (rawIdentifier.isEmpty()) {
@@ -979,7 +1142,7 @@ fun AuthScreen(
                 )
             }
 
-            // 9. Indian Languages Selector Button (Default: English)
+            // 9. Indian Languages Selector Button
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
