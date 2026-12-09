@@ -156,6 +156,10 @@ private data class SelectedPostMenuData(
     val isFollowingAuthor: Boolean
 )
 
+private fun isSupportedMediaUrl(url: String): Boolean {
+    return url.startsWith("http") || url.startsWith("data:image")
+}
+
 @Composable
 fun HomeFeedScreen(
     repository: PivoRepository,
@@ -195,7 +199,7 @@ fun HomeFeedScreen(
                 realReelsList = snap?.documents?.mapNotNull { d ->
                     val thumb = d.getString("thumbnailUrl")
                         ?: d.getString("videoUrl").orEmpty()
-                    if (!thumb.startsWith("http")) return@mapNotNull null
+                    if (!isSupportedMediaUrl(thumb)) return@mapNotNull null
                     RealReelPreviewItem(
                         id = d.id,
                         thumbnailUrl = thumb,
@@ -339,10 +343,8 @@ fun HomeFeedScreen(
                     onHorizontalDrag = { _, dragAmount -> totalDragX += dragAmount },
                     onDragEnd = {
                         if (totalDragX > 140f) {
-                            // Swipe Right -> Open Story/Reel Camera
                             onOpenCreateStory()
                         } else if (totalDragX < -140f) {
-                            // Swipe Left -> Open Messages/Chats
                             onOpenMessages()
                         }
                         totalDragX = 0f
@@ -499,7 +501,7 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 2. STORIES BAR (Pink border ONLY when story is actually active!)
+            // 2. STORIES BAR
             item {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -536,7 +538,6 @@ fun HomeFeedScreen(
                                                     shape = CircleShape
                                                 )
                                             } else {
-                                                // No active story -> Subtle neutral border, NO pink glow ring
                                                 Modifier.border(
                                                     width = 1.dp,
                                                     color = Color.White.copy(alpha = 0.16f),
@@ -550,7 +551,7 @@ fun HomeFeedScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val myAvatar = currentUser?.avatarUrl.orEmpty()
-                                    if (myAvatar.startsWith("http")) {
+                                    if (isSupportedMediaUrl(myAvatar)) {
                                         SubcomposeAsyncImage(
                                             model = myAvatar,
                                             contentDescription = yourStoryLabel,
@@ -645,7 +646,7 @@ fun HomeFeedScreen(
                                     .background(Color(0xFF272235)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (avatar.startsWith("http")) {
+                                if (isSupportedMediaUrl(avatar)) {
                                     SubcomposeAsyncImage(
                                         model = avatar,
                                         contentDescription = uname,
@@ -865,7 +866,7 @@ fun HomeFeedScreen(
                                         .background(PivoViolet.copy(alpha = 0.25f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (authorAvatar.startsWith("http")) {
+                                    if (isSupportedMediaUrl(authorAvatar)) {
                                         SubcomposeAsyncImage(
                                             model = authorAvatar,
                                             contentDescription = authorUsername,
@@ -941,7 +942,7 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        if (mediaUrl.startsWith("http")) {
+                        if (isSupportedMediaUrl(mediaUrl)) {
                             SubcomposeAsyncImage(
                                 model = mediaUrl,
                                 contentDescription = caption,
