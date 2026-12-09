@@ -253,7 +253,7 @@ fun CreatePostScreen(
                                     val uname = currentUser?.username?.ifBlank { "राहुल" } ?: "राहुल"
 
                                     if (selectedType == "Story") {
-                                        val storyData = hashMapOf(
+                                        val storyData = hashMapOf<String, Any>(
                                             "userId" to currentUid,
                                             "uid" to currentUid,
                                             "username" to uname,
@@ -263,7 +263,9 @@ fun CreatePostScreen(
                                         )
                                         db.collection("pivo_stories").add(storyData).await()
                                     } else {
-                                        val postData = hashMapOf(
+                                        val emptyComments: List<Any> = emptyList()
+                                        val emptyLikes: List<String> = emptyList()
+                                        val postData = hashMapOf<String, Any>(
                                             "userId" to currentUid,
                                             "uid" to currentUid,
                                             "username" to uname,
@@ -271,9 +273,9 @@ fun CreatePostScreen(
                                             "caption" to cleanCaption,
                                             "mediaUrl" to cleanMedia,
                                             "videoUrl" to if (selectedType == "Reel") cleanMedia else "",
-                                            "likes" to emptyList<String>(),
+                                            "likes" to emptyLikes,
                                             "likesCount" to 0L,
-                                            "comments" to emptyList>(),
+                                            "comments" to emptyComments,
                                             "isVerified" to (currentUser?.isVerified == true),
                                             "timestamp" to now
                                         )
