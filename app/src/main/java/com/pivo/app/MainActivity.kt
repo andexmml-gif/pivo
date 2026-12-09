@@ -21,17 +21,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.google.firebase.auth.FirebaseAuth
+import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.ui.components.PivoInstagramCreateSheet
 import com.pivo.app.ui.screens.AuthScreen
 import com.pivo.app.ui.screens.ChatScreen
-import com.pivo.app.ui.screens.CreatePostScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.MessageScreen
@@ -45,6 +48,7 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import kotlinx.coroutines.flow.catch
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
@@ -71,14 +75,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PivoRootApp(repository: PivoRepository) {
     val auth = remember { FirebaseAuth.getInstance() }
-    // अगर पहले से लॉगिन है तो सीधा Home खुलेगा, Auth स्क्रीन नहीं दिखेगी
     var showAuth by remember { mutableStateOf(auth.currentUser == null) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
-    // Firebase Auth स्टेट को लाइव ट्रैक करने के लिए
+    // Instagram-style Create Sheet State (0 = POST, 1 = STORY, 2 = REEL)
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var createInitialMode by remember { mutableIntStateOf(0) }
+
+    val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
+    val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
+
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             showAuth = firebaseAuth.currentUser == null
@@ -135,7 +144,15 @@ private fun PivoRootApp(repository: PivoRepository) {
                     val selected: Boolean = currentTab == tab
                     NavigationBarItem(
                         selected = selected,
-                        onClick = { currentTab = tab },
+                        onClick = {
+                            if (tab == MainTab.CREATE) {
+                                // Create (+) दबाने पर Instagram-style Post/Story/Reel शीट खुलेगी
+                                createInitialMode = 0
+                                showCreateSheet = true
+                            } else {
+                                currentTab = tab
+                            }
+                        },
                         icon = {
                             Icon(
                                 imageVector = tab.icon,
@@ -167,7 +184,12 @@ private fun PivoRootApp(repository: PivoRepository) {
                 MainTab.HOME -> HomeFeedScreen(
                     repository = repository,
                     onOpenReels = { currentTab = MainTab.REELS },
-                    onOpenMessages = { currentTab = MainTab.CHATS }
+                    onOpenMessages = { currentTab = MainTab.CHATS },
+                    onOpenCreateStory = {
+                        // Your story या Swipe Right से सीधे Story Mode में कैमरा/गैलरी खुलेगी
+                        createInitialMode = 1
+                        showCreateSheet = true
+                    }
                 )
 
                 MainTab.EXPLORE -> ExploreSearchScreen(
@@ -175,9 +197,14 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenUserProfile = { _ -> currentTab = MainTab.PROFILE }
                 )
 
-                MainTab.CREATE -> CreatePostScreen(
+                MainTab.CREATE -> HomeFeedScreen(
                     repository = repository,
-                    onPostCreated = { currentTab = MainTab.HOME }
+                    onOpenReels = { currentTab = MainTab.REELS },
+                    onOpenMessages = { currentTab = MainTab.CHATS },
+                    onOpenCreateStory = {
+                        createInitialMode = 1
+                        showCreateSheet = true
+                    }
                 )
 
                 MainTab.REELS -> ReelsScreen(
@@ -196,6 +223,19 @@ private fun PivoRootApp(repository: PivoRepository) {
                 MainTab.PROFILE -> ProfileScreen(
                     repository = repository,
                     onOpenSettings = { showSpinAndSettings = true }
+                )
+            }
+
+            // Instagram-Style Create Dialog (Gallery + Direct Camera + Post/Story/Reel + 30s Music)
+            if (showCreateSheet) {
+                PivoInstagramCreateSheet(
+                    initialMode = createInitialMode,
+                    username = currentUser?.username.orEmpty(),
+                    avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                    onDismiss = {
+                        showCreateSheet = false
+                        currentTab = MainTab.HOME
+                    }
                 )
             }
         }
