@@ -3,6 +3,7 @@ package com.pivo.app.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,6 +62,7 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.util.ArrayList
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -72,13 +77,18 @@ fun ProfileScreen(
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val user: PivoUser? by userFlow.collectAsState(initial = null)
 
+    val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
+    val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
+
     var isEditing by remember { mutableStateOf(false) }
     var fullNameInput by remember { mutableStateOf("") }
     var bioInput by remember { mutableStateOf("") }
     var websiteInput by remember { mutableStateOf("") }
-    var verificationNote by remember { mutableStateOf("") }
-    var verificationRequested by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+
+    // Followers / Following लिस्ट दिखाने के लिए स्टेट
+    var activeListTitle by remember { mutableStateOf<String?>(null) }
+    var activeUidList by remember { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(user) {
         if (!isEditing) {
@@ -88,9 +98,9 @@ fun ProfileScreen(
         }
     }
 
-    val followersCount: Int = user?.followersList?.filter { id: String -> id.isNotBlank() }?.size ?: 0
-    val followingCount: Int = user?.followingList?.filter { id: String -> id.isNotBlank() }?.size ?: 0
-    val hasBio: Boolean = user?.bio?.trim()?.isEmpty() != false
+    val followersIds: List<String> = user?.followersList?.filter { it.isNotBlank() } ?: emptyList()
+    val followingIds: List<String> = user?.followingList?.filter { it.isNotBlank() } ?: emptyList()
+    val bioText: String = user?.bio?.trim().orEmpty()
 
     Box(
         modifier = Modifier
@@ -110,7 +120,7 @@ fun ProfileScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = user?.username?.ifBlank { "pivo_user" } ?: "pivo_user",
+                            text = user?.username?.ifBlank { "राहुल" } ?: "राहुल",
                             color = TextPrimary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -171,16 +181,34 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            StatBlock(label = "Followers", value = "$followersCount")
-                            StatBlock(label = "Following", value = "$followingCount")
-                            StatBlock(label = "Coins", value = "${user?.coins ?: 0L}")
+                            StatBlock(
+                                label = "Followers",
+                                value = "${followersIds.size}",
+                                onClick = {
+                                    activeListTitle = "Followers (${followersIds.size})"
+                                    activeUidList = followersIds
+                                }
+                            )
+                            StatBlock(
+                                label = "Following",
+                                value = "${followingIds.size}",
+                                onClick = {
+                                    activeListTitle = "Following (${followingIds.size})"
+                                    activeUidList = followingIds
+                                }
+                            )
+                            StatBlock(
+                                label = "Coins",
+                                value = "${user?.coins ?: 0L}",
+                                onClick = onOpenSettings
+                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = user?.fullName?.ifBlank { "PIVO Creator" } ?: "PIVO Creator",
+                        text = user?.fullName?.ifBlank { "राहुल" } ?: "राहुल",
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
@@ -189,7 +217,7 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = if (hasBio) "No bio added yet." else user?.bio.orEmpty(),
+                        text = if (bioText.isEmpty()) "No bio added yet." else bioText,
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -345,91 +373,130 @@ fun ProfileScreen(
                     }
                 }
             }
+        }
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.VerifiedUser,
-                            contentDescription = "Verification",
-                            tint = PivoViolet,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Creator Verification",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
-                    }
+        // दोस्तों की असली प्रोफ़ाइल लिस्ट दिखाने वाला Dialog
+        if (activeListTitle != null) {
+            val matchedUsers = activeUidList.map { targetId ->
+                allUsers.find { it.uid == targetId } ?: PivoUser(
+                    uid = targetId,
+                    username = targetId.take(8),
+                    fullName = "PIVO User"
+                )
+            }
 
-                    Text(
-                        text = if (user?.isVerified == true) {
-                            "Your account is verified."
-                        } else if (verificationRequested) {
-                            "Verification request noted locally."
-                        } else {
-                            "Submit details to request profile verification."
-                        },
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-
-                    OutlinedTextField(
-                        value = verificationNote,
-                        onValueChange = { verificationNote = it },
-                        label = { Text("Channel / Social Proof Link", color = TextSecondary) },
-                        singleLine = true,
+            AlertDialog(
+                onDismissRequest = { activeListTitle = null },
+                containerColor = CosmicSurface,
+                title = {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-
-                    Button(
-                        onClick = {
-                            val note = verificationNote.trim()
-                            if (note.isEmpty()) {
-                                Toast.makeText(context, "Enter proof link first", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
-                            verificationRequested = true
-                            verificationNote = ""
-                            Toast.makeText(context, "Verification note saved", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Submit Verification Request",
-                            color = Color.White,
+                            text = activeListTitle.orEmpty(),
+                            color = TextPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 18.sp
                         )
+                        IconButton(onClick = { activeListTitle = null }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+                },
+                text = {
+                    if (matchedUsers.isEmpty()) {
+                        Text(
+                            text = "No users found.",
+                            color = TextSecondary,
+                            fontSize = 14.sp
+                        )
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.height(260.dp)
+                        ) {
+                            items(matchedUsers) { friend ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(VoidBlack.copy(alpha = 0.6f))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(PivoViolet.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = friend.fullName.ifBlank { friend.username },
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                            if (friend.isVerified) {
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = "Verified",
+                                                    tint = PivoViolet,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "@${friend.username.ifBlank { friend.uid.take(8) }}",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeListTitle = null }) {
+                        Text("Close", color = PivoViolet, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun StatBlock(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun StatBlock(
+    label: String,
+    value: String,
+    onClick: () -> Unit = {}
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
         Text(
             text = value,
             color = TextPrimary,
