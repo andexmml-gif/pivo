@@ -1,17 +1,15 @@
 package com.pivo.app.ui.screens
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,18 +25,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -46,48 +53,44 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.pivo.app.data.remote.CloudinaryUploader
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.ElectricBlue
 import com.pivo.app.ui.theme.GoldCoin
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.util.Locale
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private data class TaglineStyle(
-    val text: String,
-    val fontFamily: FontFamily,
-    val fontStyle: FontStyle,
-    val accentColor: Color
+private data class IndianLanguageOption(
+    val code: String,
+    val englishName: String,
+    val nativeName: String
 )
 
 @Composable
@@ -100,93 +103,124 @@ fun AuthScreen(
 
     val auth = remember { FirebaseAuth.getInstance() }
     val firestore = remember { FirebaseFirestore.getInstance() }
-    val uploader = remember { CloudinaryUploader() }
 
-    var isSignUpMode by remember { mutableStateOf(false) }
-    var fullNameInput by remember { mutableStateOf("") }
-    var usernameInput by remember { mutableStateOf("") }
-    var identifierInput by remember { mutableStateOf("") }
-    var signUpEmailInput by remember { mutableStateOf("") }
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var avatarUrlInput by remember { mutableStateOf("") }
-    var isSubmitting by remember { mutableStateOf(false) }
-
-    val taglines = remember {
+    // India ki saari main languages
+    val indianLanguages = remember {
         listOf(
-            TaglineStyle(
-                text = "Create. Connect. Earn Cosmic Rewards.",
-                fontFamily = FontFamily.SansSerif,
-                fontStyle = FontStyle.Normal,
-                accentColor = PivoViolet
-            ),
-            TaglineStyle(
-                text = "Apni Duniya, Apna Style — PIVO",
-                fontFamily = FontFamily.Cursive,
-                fontStyle = FontStyle.Italic,
-                accentColor = ElectricBlue
-            ),
-            TaglineStyle(
-                text = "REELS • CHATS • DAILY SPIN COINS",
-                fontFamily = FontFamily.Monospace,
-                fontStyle = FontStyle.Normal,
-                accentColor = GoldCoin
-            ),
-            TaglineStyle(
-                text = "India's Next-Gen Social Universe",
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
-                accentColor = Color(0xFFC084FC)
-            )
+            IndianLanguageOption("hi", "Hindi", "हिन्दी"),
+            IndianLanguageOption("en", "English", "English"),
+            IndianLanguageOption("hinglish", "Hinglish", "Hinglish"),
+            IndianLanguageOption("bn", "Bengali", "বাংলা"),
+            IndianLanguageOption("mr", "Marathi", "मराठी"),
+            IndianLanguageOption("te", "Telugu", "తెలుగు"),
+            IndianLanguageOption("ta", "Tamil", "தமிழ்"),
+            IndianLanguageOption("gu", "Gujarati", "ગુજરાતી"),
+            IndianLanguageOption("ur", "Urdu", "اردو"),
+            IndianLanguageOption("kn", "Kannada", "ಕನ್ನಡ"),
+            IndianLanguageOption("or", "Odia", "ଓଡ଼ିଆ"),
+            IndianLanguageOption("ml", "Malayalam", "മലയാളം"),
+            IndianLanguageOption("pa", "Punjabi", "ਪੰਜਾਬੀ"),
+            IndianLanguageOption("as", "Assamese", "অসমীয়া")
         )
     }
 
-    var taglineIndex by remember { mutableIntStateOf(0) }
+    var selectedLang by remember { mutableStateOf(indianLanguages[0]) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+
+    // Login & Instagram-Style Sign-Up States
+    var isSignUpMode by remember { mutableStateOf(false) }
+    var identifierInput by remember { mutableStateOf("") }
+    var fullNameInput by remember { mutableStateOf("") }
+    var usernameInput by remember { mutableStateOf("") }
+    var contactInput by remember { mutableStateOf("") }
+    var dobInput by remember { mutableStateOf("") }
+    var genderInput by remember { mutableStateOf("Male") }
+    var passwordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    // Selected language ke hisaab se dynamic labels
+    val welcomeTitle = when (selectedLang.code) {
+        "hi" -> if (isSignUpMode) "नया अकाउंट बनाएं" else "वापसी पर स्वागत है"
+        "bn" -> if (isSignUpMode) "অ্যাকাউন্ট তৈরি করুন" else "আবার স্বাগতম"
+        "mr" -> if (isSignUpMode) "नवीन खाते तयार करा" else "पुन्हा स्वागत आहे"
+        "te" -> if (isSignUpMode) "ఖాతా సృష్టించండి" else "తిరిగి స్వాగతం"
+        "ta" -> if (isSignUpMode) "கணக்கை உருவாக்கவும்" else "மீண்டும் வரவேற்கிறோம்"
+        "gu" -> if (isSignUpMode) "નવું એકાઉન્ટ બનાવો" else "ફરીથી સ્વાગત છે"
+        "pa" -> if (isSignUpMode) "ਨਵਾਂ ਖਾਤਾ ਬਣਾਓ" else "ਜੀ ਆਇਆਂ ਨੂੰ"
+        else -> if (isSignUpMode) "Create account" else "Welcome back"
+    }
+
+    val welcomeSubtitle = when (selectedLang.code) {
+        "hi" -> if (isSignUpMode) "रील्स, पोस्ट और Pivo Coins कमाने के लिए जुड़ें" else "Pivo पर जारी रखने के लिए लॉग इन करें"
+        else -> if (isSignUpMode) "Sign up to see photos, reels & earn Pivo Coins" else "Log in to continue to Pivo"
+    }
+
+    val loginButtonLabel = when (selectedLang.code) {
+        "hi" -> if (isSignUpMode) "साइन अप करें" else "लॉग इन करें"
+        "bn" -> if (isSignUpMode) "সাইন আপ" else "লগ ইন"
+        "mr" -> if (isSignUpMode) "साइन अप करा" else "लॉग इन करा"
+        "gu" -> if (isSignUpMode) "સાઇન અપ" else "લૉગ ઇન"
+        "pa" -> if (isSignUpMode) "ਸਾਈਨ ਅੱਪ" else "ਲੌਗ ਇਨ"
+        else -> if (isSignUpMode) "Sign up" else "Log in"
+    }
+
+    // Peeche se aate hue ek jagah tikne wala Logo Entrance Animation
+    val logoEntranceScale = remember { Animatable(0.18f) }
+    val logoEntranceAlpha = remember { Animatable(0f) }
+    val titleOffsetY = remember { Animatable(28f) }
+    val titleAlpha = remember { Animatable(0f) }
+
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(2800L)
-            taglineIndex = (taglineIndex + 1) % taglines.size
+        launch {
+            logoEntranceAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            logoEntranceScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessLow
+                )
+            )
+        }
+        launch {
+            titleAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 650, delayMillis = 200)
+            )
+        }
+        launch {
+            titleOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 650,
+                    delayMillis = 200,
+                    easing = FastOutSlowInEasing
+                )
+            )
         }
     }
 
-    // Heavy Cosmic Logo Animation (Outer Ring + Inner Reverse Ring + Aura Pulse)
-    val infiniteTransition = rememberInfiniteTransition(label = "pivo_heavy_anim")
-    val outerAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
+    val infiniteTransition = rememberInfiniteTransition(label = "pivo_logo_ambient")
+    val ambientGlow by infiniteTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "outer_angle"
-    )
-    val innerAngle by infiniteTransition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "inner_angle"
-    )
-    val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "aura_pulse"
+        label = "ambient_glow"
     )
-    val coreScale by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "core_scale"
-    )
+
+    val pinkMagenta = Color(0xFFEC4899)
+    val neonPurple = Color(0xFF8B5CF6)
+    val glassBg = Color(0xFF171126).copy(alpha = 0.72f)
+    val glassBorder = Color(0xFFA855F7).copy(alpha = 0.35f)
+    val inputBg = Color(0xFF100C1D).copy(alpha = 0.85f)
 
     fun resolveEmailFromIdentifier(
         rawInput: String,
@@ -195,7 +229,7 @@ fun AuthScreen(
     ) {
         val cleaned = rawInput.trim().removePrefix("@").lowercase(Locale.ROOT)
         if (cleaned.isEmpty()) {
-            onError("Email ya Username daalo")
+            onError("Username, email ya phone daalo")
             return
         }
         if (cleaned.contains("@")) {
@@ -203,7 +237,27 @@ fun AuthScreen(
             return
         }
 
-        firestore.collection("users")
+        val digitsOnly = cleaned.filter { it.isDigit() }
+        if (digitsOnly.length >= 10 && digitsOnly.length == cleaned.removePrefix("+").length) {
+            firestore.collection("pivo_users")
+                .whereEqualTo("phone", cleaned)
+                .limit(1)
+                .get()
+                .addOnSuccessListener { snap ->
+                    val emailFromPhone = snap.documents.firstOrNull()?.getString("email").orEmpty().trim()
+                    if (emailFromPhone.isNotBlank()) {
+                        onResolved(emailFromPhone)
+                    } else {
+                        onResolved("$digitsOnly@pivo.app")
+                    }
+                }
+                .addOnFailureListener {
+                    onResolved("$digitsOnly@pivo.app")
+                }
+            return
+        }
+
+        firestore.collection("pivo_users")
             .whereEqualTo("usernameLower", cleaned)
             .limit(1)
             .get()
@@ -212,7 +266,7 @@ fun AuthScreen(
                 if (email1.isNotBlank()) {
                     onResolved(email1)
                 } else {
-                    firestore.collection("users")
+                    firestore.collection("pivo_users")
                         .whereEqualTo("username", cleaned)
                         .limit(1)
                         .get()
@@ -225,7 +279,7 @@ fun AuthScreen(
                             }
                         }
                         .addOnFailureListener { err ->
-                            onError(err.message ?: "Username lookup failed")
+                            onError(err.message ?: "Lookup failed")
                         }
                 }
             }
@@ -237,424 +291,809 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        VoidBlack,
-                        Color(0xFF170A30),
-                        VoidBlack
-                    )
-                )
-            )
-            .padding(18.dp),
-        contentAlignment = Alignment.Center
+            .background(VoidBlack)
     ) {
+        // Cosmic Nebula Pink & Purple Smoke Glow Background
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        pinkMagenta.copy(alpha = 0.28f),
+                        neonPurple.copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.15f, size.height * 0.22f),
+                    radius = size.width * 0.85f
+                ),
+                radius = size.width * 0.85f,
+                center = Offset(size.width * 0.15f, size.height * 0.22f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        neonPurple.copy(alpha = 0.32f),
+                        pinkMagenta.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.88f, size.height * 0.55f),
+                    radius = size.width * 0.9f
+                ),
+                radius = size.width * 0.9f,
+                center = Offset(size.width * 0.88f, size.height * 0.55f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        pinkMagenta.copy(alpha = 0.22f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.3f, size.height * 0.88f),
+                    radius = size.width * 0.75f
+                ),
+                radius = size.width * 0.75f,
+                center = Offset(size.width * 0.3f, size.height * 0.88f)
+            )
+        }
+
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(scrollState)
-                .clip(RoundedCornerShape(24.dp))
-                .background(CosmicSurface.copy(alpha = 0.94f))
-                .border(
-                    width = 1.4.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(PivoViolet, ElectricBlue, GoldCoin, PivoViolet)
-                    ),
-                    shape = RoundedCornerShape(24.dp)
-                )
-                .padding(20.dp),
+                .padding(horizontal = 20.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // HEAVY ANIMATED PIVO EMBLEM
-            Box(
-                modifier = Modifier.size(116.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val maxRadius = size.minDimension / 2f
+            Spacer(modifier = Modifier.height(6.dp))
 
+            // 1. Peeche se aate hue ek jagah tikne wala Glowing "P" App Icon
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = logoEntranceScale.value
+                    scaleY = logoEntranceScale.value
+                    alpha = logoEntranceAlpha.value
+                }
+            ) {
+                Canvas(modifier = Modifier.size(116.dp)) {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                PivoViolet.copy(alpha = 0.36f * auraPulse),
-                                ElectricBlue.copy(alpha = 0.14f * auraPulse),
+                                pinkMagenta.copy(alpha = 0.42f),
+                                neonPurple.copy(alpha = 0.22f),
                                 Color.Transparent
                             ),
-                            center = center,
-                            radius = maxRadius * auraPulse
+                            radius = (size.minDimension / 2f) * ambientGlow
                         ),
-                        radius = maxRadius * auraPulse,
-                        center = center
+                        radius = (size.minDimension / 2f) * ambientGlow
                     )
-
-                    rotate(outerAngle, pivot = center) {
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(PivoViolet, ElectricBlue, GoldCoin, PivoViolet)
-                            ),
-                            startAngle = 0f,
-                            sweepAngle = 290f,
-                            useCenter = false,
-                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-
-                    rotate(innerAngle, pivot = center) {
-                        val inset = 12.dp.toPx()
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(ElectricBlue, PivoViolet, ElectricBlue)
-                            ),
-                            startAngle = 35f,
-                            sweepAngle = 220f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = androidx.compose.ui.geometry.Size(
-                                width = size.width - inset * 2f,
-                                height = size.height - inset * 2f
-                            ),
-                            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
                 }
 
-                Text(
-                    text = "PIVO",
-                    color = TextPrimary,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.SansSerif,
-                    letterSpacing = 2.5.sp,
-                    modifier = Modifier.scale(coreScale)
-                )
-            }
-
-            // ROTATING TAGLINES WITH DIFFERENT FONTS
-            val currentTagline = taglines[taglineIndex]
-            AnimatedContent(
-                targetState = currentTagline,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(450)) togetherWith fadeOut(animationSpec = tween(350))
-                },
-                label = "tagline_switcher"
-            ) { item ->
-                Text(
-                    text = item.text,
-                    color = item.accentColor,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = item.fontFamily,
-                    fontStyle = item.fontStyle,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-            }
-
-            Text(
-                text = if (isSignUpMode) "Create New Cosmic Account" else "Login with Email or Username",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.SansSerif
-            )
-
-            if (isSignUpMode) {
-                OutlinedTextField(
-                    value = fullNameInput,
-                    onValueChange = { fullNameInput = it },
-                    label = { Text("Full Name", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoViolet,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-
-                OutlinedTextField(
-                    value = usernameInput,
-                    onValueChange = { usernameInput = it },
-                    label = { Text("Username (e.g. rahul)", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoViolet,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-
-                OutlinedTextField(
-                    value = signUpEmailInput,
-                    onValueChange = { signUpEmailInput = it },
-                    label = { Text("Email Address", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoViolet,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-
-                OutlinedTextField(
-                    value = avatarUrlInput,
-                    onValueChange = { avatarUrlInput = it },
-                    label = { Text("Avatar URL (Cloudinary)", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoViolet,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-            } else {
-                OutlinedTextField(
-                    value = identifierInput,
-                    onValueChange = { identifierInput = it },
-                    label = { Text("Email ya Username (e.g. rahul)", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PivoViolet,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-            }
-
-            OutlinedTextField(
-                value = passwordInput,
-                onValueChange = { passwordInput = it },
-                label = { Text("Password", color = TextSecondary) },
-                singleLine = true,
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            imageVector = if (passwordVisible) {
-                                Icons.Default.VisibilityOff
-                            } else {
-                                Icons.Default.Visibility
-                            },
-                            contentDescription = "Toggle Password",
-                            tint = TextSecondary
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PivoViolet,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                )
-            )
-
-            if (!isSignUpMode) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val input = identifierInput.trim()
-                            if (input.isEmpty()) {
-                                Toast.makeText(
-                                    context,
-                                    "Pehle upar Email ya Username daalo",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                return@clickable
+                        .size(82.dp)
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = RoundedCornerShape(22.dp),
+                            ambientColor = pinkMagenta,
+                            spotColor = neonPurple
+                        )
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFF472B6),
+                                    Color(0xFFA855F7),
+                                    Color(0xFF6366F1)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = Color.White.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(22.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "P",
+                        color = Color.White,
+                        fontSize = 46.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            // 2. Brand Title & Subtitle
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    translationY = titleOffsetY.value
+                    alpha = titleAlpha.value
+                }
+            ) {
+                Text(
+                    text = "Pivo",
+                    color = Color.White,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.5.sp
+                )
+                Text(
+                    text = "A Next-Gen Social Platform",
+                    color = Color(0xFFD8B4FE),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            // 3. Main Glassmorphism Auth Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(glassBg)
+                    .border(1.dp, glassBorder, RoundedCornerShape(22.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column {
+                    Text(
+                        text = welcomeTitle,
+                        color = Color.White,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = welcomeSubtitle,
+                        color = TextSecondary,
+                        fontSize = 12.5.sp
+                    )
+                }
+
+                if (isSignUpMode) {
+                    OutlinedTextField(
+                        value = fullNameInput,
+                        onValueChange = { fullNameInput = it },
+                        placeholder = { Text("Full Name (e.g. Rahul Singh)", color = TextSecondary, fontSize = 13.5.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(19.dp))
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = inputBg,
+                            unfocusedContainerColor = inputBg,
+                            focusedBorderColor = pinkMagenta,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    OutlinedTextField(
+                        value = usernameInput,
+                        onValueChange = { usernameInput = it },
+                        placeholder = { Text("Username (e.g. rahul)", color = TextSecondary, fontSize = 13.5.sp) },
+                        leadingIcon = {
+                            Text("@", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = inputBg,
+                            unfocusedContainerColor = inputBg,
+                            focusedBorderColor = pinkMagenta,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    OutlinedTextField(
+                        value = contactInput,
+                        onValueChange = { contactInput = it },
+                        placeholder = { Text("Mobile Number or Email", color = TextSecondary, fontSize = 13.5.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Email, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(19.dp))
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = inputBg,
+                            unfocusedContainerColor = inputBg,
+                            focusedBorderColor = pinkMagenta,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    OutlinedTextField(
+                        value = dobInput,
+                        onValueChange = { dobInput = it },
+                        placeholder = { Text("Date of Birth (DD/MM/YYYY)", color = TextSecondary, fontSize = 13.5.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Cake, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(19.dp))
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = inputBg,
+                            unfocusedContainerColor = inputBg,
+                            focusedBorderColor = pinkMagenta,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Male", "Female", "Other").forEach { g ->
+                            val selected = genderInput == g
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PivoViolet.copy(alpha = 0.35f) else inputBg)
+                                    .border(
+                                        1.dp,
+                                        if (selected) pinkMagenta else Color.White.copy(alpha = 0.14f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { genderInput = g }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = g,
+                                    color = if (selected) Color.White else TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-                            resolveEmailFromIdentifier(
-                                rawInput = input,
-                                onResolved = { targetEmail ->
-                                    auth.sendPasswordResetEmail(targetEmail)
-                                        .addOnSuccessListener {
-                                            Toast.makeText(
-                                                context,
-                                                "Reset link bhej diya: $targetEmail",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                        .addOnFailureListener { err ->
-                                            Toast.makeText(
-                                                context,
-                                                err.message ?: "Reset email failed",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                },
-                                onError = { msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = identifierInput,
+                        onValueChange = { identifierInput = it },
+                        placeholder = {
+                            Text(
+                                text = "Username, email or phone",
+                                color = TextSecondary,
+                                fontSize = 13.5.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "User",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = inputBg,
+                            unfocusedContainerColor = inputBg,
+                            focusedBorderColor = pinkMagenta,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+                }
+
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = { passwordInput = it },
+                    placeholder = {
+                        Text(
+                            text = if (isSignUpMode) "Create Password (min 6 chars)" else "Password",
+                            color = TextSecondary,
+                            fontSize = 13.5.sp
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Password",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle Password",
+                                tint = Color(0xFFD946EF),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LockReset,
-                        contentDescription = "Reset Password",
-                        tint = ElectricBlue,
-                        modifier = Modifier.size(16.dp)
+                    },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = inputBg,
+                        unfocusedContainerColor = inputBg,
+                        focusedBorderColor = pinkMagenta,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Forgot / Reset Password?",
-                        color = ElectricBlue,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+                )
 
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Button(
-                onClick = {
-                    val cleanPass = passwordInput.trim()
-                    if (cleanPass.length < 6) {
-                        Toast.makeText(
-                            context,
-                            "Password kam se kam 6 characters ka daalo",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@Button
-                    }
-
-                    if (isSignUpMode) {
-                        val cleanEmail = signUpEmailInput.trim().lowercase(Locale.ROOT)
-                        val cleanName = fullNameInput.trim().ifBlank { "PIVO Creator" }
-                        val rawUser = usernameInput.trim().removePrefix("@")
-                        val cleanUser = rawUser.ifBlank {
-                            cleanEmail.substringBefore("@").ifBlank { "pivo_user" }
-                        }
-                        val cleanUserLower = cleanUser.lowercase(Locale.ROOT)
-
-                        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
-                            Toast.makeText(context, "Sahi Email daalo", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-
-                        isSubmitting = true
-                        auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
-                            .addOnSuccessListener { authRes ->
-                                val uid = authRes.user?.uid.orEmpty()
-                                if (uid.isNotBlank()) {
-                                    val userMap = hashMapOf(
-                                        "uid" to uid,
-                                        "fullName" to cleanName,
-                                        "username" to cleanUser,
-                                        "usernameLower" to cleanUserLower,
-                                        "email" to cleanEmail,
-                                        "avatarUrl" to avatarUrlInput.trim(),
-                                        "coins" to 50L,
-                                        "isVerified" to false,
-                                        "isPrivate" to false
-                                    )
-                                    firestore.collection("users").document(uid).set(userMap)
+                if (!isSignUpMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = "Forgot password?",
+                            color = Color(0xFFE879F9),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable {
+                                val input = identifierInput.trim()
+                                if (input.isEmpty()) {
+                                    Toast.makeText(context, "Pehle username ya email daalo", Toast.LENGTH_SHORT).show()
+                                    return@clickable
                                 }
-                                isSubmitting = false
-                                Toast.makeText(context, "Welcome @$cleanUser!", Toast.LENGTH_SHORT).show()
-                                onAuthenticated()
+                                resolveEmailFromIdentifier(
+                                    rawInput = input,
+                                    onResolved = { targetEmail ->
+                                        auth.sendPasswordResetEmail(targetEmail)
+                                            .addOnSuccessListener {
+                                                Toast.makeText(context, "Reset link sent: $targetEmail", Toast.LENGTH_LONG).show()
+                                            }
+                                            .addOnFailureListener { err ->
+                                                Toast.makeText(context, err.message ?: "Reset failed", Toast.LENGTH_SHORT).show()
+                                            }
+                                    },
+                                    onError = { msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
-                            .addOnFailureListener { err ->
-                                isSubmitting = false
-                                Toast.makeText(
-                                    context,
-                                    err.message ?: "Sign up failed",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                    } else {
-                        val rawIdentifier = identifierInput.trim()
-                        if (rawIdentifier.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "Email ya Username daalo",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            return@Button
-                        }
+                        )
+                    }
+                }
 
-                        isSubmitting = true
-                        resolveEmailFromIdentifier(
-                            rawInput = rawIdentifier,
-                            onResolved = { resolvedEmail ->
-                                auth.signInWithEmailAndPassword(resolvedEmail, cleanPass)
-                                    .addOnSuccessListener {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFFF472B6),
+                                    Color(0xFFC084FC),
+                                    Color(0xFF9333EA)
+                                )
+                            )
+                        )
+                        .clickable(enabled = !isSubmitting) {
+                            val cleanPass = passwordInput.trim()
+                            if (cleanPass.length < 6) {
+                                Toast.makeText(context, "Password kam se kam 6 characters ka daalo", Toast.LENGTH_SHORT).show()
+                                return@clickable
+                            }
+
+                            if (isSignUpMode) {
+                                val cleanName = fullNameInput.trim()
+                                val cleanUser = usernameInput.trim().removePrefix("@")
+                                val cleanContact = contactInput.trim().lowercase(Locale.ROOT)
+                                val cleanDob = dobInput.trim()
+
+                                if (cleanName.isEmpty() || cleanUser.isEmpty() || cleanContact.isEmpty() || cleanDob.isEmpty()) {
+                                    Toast.makeText(context, "Saari details (Name, Username, Contact, DOB) bharo", Toast.LENGTH_SHORT).show()
+                                    return@clickable
+                                }
+
+                                val authEmail = if (cleanContact.contains("@")) {
+                                    cleanContact
+                                } else {
+                                    val digits = cleanContact.filter { it.isDigit() }
+                                    if (digits.length < 10) {
+                                        Toast.makeText(context, "Sahi mobile number ya email daalo", Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
+                                    "$digits@pivo.app"
+                                }
+
+                                isSubmitting = true
+                                auth.createUserWithEmailAndPassword(authEmail, cleanPass)
+                                    .addOnSuccessListener { authRes ->
+                                        val uid = authRes.user?.uid.orEmpty()
+                                        if (uid.isNotBlank()) {
+                                            val userMap = hashMapOf(
+                                                "uid" to uid,
+                                                "fullName" to cleanName,
+                                                "username" to cleanUser,
+                                                "usernameLower" to cleanUser.lowercase(Locale.ROOT),
+                                                "email" to authEmail,
+                                                "phone" to if (!cleanContact.contains("@")) cleanContact else "",
+                                                "dob" to cleanDob,
+                                                "gender" to genderInput,
+                                                "bio" to "",
+                                                "website" to "",
+                                                "avatarUrl" to "",
+                                                "coins" to 100L,
+                                                "followersList" to emptyList<String>(),
+                                                "followingList" to emptyList<String>(),
+                                                "isVerified" to false,
+                                                "isPrivate" to false,
+                                                "language" to selectedLang.code,
+                                                "createdAt" to System.currentTimeMillis()
+                                            )
+                                            firestore.collection("pivo_users").document(uid).set(userMap)
+                                        }
                                         isSubmitting = false
-                                        Toast.makeText(context, "Login Successful!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Welcome to Pivo, @$cleanUser! +100 Coins", Toast.LENGTH_SHORT).show()
                                         onAuthenticated()
                                     }
                                     .addOnFailureListener { err ->
                                         isSubmitting = false
-                                        Toast.makeText(
-                                            context,
-                                            err.message ?: "Galat password ya login error",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        Toast.makeText(context, err.message ?: "Sign up failed", Toast.LENGTH_SHORT).show()
                                     }
-                            },
-                            onError = { errMsg ->
-                                isSubmitting = false
-                                Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+                            } else {
+                                val rawIdentifier = identifierInput.trim()
+                                if (rawIdentifier.isEmpty()) {
+                                    Toast.makeText(context, "Username, email ya phone daalo", Toast.LENGTH_SHORT).show()
+                                    return@clickable
+                                }
+
+                                isSubmitting = true
+                                resolveEmailFromIdentifier(
+                                    rawInput = rawIdentifier,
+                                    onResolved = { resolvedEmail ->
+                                        auth.signInWithEmailAndPassword(resolvedEmail, cleanPass)
+                                            .addOnSuccessListener {
+                                                isSubmitting = false
+                                                Toast.makeText(context, "Welcome back!", Toast.LENGTH_SHORT).show()
+                                                onAuthenticated()
+                                            }
+                                            .addOnFailureListener { err ->
+                                                isSubmitting = false
+                                                Toast.makeText(context, err.message ?: "Login failed", Toast.LENGTH_SHORT).show()
+                                            }
+                                    },
+                                    onError = { errMsg ->
+                                        isSubmitting = false
+                                        Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
-                        )
-                    }
-                },
-                enabled = !isSubmitting,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-            ) {
-                Text(
-                    text = when {
-                        isSubmitting -> "CONNECTING..."
-                        isSignUpMode -> "Create PIVO Account"
-                        else -> "Login to PIVO"
-                    },
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { isSignUpMode = !isSignUpMode }) {
-                    Text(
-                        text = if (isSignUpMode) "Already have account? Login" else "New here? Sign Up",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { onAuthenticated() },
-                    shape = RoundedCornerShape(10.dp)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Continue",
-                        color = PivoViolet,
-                        fontSize = 12.sp,
+                        text = if (isSubmitting) "Please wait..." else loginButtonLabel,
+                        color = Color.White,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
+
+            // 4. "OR" Divider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = Color.White.copy(alpha = 0.16f)
+                )
+                Text(
+                    text = "  OR  ",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = Color.White.copy(alpha = 0.16f)
+                )
+            }
+
+            // 5. Pivo Coins Gold-Bordered Rewards Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF1A1423).copy(alpha = 0.85f))
+                    .border(1.dp, GoldCoin.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0xFFFDE047), Color(0xFFD97706))
+                                )
+                            )
+                            .border(1.5.dp, Color(0xFFFEF08A), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "₹",
+                            color = Color(0xFF451A03),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Pivo Coins",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "100 Pivo Coins = 1 Rupee",
+                                color = GoldCoin,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "Earn by posting, liking, watching reels",
+                            color = TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                        Text(
+                            text = "Withdraw via UPI",
+                            color = Color(0xFFD8B4FE),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+                Text(
+                    text = "India - 100 Coins = ₹1  |  USA - 100 Coins = $0.012",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // 6. Continue with Google Button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF141022).copy(alpha = 0.9f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        Toast.makeText(
+                            context,
+                            "Enter Email/Username above or Sign up with Email",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "G",
+                    color = Color(0xFF4285F4),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Continue with Google",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            // 7. Sign up / Login Switch Link
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = TextSecondary, fontSize = 13.sp)) {
+                        append(if (isSignUpMode) "Already have an account? " else "Don't have an account? ")
+                    }
+                    withStyle(
+                        SpanStyle(
+                            color = Color(0xFFE879F9),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    ) {
+                        append(if (isSignUpMode) "Log in" else "Sign up")
+                    }
+                },
+                modifier = Modifier.clickable { isSignUpMode = !isSignUpMode }
+            )
+
+            // 8. Bottom Gold Pill Badge
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF231B12).copy(alpha = 0.9f))
+                    .border(1.dp, GoldCoin.copy(alpha = 0.55f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(GoldCoin),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Pivo Coins • 100 coins = 1 rupee",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            // 9. Indian Languages Selector Button
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable { showLanguageDialog = true }
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "🇮🇳  India • ${selectedLang.englishName} (${selectedLang.nativeName})",
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Select Language",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        // Indian Languages Selection Popup
+        if (showLanguageDialog) {
+            AlertDialog(
+                onDismissRequest = { showLanguageDialog = false },
+                containerColor = CosmicSurface,
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🇮🇳 Select Indian Language",
+                            color = TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { showLanguageDialog = false }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+                },
+                text = {
+                    LazyColumn(
+                        modifier = Modifier.height(320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(indianLanguages, key = { it.code }) { lang ->
+                            val isSelected = lang.code == selectedLang.code
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) PivoViolet.copy(alpha = 0.25f) else VoidBlack.copy(alpha = 0.55f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) pinkMagenta else Color.White.copy(alpha = 0.1f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        selectedLang = lang
+                                        showLanguageDialog = false
+                                        Toast.makeText(
+                                            context,
+                                            "Language: ${lang.englishName} (${lang.nativeName})",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = lang.nativeName,
+                                        color = TextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = lang.englishName,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = pinkMagenta,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLanguageDialog = false }) {
+                        Text("Close", color = PivoViolet, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
     }
 }
