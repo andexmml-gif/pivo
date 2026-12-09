@@ -1,5 +1,7 @@
 package com.pivo.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -30,22 +32,32 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MapsUgc
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +75,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -72,7 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -93,10 +106,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-/**
- * Global App Language State — AuthScreen ya Profile se select ki gayi language
- * poore app (HomeFeed, Reels, Search, Profile) mein ek saath sync rehti hai.
- */
 object PivoAppLanguage {
     private const val PREFS_NAME = "pivo_app_prefs"
     private const val KEY_LANG = "selected_lang_code"
@@ -133,6 +142,16 @@ private data class RealReelPreviewItem(
     val duration: String
 )
 
+private data class SelectedPostMenuData(
+    val postId: String,
+    val authorUid: String,
+    val authorUsername: String,
+    val caption: String,
+    val isMine: Boolean,
+    val isSaved: Boolean,
+    val isFollowingAuthor: Boolean
+)
+
 @Composable
 fun HomeFeedScreen(
     repository: PivoRepository,
@@ -150,7 +169,6 @@ fun HomeFeedScreen(
 
     val langCode by PivoAppLanguage.currentLangCode.collectAsState()
 
-    // Repository Flows (100% Real Firestore Data — No Dummy)
     val postsFlow = remember { repository.getAllPostsFlow().catch { emit(ArrayList()) } }
     val rawPosts: ArrayList<HashMap<String, Any>> by postsFlow.collectAsState(initial = ArrayList())
 
@@ -163,15 +181,6 @@ fun HomeFeedScreen(
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
-    // Agar Firestore profile mein language saved hai toh usse bhi sync kar lo
-    LaunchedEffect(currentUser?.uid) {
-        val dbLang = allUsers.find { it.uid == currentUid }
-        if (dbLang != null) {
-            PivoAppLanguage.init(context)
-        }
-    }
-
-    // Real Reels Strip (sirf tab dikhega jab pivo_reels mein real videos honge)
     var realReelsList by remember { mutableStateOf<List<RealReelPreviewItem>>(emptyList()) }
     DisposableEffect(Unit) {
         val sub = firestore.collection("pivo_reels")
@@ -181,7 +190,7 @@ fun HomeFeedScreen(
                 realReelsList = snap?.documents?.mapNotNull { d ->
                     val thumb = d.getString("thumbnailUrl")
                         ?: d.getString("videoUrl").orEmpty()
-                    if (thumb.isBlank()) return@mapNotNull null
+                    if (!thumb.startsWith("http")) return@mapNotNull null
                     RealReelPreviewItem(
                         id = d.id,
                         thumbnailUrl = thumb,
@@ -194,8 +203,9 @@ fun HomeFeedScreen(
         onDispose { sub.remove() }
     }
 
-    // Saved posts tracking
     var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
     DisposableEffect(currentUid) {
         if (currentUid.isBlank()) return@DisposableEffect onDispose {}
         val sub = firestore.collection("pivo_users").document(currentUid)
@@ -206,16 +216,17 @@ fun HomeFeedScreen(
         onDispose { sub.remove() }
     }
 
-    // Feed Tabs: 0 = For You, 1 = Following
     var selectedTab by remember { mutableStateOf(0) }
+    var activePostMenu by remember { mutableStateOf<SelectedPostMenuData?>(null) }
+    var deleteConfirmPostId by remember { mutableStateOf<String?>(null) }
+    var editCaptionPostId by remember { mutableStateOf<String?>(null) }
+    var editCaptionDraft by remember { mutableStateOf("") }
 
-    // Inline Comments State
     var activeCommentPostId by remember { mutableStateOf<String?>(null) }
     var activeCommentPostAuthor by remember { mutableStateOf("") }
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
 
-    // Language-aware UI Strings (Default: English)
     val forYouLabel = when (langCode) {
         "hi" -> "आपके लिए"
         "bn" -> "আপনার জন্য"
@@ -243,7 +254,6 @@ fun HomeFeedScreen(
         else -> "See all"
     }
 
-    // Mutual Follow Sets (Instagram Rule: Follow kiya ho + Follow back mila ho)
     val myFollowingSet = remember(currentUser) {
         currentUser?.followingList?.toSet() ?: emptySet()
     }
@@ -251,7 +261,6 @@ fun HomeFeedScreen(
         currentUser?.followersList?.toSet() ?: emptySet()
     }
 
-    // Active Stories Filter (Last 24 Hours Only)
     val nowMs = System.currentTimeMillis()
     val cutoff24h = nowMs - 24L * 60L * 60L * 1000L
 
@@ -273,7 +282,6 @@ fun HomeFeedScreen(
         }
     }
 
-    // Sirf unhi doston ki story dikhe jinhone story lagayi hai AND mutual follow hai
     val mutualFriendsStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid) {
         activeStories
             .filter { storyMap ->
@@ -286,9 +294,11 @@ fun HomeFeedScreen(
             .distinctBy { it["userId"]?.toString() ?: it["uid"]?.toString().orEmpty() }
     }
 
-    // Posts Filter ("For You" vs "Following" + Private account protection)
-    val filteredPosts = remember(rawPosts, selectedTab, myFollowingSet, allUsers, currentUid) {
+    val filteredPosts = remember(rawPosts, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
         rawPosts.filter { postMap ->
+            val pid = postMap["postId"]?.toString().orEmpty()
+            if (hiddenPostIds.contains(pid)) return@filter false
+
             val authorUid = postMap["userId"]?.toString()
                 ?: postMap["uid"]?.toString()
                 ?: postMap["authorId"]?.toString()
@@ -316,7 +326,6 @@ fun HomeFeedScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // Cosmic Pink & Purple Nebula Glow Background
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -348,23 +357,26 @@ fun HomeFeedScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. TOP HEADER ("P" Logo + "Pivo App" + Heart + DM Messages)
+            // 1. TOP HEADER WITH COMPACT PILL TOGGLE
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .shadow(10.dp, RoundedCornerShape(11.dp), ambientColor = pinkMagenta)
-                                .clip(RoundedCornerShape(11.dp))
+                                .size(34.dp)
+                                .shadow(8.dp, RoundedCornerShape(10.dp), ambientColor = pinkMagenta)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     Brush.linearGradient(
                                         colors = listOf(
@@ -379,55 +391,98 @@ fun HomeFeedScreen(
                             Text(
                                 text = "P",
                                 color = Color.White,
-                                fontSize = 21.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
+
                         Text(
-                            text = "Pivo App",
+                            text = "Pivo",
                             color = TextPrimary,
-                            fontSize = 22.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
+
+                        // Compact Top Pill Toggle
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF1D172B))
+                                .border(1.dp, borderSubtle, CircleShape)
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(forYouLabel, followingLabel).forEachIndexed { idx, label ->
+                                val isSelected = selectedTab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) {
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(Color(0xFFEC4899), Color(0xFF9333EA))
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(Color.Transparent, Color.Transparent)
+                                                )
+                                            }
+                                        )
+                                        .clickable { selectedTab = idx }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSelected) Color.White else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
                             onClick = {
                                 Toast.makeText(context, "Notifications", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.FavoriteBorder,
                                 contentDescription = "Notifications",
                                 tint = TextPrimary,
-                                modifier = Modifier.size(25.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        IconButton(onClick = onOpenMessages) {
+                        IconButton(
+                            onClick = onOpenMessages,
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.MapsUgc,
                                 contentDescription = "Chats",
                                 tint = TextPrimary,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                 }
             }
 
-            // 2. STORIES BAR ("Your story" + Mutual-Follow Friends Who Posted Active Stories)
+            // 2. STORIES BAR
             item {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Always First: Your Story
                     item(key = "your_story_slot") {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -445,23 +500,23 @@ fun HomeFeedScreen(
                             Box(contentAlignment = Alignment.BottomEnd) {
                                 Box(
                                     modifier = Modifier
-                                        .size(72.dp)
+                                        .size(66.dp)
                                         .clip(CircleShape)
                                         .border(
-                                            width = 2.5.dp,
+                                            width = 2.dp,
                                             brush = Brush.linearGradient(
                                                 colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
                                             ),
                                             shape = CircleShape
                                         )
-                                        .padding(4.dp)
+                                        .padding(3.5.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFF272235)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val myAvatar = currentUser?.avatarUrl.orEmpty()
-                                    if (myAvatar.isNotBlank()) {
-                                        AsyncImage(
+                                    if (myAvatar.startsWith("http")) {
+                                        SubcomposeAsyncImage(
                                             model = myAvatar,
                                             contentDescription = yourStoryLabel,
                                             contentScale = ContentScale.Crop,
@@ -472,14 +527,14 @@ fun HomeFeedScreen(
                                             imageVector = Icons.Default.Person,
                                             contentDescription = yourStoryLabel,
                                             tint = Color(0xFF9CA3AF),
-                                            modifier = Modifier.size(38.dp)
+                                            modifier = Modifier.size(34.dp)
                                         )
                                     }
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(20.dp)
                                         .clip(CircleShape)
                                         .background(
                                             Brush.linearGradient(
@@ -493,22 +548,21 @@ fun HomeFeedScreen(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = "Add Story",
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = yourStoryLabel,
                                 color = TextPrimary,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    // Mutual-Followed Friends Active Stories (Only when posted < 24h & mutual follow)
                     items(
                         mutualFriendsStories,
                         key = { it["storyId"]?.toString() ?: it.hashCode().toString() }
@@ -527,7 +581,7 @@ fun HomeFeedScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(74.dp)
+                                .width(68.dp)
                                 .clickable {
                                     val caption = storyMap["caption"]?.toString()
                                         ?: storyMap["text"]?.toString()
@@ -537,10 +591,10 @@ fun HomeFeedScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(72.dp)
+                                    .size(66.dp)
                                     .clip(CircleShape)
                                     .border(
-                                        width = 2.5.dp,
+                                        width = 2.dp,
                                         brush = Brush.linearGradient(
                                             colors = listOf(
                                                 Color(0xFFF472B6),
@@ -550,13 +604,13 @@ fun HomeFeedScreen(
                                         ),
                                         shape = CircleShape
                                     )
-                                    .padding(4.dp)
+                                    .padding(3.5.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF272235)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (avatar.isNotBlank()) {
-                                    AsyncImage(
+                                if (avatar.startsWith("http")) {
+                                    SubcomposeAsyncImage(
                                         model = avatar,
                                         contentDescription = uname,
                                         contentScale = ContentScale.Crop,
@@ -567,15 +621,15 @@ fun HomeFeedScreen(
                                         text = letter,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 24.sp
+                                        fontSize = 22.sp
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = uname,
                                 color = TextPrimary,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -584,57 +638,10 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 3. SEGMENTED "For You" | "Following" TAB BAR
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1D172B))
-                        .border(1.dp, borderSubtle, RoundedCornerShape(12.dp))
-                ) {
-                    listOf(forYouLabel, followingLabel).forEachIndexed { idx, label ->
-                        val isSelected = selectedTab == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .background(
-                                    if (isSelected) Color(0xFF120E1C) else Color(0xFF2B2538).copy(alpha = 0.7f)
-                                )
-                                .clickable { selectedTab = idx },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) Color.White else TextSecondary,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
-                                            )
-                                        )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. REAL REELS PREVIEW STRIP (Sirf tab dikhega jab real reels uploaded hon)
+            // 3. REAL REELS PREVIEW STRIP
             if (realReelsList.isNotEmpty()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -645,7 +652,7 @@ fun HomeFeedScreen(
                             Text(
                                 text = "Reels",
                                 color = TextPrimary,
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Row(
@@ -655,33 +662,33 @@ fun HomeFeedScreen(
                                 Text(
                                     text = seeAllLabel,
                                     color = Color(0xFFD8B4FE),
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = seeAllLabel,
                                     tint = Color(0xFFD8B4FE),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
 
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(realReelsList, key = { it.id }) { reel ->
                                 Box(
                                     modifier = Modifier
-                                        .width(122.dp)
-                                        .height(166.dp)
+                                        .width(118.dp)
+                                        .height(160.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xFF1F1830))
                                         .border(1.dp, borderSubtle, RoundedCornerShape(14.dp))
                                         .clickable { onOpenReels() }
                                 ) {
-                                    AsyncImage(
+                                    SubcomposeAsyncImage(
                                         model = reel.thumbnailUrl,
                                         contentDescription = reel.title,
                                         contentScale = ContentScale.Crop,
@@ -699,7 +706,7 @@ fun HomeFeedScreen(
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .size(38.dp)
+                                            .size(36.dp)
                                             .clip(CircleShape)
                                             .background(Color.Black.copy(alpha = 0.45f))
                                             .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
@@ -709,7 +716,7 @@ fun HomeFeedScreen(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = "Play",
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     Text(
@@ -730,7 +737,7 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 5. FEED POSTS (100% Real Data from pivo_posts)
+            // 4. FEED POSTS
             if (filteredPosts.isEmpty()) {
                 item {
                     Box(
@@ -777,8 +784,8 @@ fun HomeFeedScreen(
                         ?: (postMap["timestamp"] as? Number)?.toLong()
                         ?: 0L
 
-                    val mediaUrl = postMap["mediaUrl"]?.toString()
-                        ?: postMap["imageUrl"]?.toString().orEmpty()
+                    val mediaUrl = (postMap["mediaUrl"]?.toString()
+                        ?: postMap["imageUrl"]?.toString().orEmpty()).trim()
 
                     val caption = postMap["caption"]?.toString()
                         ?: postMap["content"]?.toString()
@@ -792,6 +799,8 @@ fun HomeFeedScreen(
                     val baseLikesCount = (postMap["likesCount"] as? Number)?.toInt() ?: likedByList.size
                     val isLiked = currentUid.isNotBlank() && likedByList.contains(currentUid)
                     val isSaved = savedPostIds.contains(postId)
+                    val isMine = authorUid == currentUid && currentUid.isNotBlank()
+                    val isFollowingAuthor = myFollowingSet.contains(authorUid)
 
                     Column(
                         modifier = Modifier
@@ -818,8 +827,8 @@ fun HomeFeedScreen(
                                         .background(PivoViolet.copy(alpha = 0.25f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (authorAvatar.isNotBlank()) {
-                                        AsyncImage(
+                                    if (authorAvatar.startsWith("http")) {
+                                        SubcomposeAsyncImage(
                                             model = authorAvatar,
                                             contentDescription = authorUsername,
                                             contentScale = ContentScale.Crop,
@@ -867,37 +876,48 @@ fun HomeFeedScreen(
                                     fontSize = 11.5.sp
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.MoreHoriz,
-                                    contentDescription = "More",
-                                    tint = TextPrimary,
+                                Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(28.dp)
+                                        .clip(CircleShape)
                                         .clickable {
-                                            if (authorUid == currentUid && postId.isNotBlank()) {
-                                                firestore.collection("pivo_posts").document(postId).delete()
-                                                Toast.makeText(context, "Post deleted", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                )
+                                            activePostMenu = SelectedPostMenuData(
+                                                postId = postId,
+                                                authorUid = authorUid,
+                                                authorUsername = authorUsername,
+                                                caption = caption,
+                                                isMine = isMine,
+                                                isSaved = isSaved,
+                                                isFollowingAuthor = isFollowingAuthor
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreHoriz,
+                                        contentDescription = "Post Options",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // Post Image (if uploaded)
-                        if (mediaUrl.isNotBlank()) {
-                            AsyncImage(
+                        // Post Image (Sirf valid https URL par dikhega, aur fail hone par black box nahi banega)
+                        if (mediaUrl.startsWith("http")) {
+                            SubcomposeAsyncImage(
                                 model = mediaUrl,
                                 contentDescription = caption,
                                 contentScale = ContentScale.Crop,
+                                error = { /* Broken URL par empty/black box hide rakho */ },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1.45f)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(VoidBlack)
                             )
                         }
 
-                        // Action Bar: Like, Comment, Share + Bookmark
+                        // Action Bar
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -972,7 +992,7 @@ fun HomeFeedScreen(
                                     modifier = Modifier
                                         .size(23.dp)
                                         .clickable {
-                                            Toast.makeText(context, "Post link ready to share", Toast.LENGTH_SHORT).show()
+                                            copyPostLinkToClipboard(context, postId, authorUsername)
                                         }
                                 )
                             }
@@ -988,14 +1008,15 @@ fun HomeFeedScreen(
                                         val userRef = firestore.collection("pivo_users").document(currentUid)
                                         if (isSaved) {
                                             userRef.update("savedPosts", FieldValue.arrayRemove(postId))
+                                            Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
                                         } else {
                                             userRef.update("savedPosts", FieldValue.arrayUnion(postId))
+                                            Toast.makeText(context, "Post Saved!", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                             )
                         }
 
-                        // Likes Count
                         Text(
                             text = "${formatLikesShort(baseLikesCount)} likes",
                             color = TextPrimary,
@@ -1003,7 +1024,6 @@ fun HomeFeedScreen(
                             fontSize = 13.sp
                         )
 
-                        // Caption with Highlighted #Hashtags
                         if (caption.isNotBlank()) {
                             Text(
                                 text = buildAnnotatedString {
@@ -1035,7 +1055,7 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 6. INLINE COMMENTS SECTION (When user taps comment icon)
+            // 5. INLINE COMMENTS SECTION
             if (activeCommentPostId != null) {
                 item {
                     Column(
@@ -1164,7 +1184,281 @@ fun HomeFeedScreen(
                 }
             }
         }
+
+        // 3-DOT POST OPTIONS DIALOG
+        val menuData = activePostMenu
+        if (menuData != null) {
+            AlertDialog(
+                onDismissRequest = { activePostMenu = null },
+                containerColor = CosmicSurface,
+                title = {
+                    Text(
+                        text = "Post Options (@${menuData.authorUsername})",
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PostOptionMenuRow(
+                            icon = if (menuData.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            title = if (menuData.isSaved) "Unsave Post" else "Save Post",
+                            tint = Color(0xFFD8B4FE),
+                            onClick = {
+                                if (currentUid.isNotBlank() && menuData.postId.isNotBlank()) {
+                                    val userRef = firestore.collection("pivo_users").document(currentUid)
+                                    if (menuData.isSaved) {
+                                        userRef.update("savedPosts", FieldValue.arrayRemove(menuData.postId))
+                                        Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        userRef.update("savedPosts", FieldValue.arrayUnion(menuData.postId))
+                                        Toast.makeText(context, "Post Saved!", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                activePostMenu = null
+                            }
+                        )
+
+                        PostOptionMenuRow(
+                            icon = Icons.Default.ContentCopy,
+                            title = "Copy Link",
+                            tint = TextPrimary,
+                            onClick = {
+                                copyPostLinkToClipboard(context, menuData.postId, menuData.authorUsername)
+                                activePostMenu = null
+                            }
+                        )
+
+                        if (menuData.isMine) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+                            PostOptionMenuRow(
+                                icon = Icons.Default.Edit,
+                                title = "Edit Caption",
+                                tint = TextPrimary,
+                                onClick = {
+                                    editCaptionPostId = menuData.postId
+                                    editCaptionDraft = menuData.caption
+                                    activePostMenu = null
+                                }
+                            )
+
+                            PostOptionMenuRow(
+                                icon = Icons.Default.DeleteOutline,
+                                title = "Delete Post",
+                                tint = Color(0xFFEF4444),
+                                onClick = {
+                                    deleteConfirmPostId = menuData.postId
+                                    activePostMenu = null
+                                }
+                            )
+                        } else {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+                            PostOptionMenuRow(
+                                icon = if (menuData.isFollowingAuthor) Icons.Default.PersonRemove else Icons.Default.PersonAdd,
+                                title = if (menuData.isFollowingAuthor) "Unfollow @${menuData.authorUsername}" else "Follow @${menuData.authorUsername}",
+                                tint = TextPrimary,
+                                onClick = {
+                                    if (currentUid.isNotBlank() && menuData.authorUid.isNotBlank()) {
+                                        val myRef = firestore.collection("pivo_users").document(currentUid)
+                                        val targetRef = firestore.collection("pivo_users").document(menuData.authorUid)
+                                        if (menuData.isFollowingAuthor) {
+                                            myRef.update("followingList", FieldValue.arrayRemove(menuData.authorUid))
+                                            targetRef.update("followersList", FieldValue.arrayRemove(currentUid))
+                                            Toast.makeText(context, "Unfollowed @${menuData.authorUsername}", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            myRef.update("followingList", FieldValue.arrayUnion(menuData.authorUid))
+                                            targetRef.update("followersList", FieldValue.arrayUnion(currentUid))
+                                            Toast.makeText(context, "Following @${menuData.authorUsername}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    activePostMenu = null
+                                }
+                            )
+
+                            PostOptionMenuRow(
+                                icon = Icons.Default.VisibilityOff,
+                                title = "Not Interested (Hide)",
+                                tint = TextSecondary,
+                                onClick = {
+                                    if (menuData.postId.isNotBlank()) {
+                                        hiddenPostIds = hiddenPostIds + menuData.postId
+                                        Toast.makeText(context, "Post hidden from feed", Toast.LENGTH_SHORT).show()
+                                    }
+                                    activePostMenu = null
+                                }
+                            )
+
+                            PostOptionMenuRow(
+                                icon = Icons.Default.Flag,
+                                title = "Report Post",
+                                tint = Color(0xFFEF4444),
+                                onClick = {
+                                    if (menuData.postId.isNotBlank()) {
+                                        firestore.collection("pivo_reports").add(
+                                            hashMapOf(
+                                                "postId" to menuData.postId,
+                                                "reportedUserId" to menuData.authorUid,
+                                                "reportedBy" to currentUid,
+                                                "createdAt" to System.currentTimeMillis()
+                                            )
+                                        )
+                                        hiddenPostIds = hiddenPostIds + menuData.postId
+                                        Toast.makeText(context, "Post reported!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    activePostMenu = null
+                                }
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activePostMenu = null }) {
+                        Text("Close", color = PivoViolet, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        // Delete Confirmation Dialog
+        val targetDeleteId = deleteConfirmPostId
+        if (targetDeleteId != null) {
+            AlertDialog(
+                onDismissRequest = { deleteConfirmPostId = null },
+                containerColor = CosmicSurface,
+                title = {
+                    Text(
+                        text = "Delete this post?",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Ye post hamesha ke liye delete ho jayegi.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (targetDeleteId.isNotBlank()) {
+                                firestore.collection("pivo_posts").document(targetDeleteId)
+                                    .delete()
+                                    .addOnSuccessListener {
+                                        Toast.makeText(context, "Post deleted!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .addOnFailureListener { err ->
+                                        Toast.makeText(context, err.message ?: "Delete failed", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                            deleteConfirmPostId = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                    ) {
+                        Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteConfirmPostId = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            )
+        }
+
+        // Edit Caption Dialog
+        val targetEditId = editCaptionPostId
+        if (targetEditId != null) {
+            AlertDialog(
+                onDismissRequest = { editCaptionPostId = null },
+                containerColor = CosmicSurface,
+                title = {
+                    Text(
+                        text = "Edit Caption",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    OutlinedTextField(
+                        value = editCaptionDraft,
+                        onValueChange = { editCaptionDraft = it },
+                        placeholder = { Text("Write a caption...", color = TextSecondary) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (targetEditId.isNotBlank()) {
+                                firestore.collection("pivo_posts").document(targetEditId)
+                                    .update("caption", editCaptionDraft.trim())
+                                    .addOnSuccessListener {
+                                        Toast.makeText(context, "Caption updated!", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                            editCaptionPostId = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                    ) {
+                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editCaptionPostId = null }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun PostOptionMenuRow(
+    icon: ImageVector,
+    title: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = title,
+            color = tint,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+private fun copyPostLinkToClipboard(context: Context, postId: String, username: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val link = "https://pivo.app/post/$postId"
+    clipboard?.setPrimaryClip(ClipData.newPlainText("Pivo Post", link))
+    Toast.makeText(context, "Link copied (@$username)", Toast.LENGTH_SHORT).show()
 }
 
 private fun formatPostTimeAgo(timestamp: Long): String {
