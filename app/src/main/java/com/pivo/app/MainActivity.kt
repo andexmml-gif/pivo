@@ -20,12 +20,14 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.screens.AuthScreen
 import com.pivo.app.ui.screens.ChatScreen
@@ -68,11 +70,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PivoRootApp(repository: PivoRepository) {
-    var showAuth by remember { mutableStateOf(true) }
+    val auth = remember { FirebaseAuth.getInstance() }
+    // अगर पहले से लॉगिन है तो सीधा Home खुलेगा, Auth स्क्रीन नहीं दिखेगी
+    var showAuth by remember { mutableStateOf(auth.currentUser == null) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+
+    // Firebase Auth स्टेट को लाइव ट्रैक करने के लिए
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            showAuth = firebaseAuth.currentUser == null
+        }
+        auth.addAuthStateListener(listener)
+        onDispose {
+            auth.removeAuthStateListener(listener)
+        }
+    }
 
     if (showAuth) {
         AuthScreen(
@@ -90,6 +105,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             repository = repository,
             onBackClick = { showSpinAndSettings = false },
             onSignedOut = {
+                auth.signOut()
                 showSpinAndSettings = false
                 showAuth = true
             }
