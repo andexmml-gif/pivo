@@ -30,10 +30,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -51,7 +55,11 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.util.ArrayList
 import java.util.Locale
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 fun ExploreSearchScreen(
@@ -59,34 +67,21 @@ fun ExploreSearchScreen(
     onOpenUserProfile: (PivoUser) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+
+    val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
+    val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
+
+    val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
+    val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
+    val followingList: List<String> = currentUser?.followingList ?: emptyList()
 
     var searchQuery by remember { mutableStateOf("") }
-    val followedUids = remember { mutableStateListOf<String>() }
 
-    val creators: List<PivoUser> = remember {
-        listOf(
-            PivoUser(
-                uid = "u_rahul",
-                username = "rahul_pivo",
-                fullName = "Rahul Singh",
-                bio = "Building PIVO & testing dark cosmic UI.",
-                isVerified = true
-            ),
-            PivoUser(
-                uid = "u_creator2",
-                username = "cosmic_reels",
-                fullName = "Cosmic Reels",
-                bio = "Short-form edits & audio experiments.",
-                isVerified = false
-            ),
-            PivoUser(
-                uid = "u_builder3",
-                username = "fzd_tech",
-                fullName = "FZD Tech Lab",
-                bio = "Hardware, electronics & Android builds.",
-                isVerified = true
-            )
-        )
+    // करंट यूज़र को छोड़कर बाकी सभी असली अकाउंट्स
+    val creators: List<PivoUser> = remember(allUsers, currentUid) {
+        allUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
     }
 
     val cleanQuery: String = searchQuery.trim().lowercase(Locale.ROOT)
@@ -166,10 +161,11 @@ fun ExploreSearchScreen(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filteredCreators, key = { item: PivoUser -> item.uid.ifBlank { item.username } }) { creator: PivoUser ->
-                        val creatorId: String = creator.uid.ifBlank { creator.username }
-                        val isFollowed: Boolean = followedUids.contains(creatorId)
-                        val initialLetter: String = creator.username
+                    items(filteredCreators, key = { item: PivoUser -> item.uid }) { creator: PivoUser ->
+                        val creatorId: String = creator.uid
+                        val isFollowed: Boolean = followingList.contains(creatorId)
+                        val displayUsername = creator.username.ifBlank { creatorId.take(8) }
+                        val initialLetter: String = displayUsername
                             .take(1)
                             .uppercase(Locale.ROOT)
                             .ifBlank { "P" }
@@ -203,7 +199,7 @@ fun ExploreSearchScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = creator.fullName.ifBlank { creator.username },
+                                        text = creator.fullName.ifBlank { displayUsername },
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp
@@ -219,7 +215,7 @@ fun ExploreSearchScreen(
                                     }
                                 }
                                 Text(
-                                    text = "@${creator.username}",
+                                    text = "@$displayUsername",
                                     color = TextSecondary,
                                     fontSize = 12.sp
                                 )
@@ -237,12 +233,24 @@ fun ExploreSearchScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Button(
                                     onClick = {
-                                        if (isFollowed) {
-                                            followedUids.remove(creatorId)
-                                            Toast.makeText(context, "Unfollowed @${creator.username}", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            followedUids.add(creatorId)
-                                            Toast.makeText(context, "Following @${creator.username}", Toast.LENGTH_SHORT).show()
+                                        if (currentUid.isBlank()) return@Button
+                                        scope.launch {
+                                            try {
+                                                val db = FirebaseFirestore.getInstance()
+                                                val myRef = db.collection("pivo_users").document(currentUid)
+                                                val targetRef = db.collection("pivo_users").document(creatorId)
+                                                if (isFollowed) {
+                                                    myRef.update("followingList", FieldValue.arrayRemove(creatorId)).await()
+                                                    targetRef.update("followersList", FieldValue.arrayRemove(currentUid)).await()
+                                                    Toast.makeText(context, "Unfollowed @$displayUsername", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    myRef.update("followingList", FieldValue.arrayUnion(creatorId)).await()
+                                                    targetRef.update("followersList", FieldValue.arrayUnion(currentUid)).await()
+                                                    Toast.makeText(context, "Following @$displayUsername", Toast.LENGTH_SHORT).show()
+                                                }
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, e.message ?: "Action failed", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(10.dp),
