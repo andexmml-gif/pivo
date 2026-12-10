@@ -32,7 +32,7 @@ class PivoRepository(
             }
     }
 
-    // 2. किसी भी यूज़र की प्रोफ़ाइल UID से निकालने के लिए (Search / Followers लिस्ट के लिए)
+    // 2. किसी भी यूज़र की प्रोफ़ाइल UID से निकालने के लिए
     fun getUserByIdFlow(userId: String): Flow<PivoUser?> {
         if (userId.isBlank()) return emptyFlow()
         return firestore.collection("pivo_users")
@@ -45,7 +45,7 @@ class PivoRepository(
             }
     }
 
-    // 3. ऐप के सारे पुराने अकाउंट्स की लिस्ट ("pivo_users" के सभी डॉक्यूमेंट्स)
+    // 3. ऐप के सारे पुराने अकाउंट्स की लिस्ट ("pivo_users")
     fun getAllUsersFlow(): Flow<ArrayList<PivoUser>> {
         return firestore.collection("pivo_users")
             .snapshots()
@@ -96,6 +96,32 @@ class PivoRepository(
                 for (doc in snapshot.documents) {
                     val row = HashMap<String, Any>()
                     row["storyId"] = doc.id
+                    val raw = doc.data
+                    if (raw != null) {
+                        for (entry in raw.entries) {
+                            val v = entry.value
+                            if (v != null) {
+                                row[entry.key] = v
+                            }
+                        }
+                    }
+                    out.add(row)
+                }
+                out
+            }
+    }
+
+    // 5B. सारी अपलोड हुई रील्स ("pivo_reels" से)
+    fun getAllReelsFlow(): Flow<ArrayList<HashMap<String, Any>>> {
+        return firestore.collection("pivo_reels")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                val out = ArrayList<HashMap<String, Any>>()
+                for (doc in snapshot.documents) {
+                    val row = HashMap<String, Any>()
+                    row["reelId"] = doc.id
+                    row["id"] = doc.id
                     val raw = doc.data
                     if (raw != null) {
                         for (entry in raw.entries) {
