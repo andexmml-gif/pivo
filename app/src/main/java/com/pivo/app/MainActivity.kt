@@ -38,6 +38,7 @@ import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.MessageScreen
+import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
 import com.pivo.app.ui.screens.SpinAndSettingsView
@@ -84,6 +85,9 @@ private fun PivoRootApp(repository: PivoRepository) {
     // Instagram-style Create Sheet State (0 = POST, 1 = STORY, 2 = REEL)
     var showCreateSheet by remember { mutableStateOf(false) }
     var createInitialMode by remember { mutableIntStateOf(0) }
+
+    // Dedicated Customizable Story Page State
+    var showStoryStudio by remember { mutableStateOf(false) }
 
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
@@ -133,6 +137,19 @@ private fun PivoRootApp(repository: PivoRepository) {
         return
     }
 
+    if (showStoryStudio) {
+        PivoStoryStudioScreen(
+            username = currentUser?.username.orEmpty(),
+            avatarUrl = currentUser?.avatarUrl.orEmpty(),
+            onClose = { showStoryStudio = false },
+            onStoryPublished = {
+                showStoryStudio = false
+                currentTab = MainTab.HOME
+            }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = VoidBlack,
         bottomBar = {
@@ -146,7 +163,6 @@ private fun PivoRootApp(repository: PivoRepository) {
                         selected = selected,
                         onClick = {
                             if (tab == MainTab.CREATE) {
-                                // Create (+) दबाने पर Instagram-style Post/Story/Reel शीट खुलेगी
                                 createInitialMode = 0
                                 showCreateSheet = true
                             } else {
@@ -186,9 +202,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenReels = { currentTab = MainTab.REELS },
                     onOpenMessages = { currentTab = MainTab.CHATS },
                     onOpenCreateStory = {
-                        // Your story या Swipe Right से सीधे Story Mode में कैमरा/गैलरी खुलेगी
-                        createInitialMode = 1
-                        showCreateSheet = true
+                        showStoryStudio = true
                     }
                 )
 
@@ -202,8 +216,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenReels = { currentTab = MainTab.REELS },
                     onOpenMessages = { currentTab = MainTab.CHATS },
                     onOpenCreateStory = {
-                        createInitialMode = 1
-                        showCreateSheet = true
+                        showStoryStudio = true
                     }
                 )
 
@@ -226,7 +239,6 @@ private fun PivoRootApp(repository: PivoRepository) {
                 )
             }
 
-            // Instagram-Style Create Dialog (Gallery + Direct Camera + Post/Story/Reel + 30s Music)
             if (showCreateSheet) {
                 PivoInstagramCreateSheet(
                     initialMode = createInitialMode,
