@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,8 +86,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
@@ -105,6 +108,7 @@ import com.pivo.app.ui.theme.VoidBlack
 import java.util.ArrayList
 import java.util.HashMap
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -334,6 +338,10 @@ fun HomeFeedScreen(
     var viewerStartIndex by remember { mutableStateOf(0) }
     var showStoryViewer by remember { mutableStateOf(false) }
 
+    // Post & Reel Studio Editor state
+    var showStudioEditor by remember { mutableStateOf(false) }
+    var editorInitialMode by remember { mutableStateOf("post") }
+
     // Swipe gesture state (Instagram style: Swipe Right -> Camera/Story, Swipe Left -> Messages)
     var totalDragX by remember { mutableFloatStateOf(0f) }
 
@@ -513,7 +521,7 @@ fun HomeFeedScreen(
             contentPadding = PaddingValues(bottom = 84.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. TOP HEADER WITH COMPACT PILL TOGGLE
+            // 1. TOP HEADER WITH COMPACT PILL TOGGLE & CREATE POST/REEL BUTTON
             item {
                 Row(
                     modifier = Modifier
@@ -601,6 +609,20 @@ fun HomeFeedScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        IconButton(
+                            onClick = {
+                                editorInitialMode = "post"
+                                showStudioEditor = true
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Create Post or Reel",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 Toast.makeText(context, "Notifications", Toast.LENGTH_SHORT).show()
@@ -895,10 +917,10 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 4. FEED POSTS
+            // 4. FEED POSTS (WITH DIRECT CREATE POST / REEL BUTTONS WHEN EMPTY)
             if (filteredPosts.isEmpty()) {
                 item {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 28.dp)
@@ -906,7 +928,8 @@ fun HomeFeedScreen(
                             .background(cardSurface)
                             .border(1.dp, borderSubtle, RoundedCornerShape(18.dp))
                             .padding(24.dp),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = if (selectedTab == 1) {
@@ -917,6 +940,32 @@ fun HomeFeedScreen(
                             color = TextSecondary,
                             fontSize = 14.sp
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    editorInitialMode = "post"
+                                    showStudioEditor = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = pinkMagenta),
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Create Post", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    editorInitialMode = "reel"
+                                    showStudioEditor = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = neonPurple),
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Create Reel", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             } else {
@@ -950,6 +999,15 @@ fun HomeFeedScreen(
                         ?: postMap["text"]?.toString()
                         ?: postMap["description"]?.toString()
                         .orEmpty()
+
+                    val overlayText = postMap["overlayText"]?.toString().orEmpty()
+                    val overlayOffsetX = (postMap["overlayOffsetX"] as? Number)?.toFloat() ?: 0f
+                    val overlayOffsetY = (postMap["overlayOffsetY"] as? Number)?.toFloat() ?: 0f
+                    val overlayColor = when (val oc = postMap["overlayColor"]) {
+                        is Number -> Color(oc.toLong().toULong())
+                        else -> Color.White
+                    }
+                    val overlaySizeSp = ((postMap["overlaySizeSp"] as? Number)?.toFloat() ?: 20f).coerceIn(14f, 34f)
 
                     val likedByList = (postMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                         ?: (postMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
@@ -1064,20 +1122,49 @@ fun HomeFeedScreen(
                         }
 
                         if (isSupportedMediaUrl(mediaUrl)) {
-                            SubcomposeAsyncImage(
-                                model = mediaUrl,
-                                contentDescription = caption,
-                                contentScale = ContentScale.Crop,
-                                success = {
-                                    SubcomposeAsyncImageContent(
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1.45f)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = mediaUrl,
+                                    contentDescription = caption,
+                                    contentScale = ContentScale.Crop,
+                                    success = {
+                                        SubcomposeAsyncImageContent(
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    },
+                                    error = {}
+                                )
+
+                                if (overlayText.isNotBlank()) {
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1.45f)
+                                            .offset {
+                                                IntOffset(
+                                                    (overlayOffsetX * 0.7f).roundToInt(),
+                                                    (overlayOffsetY * 0.7f).roundToInt()
+                                                )
+                                            }
                                             .clip(RoundedCornerShape(12.dp))
-                                    )
-                                },
-                                error = {}
-                            )
+                                            .background(Color.Black.copy(alpha = 0.42f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = overlayText,
+                                            color = overlayColor,
+                                            fontSize = overlaySizeSp.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         Row(
@@ -1353,6 +1440,17 @@ fun HomeFeedScreen(
                 stories = viewerStories,
                 initialIndex = viewerStartIndex,
                 onClose = { showStoryViewer = false }
+            )
+        }
+
+        // FULL-SCREEN POST & REEL STUDIO EDITOR OVERLAY
+        if (showStudioEditor) {
+            PivoStudioEditorScreen(
+                initialMode = editorInitialMode,
+                username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
+                avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                onClose = { showStudioEditor = false },
+                onPublished = { showStudioEditor = false }
             )
         }
 
