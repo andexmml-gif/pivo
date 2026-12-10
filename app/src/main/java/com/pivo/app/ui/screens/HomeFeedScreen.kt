@@ -181,6 +181,13 @@ private fun mapToPivoStoryItem(
     val mediaUrl = (storyMap["mediaUrl"]?.toString()
         ?: storyMap["imageUrl"]?.toString()
         .orEmpty()).trim()
+    val mediaType = storyMap["mediaType"]?.toString().orEmpty().ifBlank {
+        if (mediaUrl.lowercase(Locale.ROOT).contains("/video/upload/")) "video" else "image"
+    }
+    val videoUri = (storyMap["videoUri"]?.toString()
+        ?: if (mediaType == "video") mediaUrl else "").trim()
+    val durationSec = ((storyMap["durationSec"] as? Number)?.toInt() ?: 15).coerceIn(15, 60)
+
     val caption = storyMap["caption"]?.toString()
         ?: storyMap["text"]?.toString()
         .orEmpty()
@@ -228,6 +235,9 @@ private fun mapToPivoStoryItem(
         username = uname,
         avatarUrl = avatar,
         mediaUrl = mediaUrl,
+        mediaType = mediaType,
+        videoUri = videoUri,
+        durationSec = durationSec,
         caption = caption,
         location = location,
         filterName = filterName,
@@ -381,6 +391,11 @@ fun HomeFeedScreen(
                 val uid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
                 uid == currentUid
             }
+            .sortedBy {
+                (it["createdAt"] as? Number)?.toLong()
+                    ?: (it["timestamp"] as? Number)?.toLong()
+                    ?: 0L
+            }
             .map {
                 mapToPivoStoryItem(
                     storyMap = it,
@@ -390,7 +405,7 @@ fun HomeFeedScreen(
             }
     }
 
-    val mutualFriendsStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid, allUsers) {
+    val allMutualFriendStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid, allUsers) {
         activeStories
             .filter { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
@@ -399,7 +414,11 @@ fun HomeFeedScreen(
                     myFollowingSet.contains(storyUid) &&
                     myFollowersSet.contains(storyUid)
             }
-            .distinctBy { it["userId"]?.toString() ?: it["uid"]?.toString().orEmpty() }
+            .sortedBy {
+                (it["createdAt"] as? Number)?.toLong()
+                    ?: (it["timestamp"] as? Number)?.toLong()
+                    ?: 0L
+            }
             .map { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
                 val author = allUsers.find { it.uid == storyUid }
@@ -409,6 +428,10 @@ fun HomeFeedScreen(
                     overrideAvatar = author?.avatarUrl
                 )
             }
+    }
+
+    val mutualFriendRingItems = remember(allMutualFriendStories) {
+        allMutualFriendStories.distinctBy { it.userId }
     }
 
     val filteredPosts = remember(rawPosts, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
@@ -705,9 +728,9 @@ fun HomeFeedScreen(
                     }
 
                     itemsIndexed(
-                        mutualFriendsStories,
-                        key = { _, story -> story.storyId }
-                    ) { index, friendStory ->
+                        mutualFriendRingItems,
+                        key = { _, story -> story.userId }
+                    ) { _, friendStory ->
                         val uname = friendStory.username.ifBlank { "friend" }
                         val avatar = friendStory.avatarUrl.ifBlank { friendStory.mediaUrl }
                         val letter = uname.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
@@ -717,8 +740,10 @@ fun HomeFeedScreen(
                             modifier = Modifier
                                 .width(68.dp)
                                 .clickable {
-                                    viewerStories = mutualFriendsStories
-                                    viewerStartIndex = index
+                                    val startIdx = allMutualFriendStories.indexOfFirst { it.userId == friendStory.userId }
+                                        .coerceAtLeast(0)
+                                    viewerStories = allMutualFriendStories
+                                    viewerStartIndex = startIdx
                                     showStoryViewer = true
                                 }
                         ) {
