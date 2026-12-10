@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -160,6 +161,88 @@ private fun isSupportedMediaUrl(url: String): Boolean {
     return url.startsWith("http") || url.startsWith("data:image")
 }
 
+private fun mapToPivoStoryItem(
+    storyMap: Map<String, Any>,
+    overrideUsername: String? = null,
+    overrideAvatar: String? = null
+): PivoStoryItem {
+    val storyId = storyMap["storyId"]?.toString().orEmpty().ifBlank {
+        storyMap.hashCode().toString()
+    }
+    val userId = storyMap["userId"]?.toString()
+        ?: storyMap["uid"]?.toString()
+        .orEmpty()
+    val uname = overrideUsername?.ifBlank { null }
+        ?: storyMap["username"]?.toString()
+        ?: "pivo_user"
+    val avatar = overrideAvatar?.ifBlank { null }
+        ?: storyMap["avatarUrl"]?.toString()
+        .orEmpty()
+    val mediaUrl = (storyMap["mediaUrl"]?.toString()
+        ?: storyMap["imageUrl"]?.toString()
+        .orEmpty()).trim()
+    val caption = storyMap["caption"]?.toString()
+        ?: storyMap["text"]?.toString()
+        .orEmpty()
+    val location = storyMap["location"]?.toString().orEmpty()
+    val filterName = storyMap["filterName"]?.toString().orEmpty().ifBlank { "Original" }
+    val songTitle = storyMap["songTitle"]?.toString().orEmpty()
+    val songArtist = storyMap["songArtist"]?.toString().orEmpty()
+    val songPreviewUrl = storyMap["songPreviewUrl"]?.toString().orEmpty()
+
+    val rawThemeColors = (storyMap["themeColors"] as? List<*>)?.mapNotNull { entry ->
+        when (entry) {
+            is Number -> Color(entry.toLong().toULong())
+            is String -> entry.toLongOrNull()?.let { Color(it.toULong()) }
+            else -> null
+        }
+    }.orEmpty()
+
+    val themeColors = if (rawThemeColors.size >= 2) {
+        rawThemeColors
+    } else {
+        listOf(Color(0xFF1A0B2E), Color(0xFF6D28D9), Color(0xFFEC4899))
+    }
+
+    val accentColor = when (val acc = storyMap["accentColor"]) {
+        is Number -> Color(acc.toLong().toULong())
+        is String -> acc.toLongOrNull()?.let { Color(it.toULong()) } ?: Color(0xFFF472B6)
+        else -> Color(0xFFF472B6)
+    }
+
+    val textColor = when (val tc = storyMap["textColor"]) {
+        is Number -> Color(tc.toLong().toULong())
+        is String -> tc.toLongOrNull()?.let { Color(it.toULong()) } ?: Color.White
+        else -> Color.White
+    }
+
+    val fontSizeSp = ((storyMap["fontSizeSp"] as? Number)?.toFloat() ?: 22f).coerceIn(14f, 36f)
+    val isSerif = storyMap["isSerif"] as? Boolean ?: false
+    val createdAt = (storyMap["createdAt"] as? Number)?.toLong()
+        ?: (storyMap["timestamp"] as? Number)?.toLong()
+        ?: System.currentTimeMillis()
+
+    return PivoStoryItem(
+        storyId = storyId,
+        userId = userId,
+        username = uname,
+        avatarUrl = avatar,
+        mediaUrl = mediaUrl,
+        caption = caption,
+        location = location,
+        filterName = filterName,
+        songTitle = songTitle,
+        songArtist = songArtist,
+        songPreviewUrl = songPreviewUrl,
+        themeColors = themeColors,
+        accentColor = accentColor,
+        textColor = textColor,
+        fontSizeSp = fontSizeSp,
+        isSerif = isSerif,
+        createdAt = createdAt
+    )
+}
+
 @Composable
 fun HomeFeedScreen(
     repository: PivoRepository,
@@ -236,6 +319,11 @@ fun HomeFeedScreen(
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
 
+    // Story viewer state
+    var viewerStories by remember { mutableStateOf<List<PivoStoryItem>>(emptyList()) }
+    var viewerStartIndex by remember { mutableStateOf(0) }
+    var showStoryViewer by remember { mutableStateOf(false) }
+
     // Swipe gesture state (Instagram style: Swipe Right -> Camera/Story, Swipe Left -> Messages)
     var totalDragX by remember { mutableFloatStateOf(0f) }
 
@@ -287,14 +375,22 @@ fun HomeFeedScreen(
         }
     }
 
-    val myActiveStory = remember(activeStories, currentUid) {
-        activeStories.firstOrNull { storyMap ->
-            val uid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
-            uid == currentUid
-        }
+    val myActiveStories = remember(activeStories, currentUid, currentUser) {
+        activeStories
+            .filter { storyMap ->
+                val uid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
+                uid == currentUid
+            }
+            .map {
+                mapToPivoStoryItem(
+                    storyMap = it,
+                    overrideUsername = currentUser?.username,
+                    overrideAvatar = currentUser?.avatarUrl
+                )
+            }
     }
 
-    val mutualFriendsStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid) {
+    val mutualFriendsStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid, allUsers) {
         activeStories
             .filter { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
@@ -304,6 +400,15 @@ fun HomeFeedScreen(
                     myFollowersSet.contains(storyUid)
             }
             .distinctBy { it["userId"]?.toString() ?: it["uid"]?.toString().orEmpty() }
+            .map { storyMap ->
+                val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
+                val author = allUsers.find { it.uid == storyUid }
+                mapToPivoStoryItem(
+                    storyMap = storyMap,
+                    overrideUsername = author?.username,
+                    overrideAvatar = author?.avatarUrl
+                )
+            }
     }
 
     val filteredPosts = remember(rawPosts, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
@@ -509,15 +614,14 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item(key = "your_story_slot") {
-                        val hasActiveStory = myActiveStory != null
+                        val hasActiveStory = myActiveStories.isNotEmpty()
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.clickable {
                                 if (hasActiveStory) {
-                                    val cap = myActiveStory?.get("caption")?.toString()
-                                        ?: myActiveStory?.get("text")?.toString()
-                                        ?: "Your active story"
-                                    Toast.makeText(context, cap, Toast.LENGTH_SHORT).show()
+                                    viewerStories = myActiveStories
+                                    viewerStartIndex = 0
+                                    showStoryViewer = true
                                 } else {
                                     onOpenCreateStory()
                                 }
@@ -600,19 +704,12 @@ fun HomeFeedScreen(
                         }
                     }
 
-                    items(
+                    itemsIndexed(
                         mutualFriendsStories,
-                        key = { it["storyId"]?.toString() ?: it.hashCode().toString() }
-                    ) { storyMap ->
-                        val storyUid = storyMap["userId"]?.toString()
-                            ?: storyMap["uid"]?.toString().orEmpty()
-                        val author = allUsers.find { it.uid == storyUid }
-                        val uname = author?.username?.ifBlank { null }
-                            ?: storyMap["username"]?.toString()
-                            ?: "friend"
-                        val avatar = author?.avatarUrl?.ifBlank { null }
-                            ?: storyMap["avatarUrl"]?.toString()
-                            ?: storyMap["mediaUrl"]?.toString().orEmpty()
+                        key = { _, story -> story.storyId }
+                    ) { index, friendStory ->
+                        val uname = friendStory.username.ifBlank { "friend" }
+                        val avatar = friendStory.avatarUrl.ifBlank { friendStory.mediaUrl }
                         val letter = uname.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
 
                         Column(
@@ -620,10 +717,9 @@ fun HomeFeedScreen(
                             modifier = Modifier
                                 .width(68.dp)
                                 .clickable {
-                                    val caption = storyMap["caption"]?.toString()
-                                        ?: storyMap["text"]?.toString()
-                                        ?: "Story by @$uname"
-                                    Toast.makeText(context, caption, Toast.LENGTH_SHORT).show()
+                                    viewerStories = mutualFriendsStories
+                                    viewerStartIndex = index
+                                    showStoryViewer = true
                                 }
                         ) {
                             Box(
@@ -1224,6 +1320,15 @@ fun HomeFeedScreen(
                     }
                 }
             }
+        }
+
+        // FULL-SCREEN STORY VIEWER OVERLAY
+        if (showStoryViewer && viewerStories.isNotEmpty()) {
+            PivoStoryViewerScreen(
+                stories = viewerStories,
+                initialIndex = viewerStartIndex,
+                onClose = { showStoryViewer = false }
+            )
         }
 
         // 3-DOT POST OPTIONS DIALOG
