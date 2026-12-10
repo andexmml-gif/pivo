@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -121,6 +122,7 @@ data class PivoStoryItem(
     val mediaUrl: String,
     val mediaType: String = "image",
     val videoUri: String = "",
+    val durationSec: Int = 15,
     val caption: String,
     val location: String,
     val filterName: String,
@@ -168,6 +170,7 @@ private val StoryAudioPresets = listOf(
 )
 
 private val StoryFilterPresets = listOf("Original", "Vivid", "Warm", "Cool", "B&W")
+private val PhotoDurationOptions = listOf(15, 20, 25, 30)
 
 private val StoryTextColors = listOf(
     Color.White,
@@ -253,6 +256,7 @@ fun PivoStoryStudioScreen(
     var textSizeSp by remember { mutableFloatStateOf(22f) }
     var isSerifFont by remember { mutableStateOf(false) }
     var showTextEditor by remember { mutableStateOf(false) }
+    var selectedPhotoDurationSec by remember { mutableIntStateOf(15) }
 
     var storyText by remember { mutableStateOf("") }
     var captionText by remember { mutableStateOf("") }
@@ -339,7 +343,7 @@ fun PivoStoryStudioScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Bar (Single clean primary action)
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -393,6 +397,8 @@ fun PivoStoryStudioScreen(
                                     ""
                                 }
 
+                                val finalDurationSec = if (isVid) 60 else selectedPhotoDurationSec.coerceIn(15, 30)
+
                                 val storyDoc = hashMapOf<String, Any>(
                                     "storyId" to storyId,
                                     "userId" to currentUid,
@@ -403,6 +409,7 @@ fun PivoStoryStudioScreen(
                                     "imageUrl" to if (!isVid) uploadedUrl else "",
                                     "mediaType" to if (isVid) "video" else "image",
                                     "videoUri" to if (isVid) uploadedUrl else "",
+                                    "durationSec" to finalDurationSec,
                                     "caption" to finalCaption,
                                     "text" to finalCaption,
                                     "location" to locationText.trim(),
@@ -479,6 +486,72 @@ fun PivoStoryStudioScreen(
                             fontSize = 12.sp,
                             fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium
                         )
+                    }
+                }
+            }
+
+            // Photo / Text Duration Selector (15s, 20s, 25s, 30s) or Video Auto (Max 60s)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPill(RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Timer,
+                        contentDescription = null,
+                        tint = activeTheme.accent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Duration",
+                        color = TextPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (selectedMediaUri != null && selectedMediaType == "video") {
+                    Text(
+                        text = "Auto (Max 60s)",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PhotoDurationOptions.forEach { sec ->
+                            val isSelected = selectedPhotoDurationSec == sec
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) activeTheme.accent.copy(alpha = 0.50f)
+                                        else Color.White.copy(alpha = 0.10f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) Color.White.copy(alpha = 0.70f)
+                                        else Color.White.copy(alpha = 0.18f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedPhotoDurationSec = sec }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${sec}s",
+                                    color = TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -698,7 +771,7 @@ fun PivoStoryStudioScreen(
                 )
             )
 
-            // Glass Music Row (Single preview toggle)
+            // Glass Music Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -826,12 +899,21 @@ fun PivoStoryViewerScreen(
     var replyText by remember(item.storyId) { mutableStateOf("") }
     var progress by remember(item.storyId) { mutableFloatStateOf(0f) }
     var showMoreMenu by remember(item.storyId) { mutableStateOf(false) }
+    var videoDurationMs by remember(item.storyId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(currentIdx, stories.size, isVideoStory, showMoreMenu) {
+    LaunchedEffect(currentIdx, stories.size, isVideoStory, showMoreMenu, videoDurationMs) {
         if (showMoreMenu) return@LaunchedEffect
-        val totalMs = if (isVideoStory) 12_000L else 5_000L
-        val steps = 50
-        val stepDelay = totalMs / steps
+        if (isVideoStory && videoDurationMs <= 0) return@LaunchedEffect
+
+        // Video: natural duration up to max 60s | Photo/Text: user-selected 15s..30s
+        val totalMs = if (isVideoStory) {
+            videoDurationMs.toLong().coerceIn(1_000L, 60_000L)
+        } else {
+            (item.durationSec.coerceIn(15, 30) * 1000L)
+        }
+
+        val steps = 100
+        val stepDelay = (totalMs / steps).coerceAtLeast(20L)
         val startStep = (progress * steps).toInt().coerceIn(0, steps)
         for (step in (startStep + 1)..steps) {
             delay(stepDelay)
@@ -883,10 +965,14 @@ fun PivoStoryViewerScreen(
                             videoViewRef = this
                             setVideoURI(Uri.parse(resolvedVideoUrl))
                             setOnPreparedListener { mp ->
-                                mp.isLooping = true
+                                mp.isLooping = false
+                                videoDurationMs = mp.duration.coerceAtLeast(1_000)
                                 start()
                             }
-                            setOnErrorListener { _, _, _ -> true }
+                            setOnErrorListener { _, _, _ ->
+                                videoDurationMs = 15_000
+                                true
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -1121,7 +1207,7 @@ fun PivoStoryViewerScreen(
                 }
             }
 
-            // Bottom Glass Bar: Own Story -> Status + Delete | Friend's Story -> Reply + Single Like & Send
+            // Bottom Glass Bar
             if (isOwnStory) {
                 Row(
                     modifier = Modifier
