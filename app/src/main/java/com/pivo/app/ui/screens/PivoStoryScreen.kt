@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
+import android.widget.MediaController
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,7 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatSize
@@ -84,11 +85,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
@@ -121,6 +122,8 @@ data class PivoStoryItem(
     val username: String,
     val avatarUrl: String,
     val mediaUrl: String,
+    val mediaType: String = "image",
+    val videoUri: String = "",
     val caption: String,
     val location: String,
     val filterName: String,
@@ -218,6 +221,13 @@ private fun storyFilterMatrix(filterName: String): ColorFilter? {
     }
 }
 
+private fun isVideoMediaUri(context: Context, uri: Uri): Boolean {
+    val mime = context.contentResolver.getType(uri).orEmpty()
+    if (mime.startsWith("video/")) return true
+    val lower = uri.toString().lowercase(Locale.ROOT)
+    return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".3gp")
+}
+
 private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
     try {
         val stream = context.contentResolver.openInputStream(uri) ?: return@withContext ""
@@ -225,7 +235,7 @@ private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = with
         stream.close()
         if (decoded == null) return@withContext ""
 
-        val maxSide = 900
+        val maxSide = 640
         val scale = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height, 1f)
         val resized = Bitmap.createScaledBitmap(
             decoded,
@@ -234,8 +244,15 @@ private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = with
             true
         )
         val out = ByteArrayOutputStream()
-        resized.compress(Bitmap.CompressFormat.JPEG, 76, out)
-        val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        resized.compress(Bitmap.CompressFormat.JPEG, 60, out)
+        val bytes = if (out.size() > 650_000) {
+            out.reset()
+            resized.compress(Bitmap.CompressFormat.JPEG, 42, out)
+            out.toByteArray()
+        } else {
+            out.toByteArray()
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         "data:image/jpeg;base64,$base64"
     } catch (_: Exception) {
         ""
@@ -265,6 +282,7 @@ fun PivoStoryStudioScreen(
     var captionText by remember { mutableStateOf("") }
     var locationText by remember { mutableStateOf("") }
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedMediaType by remember { mutableStateOf("image") }
     var isPublishing by remember { mutableStateOf(false) }
 
     var trackIndex by remember { mutableIntStateOf(0) }
@@ -319,13 +337,19 @@ fun PivoStoryStudioScreen(
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) selectedMediaUri = uri
+        if (uri != null) {
+            selectedMediaUri = uri
+            selectedMediaType = if (isVideoMediaUri(context, uri)) "video" else "image"
+        }
     }
 
     val cameraCapture = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success) selectedMediaUri = cameraUri
+        if (success) {
+            selectedMediaUri = cameraUri
+            selectedMediaType = "image"
+        }
     }
 
     Surface(
@@ -366,7 +390,7 @@ fun PivoStoryStudioScreen(
                     onClick = {
                         val finalCaption = storyText.trim().ifBlank { captionText.trim() }
                         if (selectedMediaUri == null && finalCaption.isBlank()) {
-                            Toast.makeText(context, "Photo chuno ya story text likho!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Photo/video chuno ya story text likho!", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (currentUid.isBlank()) {
@@ -379,7 +403,18 @@ fun PivoStoryStudioScreen(
                         scope.launch {
                             val storyId = UUID.randomUUID().toString()
                             val now = System.currentTimeMillis()
-                            val mediaData = selectedMediaUri?.let { encodeStoryBitmap(context, it) }.orEmpty()
+                            val activeUri = selectedMediaUri
+                            val isVid = activeUri != null && selectedMediaType == "video"
+                            val encodedPhoto = if (activeUri != null && !isVid) {
+                                encodeStoryBitmap(context, activeUri)
+                            } else {
+                                ""
+                            }
+                            val savedVideoUri = if (activeUri != null && isVid) {
+                                activeUri.toString()
+                            } else {
+                                ""
+                            }
 
                             val storyDoc = hashMapOf<String, Any>(
                                 "storyId" to storyId,
@@ -387,7 +422,9 @@ fun PivoStoryStudioScreen(
                                 "uid" to currentUid,
                                 "username" to username.ifBlank { "user" },
                                 "avatarUrl" to avatarUrl,
-                                "mediaUrl" to mediaData,
+                                "mediaUrl" to encodedPhoto,
+                                "mediaType" to if (isVid) "video" else "image",
+                                "videoUri" to savedVideoUri,
                                 "caption" to finalCaption,
                                 "text" to finalCaption,
                                 "location" to locationText.trim(),
@@ -473,14 +510,31 @@ fun PivoStoryStudioScreen(
                     .background(Brush.linearGradient(activeTheme.colors))
                     .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
             ) {
-                if (selectedMediaUri != null) {
-                    SubcomposeAsyncImage(
-                        model = selectedMediaUri,
-                        contentDescription = "Story Preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = storyFilterMatrix(selectedFilter),
-                        modifier = Modifier.fillMaxSize()
-                    )
+                val mediaUri = selectedMediaUri
+                if (mediaUri != null) {
+                    if (selectedMediaType == "video") {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    setVideoURI(mediaUri)
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        start()
+                                    }
+                                }
+                            },
+                            update = { vv -> vv.setVideoURI(mediaUri) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        SubcomposeAsyncImage(
+                            model = mediaUri,
+                            contentDescription = "Story Preview",
+                            contentScale = ContentScale.Crop,
+                            colorFilter = storyFilterMatrix(selectedFilter),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -565,10 +619,10 @@ fun PivoStoryStudioScreen(
                     )
                     StoryGlassActionButton(
                         icon = Icons.Default.PhotoLibrary,
-                        label = "Gallery",
+                        label = "Media",
                         onClick = {
                             galleryPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
                         }
                     )
@@ -725,10 +779,18 @@ fun PivoStoryStudioScreen(
                 Box(
                     modifier = Modifier
                         .glassPill(RoundedCornerShape(10.dp))
-                        .clickable { selectedMediaUri = null }
+                        .clickable {
+                            selectedMediaUri = null
+                            selectedMediaType = "image"
+                        }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
-                    Text("Clear Photo", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (selectedMediaType == "video") "Clear Video" else "Clear Photo",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
@@ -768,16 +830,19 @@ fun PivoStoryViewerScreen(
     var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.size - 1)) }
     val item = stories[currentIdx]
     val isOwnStory = item.userId == currentUid && currentUid.isNotBlank()
+    val isVideoStory = item.mediaType == "video" && item.videoUri.isNotBlank()
 
     var isLiked by remember(item.storyId) { mutableStateOf(false) }
     var replyText by remember(item.storyId) { mutableStateOf("") }
     var progress by remember(item.storyId) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(currentIdx, stories.size) {
+    LaunchedEffect(currentIdx, stories.size, isVideoStory) {
         progress = 0f
+        val totalMs = if (isVideoStory) 12_000L else 5_000L
         val steps = 50
+        val stepDelay = totalMs / steps
         for (step in 1..steps) {
-            delay(100L)
+            delay(stepDelay)
             progress = step / steps.toFloat()
         }
         if (currentIdx < stories.size - 1) {
@@ -809,7 +874,22 @@ fun PivoStoryViewerScreen(
                 .fillMaxSize()
                 .background(bgBrush)
         ) {
-            if (item.mediaUrl.startsWith("http") || item.mediaUrl.startsWith("data:image")) {
+            if (isVideoStory) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoURI(Uri.parse(item.videoUri))
+                            setMediaController(MediaController(ctx).apply { setAnchorView(this@apply) })
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                            }
+                        }
+                    },
+                    update = { vv -> vv.setVideoURI(Uri.parse(item.videoUri)) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (item.mediaUrl.startsWith("http") || item.mediaUrl.startsWith("data:image")) {
                 SubcomposeAsyncImage(
                     model = item.mediaUrl,
                     contentDescription = item.caption,
@@ -817,20 +897,21 @@ fun PivoStoryViewerScreen(
                     colorFilter = storyFilterMatrix(item.filterName),
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.65f)
-                                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.45f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.65f)
                             )
                         )
-                )
-            }
+                    )
+            )
 
             // Full-screen Left (Previous) & Right (Next) Tap Zones
             Row(modifier = Modifier.fillMaxSize()) {
