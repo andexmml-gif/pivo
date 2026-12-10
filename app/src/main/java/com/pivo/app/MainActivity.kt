@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,13 +31,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.components.PivoInstagramCreateSheet
 import com.pivo.app.ui.screens.AuthScreen
 import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.MessageScreen
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
+import com.pivo.app.ui.screens.PivoStudioEditorScreen
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
 import com.pivo.app.ui.screens.SpinAndSettingsView
@@ -82,9 +81,9 @@ private fun PivoRootApp(repository: PivoRepository) {
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
-    // Instagram-style Create Sheet State (0 = POST, 1 = STORY, 2 = REEL)
-    var showCreateSheet by remember { mutableStateOf(false) }
-    var createInitialMode by remember { mutableIntStateOf(0) }
+    // Post & Reel Studio Editor State ("post" or "reel")
+    var showStudioEditor by remember { mutableStateOf(false) }
+    var studioInitialMode by remember { mutableStateOf("post") }
 
     // Dedicated Customizable Story Page State
     var showStoryStudio by remember { mutableStateOf(false) }
@@ -150,6 +149,25 @@ private fun PivoRootApp(repository: PivoRepository) {
         return
     }
 
+    if (showStudioEditor) {
+        PivoStudioEditorScreen(
+            initialMode = studioInitialMode,
+            username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
+            avatarUrl = currentUser?.avatarUrl.orEmpty(),
+            onClose = {
+                showStudioEditor = false
+                if (currentTab == MainTab.CREATE) {
+                    currentTab = MainTab.HOME
+                }
+            },
+            onPublished = {
+                showStudioEditor = false
+                currentTab = if (studioInitialMode == "reel") MainTab.REELS else MainTab.HOME
+            }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = VoidBlack,
         bottomBar = {
@@ -163,8 +181,8 @@ private fun PivoRootApp(repository: PivoRepository) {
                         selected = selected,
                         onClick = {
                             if (tab == MainTab.CREATE) {
-                                createInitialMode = 0
-                                showCreateSheet = true
+                                studioInitialMode = "post"
+                                showStudioEditor = true
                             } else {
                                 currentTab = tab
                             }
@@ -236,18 +254,6 @@ private fun PivoRootApp(repository: PivoRepository) {
                 MainTab.PROFILE -> ProfileScreen(
                     repository = repository,
                     onOpenSettings = { showSpinAndSettings = true }
-                )
-            }
-
-            if (showCreateSheet) {
-                PivoInstagramCreateSheet(
-                    initialMode = createInitialMode,
-                    username = currentUser?.username.orEmpty(),
-                    avatarUrl = currentUser?.avatarUrl.orEmpty(),
-                    onDismiss = {
-                        showCreateSheet = false
-                        currentTab = MainTab.HOME
-                    }
                 )
             }
         }
