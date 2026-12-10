@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatSize
@@ -86,8 +87,6 @@ import androidx.core.content.FileProvider
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.pivo.app.music.PivoMusicLibrary
-import com.pivo.app.music.PivoTrack
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -104,6 +103,14 @@ data class PivoStoryTheme(
     val name: String,
     val colors: List<Color>,
     val accent: Color
+)
+
+data class StoryAudioItem(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val previewUrl: String,
+    val hookStartSec: Int = 0
 )
 
 data class PivoStoryItem(
@@ -132,6 +139,30 @@ val PivoStoryThemes = listOf(
     PivoStoryTheme("Sunset Vibe", listOf(Color(0xFF4C0519), Color(0xFFBE123C), Color(0xFFF59E0B)), Color(0xFFFDE047)),
     PivoStoryTheme("Cyber Aqua", listOf(Color(0xFF042F2E), Color(0xFF0F766E), Color(0xFF2563EB)), Color(0xFF5EEAD4)),
     PivoStoryTheme("Royal Gold", listOf(Color(0xFF18181B), Color(0xFF451A03), Color(0xFFB45309)), Color(0xFFFBBF24))
+)
+
+private val StoryAudioPresets = listOf(
+    StoryAudioItem(
+        id = "track_1",
+        title = "Neon Midnight",
+        artist = "Pivo Studio",
+        previewUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
+        hookStartSec = 10
+    ),
+    StoryAudioItem(
+        id = "track_2",
+        title = "Bass Drop Pulse",
+        artist = "Pivo Beats",
+        previewUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",
+        hookStartSec = 15
+    ),
+    StoryAudioItem(
+        id = "track_3",
+        title = "Cosmic Vibe",
+        artist = "Pivo Originals",
+        previewUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3",
+        hookStartSec = 5
+    )
 )
 
 private val StoryFilterPresets = listOf("Original", "Vivid", "Warm", "Cool", "B&W")
@@ -234,9 +265,8 @@ fun PivoStoryStudioScreen(
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var isPublishing by remember { mutableStateOf(false) }
 
-    val tracks = remember { PivoMusicLibrary.defaultTracks }
     var trackIndex by remember { mutableIntStateOf(0) }
-    val activeTrack: PivoTrack = tracks[trackIndex % tracks.size]
+    val activeTrack: StoryAudioItem = StoryAudioPresets[trackIndex % StoryAudioPresets.size]
     var isMusicPlaying by remember { mutableStateOf(false) }
 
     val activeTheme = PivoStoryThemes[selectedThemeIndex]
@@ -508,7 +538,7 @@ fun PivoStoryStudioScreen(
                     }
                 }
 
-                // Glass Vertical Tool Stack (No duplicate controls)
+                // Glass Vertical Tool Stack
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -524,7 +554,7 @@ fun PivoStoryStudioScreen(
                     StoryGlassActionButton(
                         icon = Icons.Default.MusicNote,
                         label = "Song",
-                        onClick = { trackIndex = (trackIndex + 1) % tracks.size }
+                        onClick = { trackIndex = (trackIndex + 1) % StoryAudioPresets.size }
                     )
                     StoryGlassActionButton(
                         icon = Icons.Default.Palette,
@@ -636,7 +666,7 @@ fun PivoStoryStudioScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassPill(RoundedCornerShape(14.dp))
-                    .clickable { trackIndex = (trackIndex + 1) % tracks.size }
+                    .clickable { trackIndex = (trackIndex + 1) % StoryAudioPresets.size }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -730,7 +760,7 @@ fun PivoStoryViewerScreen(
     if (stories.isEmpty()) return
 
     val context = LocalContext.current
-    var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex)) }
+    var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.size - 1)) }
     val item = stories[currentIdx]
 
     var isLiked by remember(item.storyId) { mutableStateOf(false) }
@@ -835,7 +865,7 @@ fun PivoStoryViewerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.clickable {
-                            if (currentIdx < stories.lastIndex) currentIdx++
+                            if (currentIdx < stories.size - 1) currentIdx++
                         }
                     ) {
                         Box(
@@ -901,7 +931,7 @@ fun PivoStoryViewerScreen(
                 }
             }
 
-            // Bottom Glass Reply Bar (Single Like & Send, Pivo Coins removed)
+            // Bottom Glass Reply Bar (Single Like & Send)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
