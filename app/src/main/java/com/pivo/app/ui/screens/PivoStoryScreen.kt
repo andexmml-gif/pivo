@@ -1,12 +1,8 @@
 package com.pivo.app.ui.screens
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
-import android.util.Base64
-import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.LocationOn
@@ -52,6 +49,8 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -90,17 +89,15 @@ import androidx.core.content.FileProvider
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.pivo.app.data.remote.CloudinaryUploader
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class PivoStoryTheme(
     val name: String,
@@ -228,35 +225,13 @@ private fun isVideoMediaUri(context: Context, uri: Uri): Boolean {
     return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".3gp")
 }
 
-private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
-    try {
-        val stream = context.contentResolver.openInputStream(uri) ?: return@withContext ""
-        val decoded = BitmapFactory.decodeStream(stream)
-        stream.close()
-        if (decoded == null) return@withContext ""
-
-        val maxSide = 640
-        val scale = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height, 1f)
-        val resized = Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * scale).toInt().coerceAtLeast(1),
-            (decoded.height * scale).toInt().coerceAtLeast(1),
-            true
-        )
-        val out = ByteArrayOutputStream()
-        resized.compress(Bitmap.CompressFormat.JPEG, 60, out)
-        val bytes = if (out.size() > 650_000) {
-            out.reset()
-            resized.compress(Bitmap.CompressFormat.JPEG, 42, out)
-            out.toByteArray()
-        } else {
-            out.toByteArray()
-        }
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        "data:image/jpeg;base64,$base64"
-    } catch (_: Exception) {
-        ""
-    }
+private fun isVideoUrl(url: String): Boolean {
+    val lower = url.lowercase(Locale.ROOT)
+    return lower.contains("/video/upload/") ||
+        lower.endsWith(".mp4") ||
+        lower.endsWith(".mov") ||
+        lower.endsWith(".webm") ||
+        lower.endsWith(".mkv")
 }
 
 @Composable
@@ -269,6 +244,7 @@ fun PivoStoryStudioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
+    val uploader = remember { CloudinaryUploader() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
@@ -401,61 +377,67 @@ fun PivoStoryStudioScreen(
                         isPublishing = true
                         isMusicPlaying = false
                         scope.launch {
-                            val storyId = UUID.randomUUID().toString()
-                            val now = System.currentTimeMillis()
-                            val activeUri = selectedMediaUri
-                            val isVid = activeUri != null && selectedMediaType == "video"
-                            val encodedPhoto = if (activeUri != null && !isVid) {
-                                encodeStoryBitmap(context, activeUri)
-                            } else {
-                                ""
-                            }
-                            val savedVideoUri = if (activeUri != null && isVid) {
-                                activeUri.toString()
-                            } else {
-                                ""
-                            }
+                            try {
+                                val storyId = UUID.randomUUID().toString()
+                                val now = System.currentTimeMillis()
+                                val activeUri = selectedMediaUri
+                                val isVid = activeUri != null && selectedMediaType == "video"
 
-                            val storyDoc = hashMapOf<String, Any>(
-                                "storyId" to storyId,
-                                "userId" to currentUid,
-                                "uid" to currentUid,
-                                "username" to username.ifBlank { "user" },
-                                "avatarUrl" to avatarUrl,
-                                "mediaUrl" to encodedPhoto,
-                                "mediaType" to if (isVid) "video" else "image",
-                                "videoUri" to savedVideoUri,
-                                "caption" to finalCaption,
-                                "text" to finalCaption,
-                                "location" to locationText.trim(),
-                                "filterName" to selectedFilter,
-                                "songTitle" to activeTrack.title,
-                                "songArtist" to activeTrack.artist,
-                                "songPreviewUrl" to activeTrack.previewUrl,
-                                "themeName" to activeTheme.name,
-                                "themeColors" to activeTheme.colors.map { it.value.toLong() },
-                                "accentColor" to activeTheme.accent.value.toLong(),
-                                "textColor" to activeTextColor.value.toLong(),
-                                "fontSizeSp" to textSizeSp,
-                                "isSerif" to isSerifFont,
-                                "createdAt" to now,
-                                "timestamp" to now,
-                                "expiresAt" to (now + 24L * 60L * 60L * 1000L)
-                            )
+                                val uploadedUrl = if (activeUri != null) {
+                                    uploader.uploadMedia(
+                                        context = context,
+                                        uri = activeUri,
+                                        isVideo = isVid
+                                    )
+                                } else {
+                                    ""
+                                }
 
-                            firestore.collection("pivo_stories")
-                                .document(storyId)
-                                .set(storyDoc)
-                                .addOnSuccessListener {
-                                    isPublishing = false
-                                    Toast.makeText(context, "Story posted!", Toast.LENGTH_SHORT).show()
-                                    onStoryPublished()
-                                    onClose()
-                                }
-                                .addOnFailureListener { e ->
-                                    isPublishing = false
-                                    Toast.makeText(context, e.message ?: "Story post nahi ho payi", Toast.LENGTH_SHORT).show()
-                                }
+                                val storyDoc = hashMapOf<String, Any>(
+                                    "storyId" to storyId,
+                                    "userId" to currentUid,
+                                    "uid" to currentUid,
+                                    "username" to username.ifBlank { "user" },
+                                    "avatarUrl" to avatarUrl,
+                                    "mediaUrl" to uploadedUrl,
+                                    "imageUrl" to if (!isVid) uploadedUrl else "",
+                                    "mediaType" to if (isVid) "video" else "image",
+                                    "videoUri" to if (isVid) uploadedUrl else "",
+                                    "caption" to finalCaption,
+                                    "text" to finalCaption,
+                                    "location" to locationText.trim(),
+                                    "filterName" to selectedFilter,
+                                    "songTitle" to activeTrack.title,
+                                    "songArtist" to activeTrack.artist,
+                                    "songPreviewUrl" to activeTrack.previewUrl,
+                                    "themeName" to activeTheme.name,
+                                    "themeColors" to activeTheme.colors.map { it.value.toLong() },
+                                    "accentColor" to activeTheme.accent.value.toLong(),
+                                    "textColor" to activeTextColor.value.toLong(),
+                                    "fontSizeSp" to textSizeSp,
+                                    "isSerif" to isSerifFont,
+                                    "createdAt" to now,
+                                    "timestamp" to now,
+                                    "expiresAt" to (now + 24L * 60L * 60L * 1000L)
+                                )
+
+                                firestore.collection("pivo_stories")
+                                    .document(storyId)
+                                    .set(storyDoc)
+                                    .addOnSuccessListener {
+                                        isPublishing = false
+                                        Toast.makeText(context, "Story posted!", Toast.LENGTH_SHORT).show()
+                                        onStoryPublished()
+                                        onClose()
+                                    }
+                                    .addOnFailureListener { e ->
+                                        isPublishing = false
+                                        Toast.makeText(context, e.message ?: "Story post nahi ho payi", Toast.LENGTH_SHORT).show()
+                                    }
+                            } catch (e: Exception) {
+                                isPublishing = false
+                                Toast.makeText(context, e.message ?: "Cloudinary upload fail ho gaya", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -523,7 +505,6 @@ fun PivoStoryStudioScreen(
                                     }
                                 }
                             },
-                            update = { vv -> vv.setVideoURI(mediaUri) },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -830,22 +811,34 @@ fun PivoStoryViewerScreen(
     var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.size - 1)) }
     val item = stories[currentIdx]
     val isOwnStory = item.userId == currentUid && currentUid.isNotBlank()
-    val isVideoStory = item.mediaType == "video" && item.videoUri.isNotBlank()
+
+    val resolvedVideoUrl = remember(item.storyId, item.videoUri, item.mediaUrl, item.mediaType) {
+        when {
+            item.videoUri.isNotBlank() -> item.videoUri
+            item.mediaType == "video" && item.mediaUrl.isNotBlank() -> item.mediaUrl
+            isVideoUrl(item.mediaUrl) -> item.mediaUrl
+            else -> ""
+        }
+    }
+    val isVideoStory = resolvedVideoUrl.isNotBlank()
 
     var isLiked by remember(item.storyId) { mutableStateOf(false) }
     var replyText by remember(item.storyId) { mutableStateOf("") }
     var progress by remember(item.storyId) { mutableFloatStateOf(0f) }
+    var showMoreMenu by remember(item.storyId) { mutableStateOf(false) }
 
-    LaunchedEffect(currentIdx, stories.size, isVideoStory) {
-        progress = 0f
+    LaunchedEffect(currentIdx, stories.size, isVideoStory, showMoreMenu) {
+        if (showMoreMenu) return@LaunchedEffect
         val totalMs = if (isVideoStory) 12_000L else 5_000L
         val steps = 50
         val stepDelay = totalMs / steps
-        for (step in 1..steps) {
+        val startStep = (progress * steps).toInt().coerceIn(0, steps)
+        for (step in (startStep + 1)..steps) {
             delay(stepDelay)
             progress = step / steps.toFloat()
         }
         if (currentIdx < stories.size - 1) {
+            progress = 0f
             currentIdx++
         } else {
             onClose()
@@ -875,18 +868,27 @@ fun PivoStoryViewerScreen(
                 .background(bgBrush)
         ) {
             if (isVideoStory) {
+                var videoViewRef by remember(item.storyId) { mutableStateOf<VideoView?>(null) }
+                DisposableEffect(item.storyId, resolvedVideoUrl) {
+                    onDispose {
+                        try {
+                            videoViewRef?.stopPlayback()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
                 AndroidView(
                     factory = { ctx ->
                         VideoView(ctx).apply {
-                            setVideoURI(Uri.parse(item.videoUri))
-                            setMediaController(MediaController(ctx).apply { setAnchorView(this@apply) })
+                            videoViewRef = this
+                            setVideoURI(Uri.parse(resolvedVideoUrl))
                             setOnPreparedListener { mp ->
                                 mp.isLooping = true
                                 start()
                             }
+                            setOnErrorListener { _, _, _ -> true }
                         }
                     },
-                    update = { vv -> vv.setVideoURI(Uri.parse(item.videoUri)) },
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (item.mediaUrl.startsWith("http") || item.mediaUrl.startsWith("data:image")) {
@@ -923,10 +925,9 @@ fun PivoStoryViewerScreen(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
+                            progress = 0f
                             if (currentIdx > 0) {
                                 currentIdx--
-                            } else {
-                                progress = 0f
                             }
                         }
                 )
@@ -938,6 +939,7 @@ fun PivoStoryViewerScreen(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
+                            progress = 0f
                             if (currentIdx < stories.size - 1) {
                                 currentIdx++
                             } else {
@@ -1051,24 +1053,60 @@ fun PivoStoryViewerScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(
-                            onClick = {
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .glassPill(CircleShape)
+                            ) {
+                                Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                            }
+
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                containerColor = Color(0xFF18181B)
+                            ) {
                                 if (isOwnStory && item.storyId.isNotBlank()) {
-                                    firestore.collection("pivo_stories").document(item.storyId)
-                                        .delete()
-                                        .addOnSuccessListener {
-                                            Toast.makeText(context, "Story deleted", Toast.LENGTH_SHORT).show()
-                                            onClose()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Delete Story",
+                                                color = Color(0xFFFCA5A5),
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = Color(0xFFFCA5A5),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            firestore.collection("pivo_stories").document(item.storyId)
+                                                .delete()
+                                                .addOnSuccessListener {
+                                                    Toast.makeText(context, "Story deleted!", Toast.LENGTH_SHORT).show()
+                                                    onClose()
+                                                }
                                         }
+                                    )
                                 } else {
-                                    Toast.makeText(context, "Story by @${item.username}", Toast.LENGTH_SHORT).show()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Posted by @${item.username}",
+                                                color = TextPrimary
+                                            )
+                                        },
+                                        onClick = { showMoreMenu = false }
+                                    )
                                 }
-                            },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .glassPill(CircleShape)
-                        ) {
-                            Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                            }
                         }
 
                         IconButton(
@@ -1083,7 +1121,7 @@ fun PivoStoryViewerScreen(
                 }
             }
 
-            // Bottom Glass Bar: Own Story -> Delete Bar | Friend's Story -> Reply + Single Like & Send
+            // Bottom Glass Bar: Own Story -> Status + Delete | Friend's Story -> Reply + Single Like & Send
             if (isOwnStory) {
                 Row(
                     modifier = Modifier
