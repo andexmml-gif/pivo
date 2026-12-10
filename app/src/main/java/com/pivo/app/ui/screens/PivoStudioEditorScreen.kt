@@ -163,7 +163,7 @@ private fun isUriVideo(context: Context, uri: Uri): Boolean {
 
 @Composable
 fun PivoStudioEditorScreen(
-    initialMode: String = "post", // "post" ya "reel"
+    initialMode: String = "post",
     username: String = "pivo_user",
     avatarUrl: String = "",
     onClose: () -> Unit,
@@ -176,10 +176,10 @@ fun PivoStudioEditorScreen(
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
     var mode by remember { mutableStateOf(if (initialMode == "reel") "reel" else "post") }
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedUri by remember { mutableStateOf(null as Uri?) }
     var isVideoPicked by remember { mutableStateOf(mode == "reel") }
 
-    // Draggable on-screen text state (jahan chaho wahan move karo)
+    // Draggable on-screen text state
     var overlayText by remember { mutableStateOf("") }
     var showOverlayEditor by remember { mutableStateOf(true) }
     var overlayOffsetX by remember { mutableFloatStateOf(0f) }
@@ -296,7 +296,9 @@ fun PivoStudioEditorScreen(
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("post" to "Post", "reel" to "Reel").forEach { (key, label) ->
+                    listOf("post" to "Post", "reel" to "Reel").forEach { pair ->
+                        val key = pair.first
+                        val label = pair.second
                         val active = mode == key
                         Box(
                             modifier = Modifier
@@ -353,6 +355,8 @@ fun PivoStudioEditorScreen(
                                     isVideo = isReelUpload
                                 )
 
+                                val cleanEmptyList = listOf("init").drop(1)
+
                                 if (isReelUpload) {
                                     val reelId = UUID.randomUUID().toString()
                                     val thumbUrl = cloudUrl
@@ -361,7 +365,7 @@ fun PivoStudioEditorScreen(
                                     val secInt = clipDurationSec.roundToInt().coerceIn(5, 90)
                                     val durationFormatted = String.format(Locale.US, "%d:%02d", secInt / 60, secInt % 60)
 
-                                    val reelDoc = hashMapOf<String, Any>(
+                                    val reelDoc = hashMapOf(
                                         "reelId" to reelId,
                                         "id" to reelId,
                                         "userId" to currentUid,
@@ -381,9 +385,9 @@ fun PivoStudioEditorScreen(
                                         "songTitle" to activeTrack.first,
                                         "songArtist" to activeTrack.second,
                                         "duration" to durationFormatted,
-                                        "likes" to emptyList<String>(),
+                                        "likes" to cleanEmptyList,
                                         "likesCount" to 0,
-                                        "comments" to emptyList>(),
+                                        "comments" to cleanEmptyList,
                                         "createdAt" to now
                                     )
 
@@ -402,7 +406,7 @@ fun PivoStudioEditorScreen(
                                         }
                                 } else {
                                     val postId = UUID.randomUUID().toString()
-                                    val postDoc = hashMapOf<String, Any>(
+                                    val postDoc = hashMapOf(
                                         "postId" to postId,
                                         "userId" to currentUid,
                                         "uid" to currentUid,
@@ -420,9 +424,9 @@ fun PivoStudioEditorScreen(
                                         "overlaySizeSp" to overlayTextSize,
                                         "location" to location.trim(),
                                         "filterName" to selectedFilter,
-                                        "likes" to emptyList<String>(),
+                                        "likes" to cleanEmptyList,
                                         "likesCount" to 0,
-                                        "comments" to emptyList>(),
+                                        "comments" to cleanEmptyList,
                                         "createdAt" to now,
                                         "timestamp" to now
                                     )
@@ -580,7 +584,7 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // DRAGGABLE ON-SCREEN TEXT (Ungli se pakad kar kahin bhi move karo!)
+                // DRAGGABLE ON-SCREEN TEXT
                 if (overlayText.isNotBlank()) {
                     Box(
                         modifier = Modifier
@@ -753,7 +757,7 @@ fun PivoStudioEditorScreen(
                 }
             }
 
-            // Reel Trim / Clip Length Slider (Sirf Reel mode mein)
+            // Reel Trim / Clip Length Slider
             if (mode == "reel") {
                 Column(
                     modifier = Modifier
@@ -830,7 +834,7 @@ fun PivoStudioEditorScreen(
                 )
             )
 
-            // Location Input (Post mode mein)
+            // Location Input
             if (mode == "post") {
                 OutlinedTextField(
                     value = location,
