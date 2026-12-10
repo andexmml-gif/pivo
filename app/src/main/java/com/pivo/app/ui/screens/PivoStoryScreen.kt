@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +97,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -760,11 +762,30 @@ fun PivoStoryViewerScreen(
     if (stories.isEmpty()) return
 
     val context = LocalContext.current
+    val firestore = remember { FirebaseFirestore.getInstance() }
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+
     var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.size - 1)) }
     val item = stories[currentIdx]
+    val isOwnStory = item.userId == currentUid && currentUid.isNotBlank()
 
     var isLiked by remember(item.storyId) { mutableStateOf(false) }
     var replyText by remember(item.storyId) { mutableStateOf("") }
+    var progress by remember(item.storyId) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(currentIdx, stories.size) {
+        progress = 0f
+        val steps = 50
+        for (step in 1..steps) {
+            delay(100L)
+            progress = step / steps.toFloat()
+        }
+        if (currentIdx < stories.size - 1) {
+            currentIdx++
+        } else {
+            onClose()
+        }
+    }
 
     val bgBrush = remember(item.storyId, item.themeColors) {
         if (item.themeColors.size >= 2) {
@@ -811,6 +832,40 @@ fun PivoStoryViewerScreen(
                 )
             }
 
+            // Full-screen Left (Previous) & Right (Next) Tap Zones
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.35f)
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (currentIdx > 0) {
+                                currentIdx--
+                            } else {
+                                progress = 0f
+                            }
+                        }
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (currentIdx < stories.size - 1) {
+                                currentIdx++
+                            } else {
+                                onClose()
+                            }
+                        }
+                )
+            }
+
             if (item.caption.isNotBlank()) {
                 Box(
                     modifier = Modifier
@@ -843,16 +898,26 @@ fun PivoStoryViewerScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     stories.forEachIndexed { idx, _ ->
+                        val barFill = when {
+                            idx < currentIdx -> 1f
+                            idx == currentIdx -> progress
+                            else -> 0f
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(3.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (idx <= currentIdx) Color.White
-                                    else Color.White.copy(alpha = 0.30f)
-                                )
-                        )
+                                .background(Color.White.copy(alpha = 0.30f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(barFill)
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
                     }
                 }
 
@@ -863,10 +928,7 @@ fun PivoStoryViewerScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.clickable {
-                            if (currentIdx < stories.size - 1) currentIdx++
-                        }
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -894,7 +956,7 @@ fun PivoStoryViewerScreen(
 
                         Column {
                             Text(
-                                text = item.username,
+                                text = if (isOwnStory) "Your story" else item.username,
                                 color = TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
@@ -910,7 +972,16 @@ fun PivoStoryViewerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(
                             onClick = {
-                                Toast.makeText(context, "Story by @${item.username}", Toast.LENGTH_SHORT).show()
+                                if (isOwnStory && item.storyId.isNotBlank()) {
+                                    firestore.collection("pivo_stories").document(item.storyId)
+                                        .delete()
+                                        .addOnSuccessListener {
+                                            Toast.makeText(context, "Story deleted", Toast.LENGTH_SHORT).show()
+                                            onClose()
+                                        }
+                                } else {
+                                    Toast.makeText(context, "Story by @${item.username}", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             modifier = Modifier
                                 .size(34.dp)
@@ -931,67 +1002,104 @@ fun PivoStoryViewerScreen(
                 }
             }
 
-            // Bottom Glass Reply Bar (Single Like & Send)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp)
-                    .glassPill(CircleShape, borderAlpha = 0.22f, bgAlpha = 0.16f)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
+            // Bottom Glass Bar: Own Story -> Delete Bar | Friend's Story -> Reply + Single Like & Send
+            if (isOwnStory) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .glassPill(CircleShape, borderAlpha = 0.22f, bgAlpha = 0.16f)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = replyText,
-                        onValueChange = { replyText = it },
-                        placeholder = {
-                            Text(
-                                text = "Reply to ${item.username}...",
-                                color = TextSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
+                    Text(
+                        text = "Story ${currentIdx + 1} of ${stories.size}",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
 
-                    Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = "Like Story",
-                        tint = if (isLiked) Color(0xFFEC4899) else TextPrimary,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickable { isLiked = !isLiked }
-                    )
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send Reply",
-                        tint = TextPrimary,
-                        modifier = Modifier
-                            .size(21.dp)
-                            .clickable {
-                                val msg = replyText.trim()
-                                if (msg.isNotEmpty()) {
-                                    Toast.makeText(context, "Reply sent to @${item.username}", Toast.LENGTH_SHORT).show()
-                                    replyText = ""
-                                } else {
-                                    Toast.makeText(context, "Story shared", Toast.LENGTH_SHORT).show()
-                                }
+                    Text(
+                        text = "Delete Story",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            if (item.storyId.isNotBlank()) {
+                                firestore.collection("pivo_stories").document(item.storyId)
+                                    .delete()
+                                    .addOnSuccessListener {
+                                        Toast.makeText(context, "Story deleted!", Toast.LENGTH_SHORT).show()
+                                        onClose()
+                                    }
                             }
+                        }
                     )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .glassPill(CircleShape, borderAlpha = 0.22f, bgAlpha = 0.16f)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            placeholder = {
+                                Text(
+                                    text = "Reply to ${item.username}...",
+                                    color = TextSecondary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Like Story",
+                            tint = if (isLiked) Color(0xFFEC4899) else TextPrimary,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clickable { isLiked = !isLiked }
+                        )
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send Reply",
+                            tint = TextPrimary,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .clickable {
+                                    val msg = replyText.trim()
+                                    if (msg.isNotEmpty()) {
+                                        Toast.makeText(context, "Reply sent to @${item.username}", Toast.LENGTH_SHORT).show()
+                                        replyText = ""
+                                    } else {
+                                        Toast.makeText(context, "Story shared", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                        )
+                    }
                 }
             }
         }
