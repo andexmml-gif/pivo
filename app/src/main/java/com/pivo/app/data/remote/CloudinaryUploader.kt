@@ -12,8 +12,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class CloudinaryUploader(
-    private val cloudName: String = "demo",
-    private val uploadPreset: String = "ml_default"
+    private val cloudName: String = "ucynovvt",
+    private val uploadPreset: String = "pivo_preset"
 ) {
     suspend fun uploadMedia(
         context: Context,
@@ -62,7 +62,7 @@ class CloudinaryUploader(
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 30_000
-            readTimeout = 30_000
+            readTimeout = 90_000
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             setRequestProperty("Content-Length", bodyBytes.size.toString())
         }
