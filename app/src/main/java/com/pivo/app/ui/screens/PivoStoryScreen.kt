@@ -3,6 +3,7 @@ package com.pivo.app.ui.screens
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
@@ -31,13 +32,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +56,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,24 +70,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.pivo.app.ui.theme.CosmicSurface
+import com.pivo.app.music.PivoMusicLibrary
+import com.pivo.app.music.PivoTrack
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,6 +106,26 @@ data class PivoStoryTheme(
     val accent: Color
 )
 
+data class PivoStoryItem(
+    val storyId: String,
+    val userId: String,
+    val username: String,
+    val avatarUrl: String,
+    val mediaUrl: String,
+    val caption: String,
+    val location: String,
+    val filterName: String,
+    val songTitle: String,
+    val songArtist: String,
+    val songPreviewUrl: String,
+    val themeColors: List<Color>,
+    val accentColor: Color,
+    val textColor: Color,
+    val fontSizeSp: Float,
+    val isSerif: Boolean,
+    val createdAt: Long
+)
+
 val PivoStoryThemes = listOf(
     PivoStoryTheme("Neon Pivo", listOf(Color(0xFF1A0B2E), Color(0xFF6D28D9), Color(0xFFEC4899)), Color(0xFFF472B6)),
     PivoStoryTheme("Midnight Void", listOf(Color(0xFF09090B), Color(0xFF1E1B4B), Color(0xFF312E81)), Color(0xFFA78BFA)),
@@ -96,6 +133,8 @@ val PivoStoryThemes = listOf(
     PivoStoryTheme("Cyber Aqua", listOf(Color(0xFF042F2E), Color(0xFF0F766E), Color(0xFF2563EB)), Color(0xFF5EEAD4)),
     PivoStoryTheme("Royal Gold", listOf(Color(0xFF18181B), Color(0xFF451A03), Color(0xFFB45309)), Color(0xFFFBBF24))
 )
+
+private val StoryFilterPresets = listOf("Original", "Vivid", "Warm", "Cool", "B&W")
 
 private val StoryTextColors = listOf(
     Color.White,
@@ -106,6 +145,46 @@ private val StoryTextColors = listOf(
     Color(0xFF111827)
 )
 
+@Composable
+private fun Modifier.glassPill(
+    shape: Shape = RoundedCornerShape(14.dp),
+    borderAlpha: Float = 0.22f,
+    bgAlpha: Float = 0.14f
+): Modifier {
+    return this
+        .clip(shape)
+        .background(Color.White.copy(alpha = bgAlpha))
+        .border(1.dp, Color.White.copy(alpha = borderAlpha), shape)
+}
+
+private fun storyFilterMatrix(filterName: String): ColorFilter? {
+    return when (filterName) {
+        "Vivid" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
+        "Warm" -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    1.15f, 0f, 0f, 0f, 12f,
+                    0f, 1.02f, 0f, 0f, 4f,
+                    0f, 0f, 0.88f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        "Cool" -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.90f, 0f, 0f, 0f, 0f,
+                    0f, 1.02f, 0f, 0f, 6f,
+                    0f, 0f, 1.18f, 0f, 14f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        "B&W" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        else -> null
+    }
+}
+
 private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
     try {
         val stream = context.contentResolver.openInputStream(uri) ?: return@withContext ""
@@ -113,7 +192,7 @@ private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = with
         stream.close()
         if (decoded == null) return@withContext ""
 
-        val maxSide = 1080
+        val maxSide = 900
         val scale = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height, 1f)
         val resized = Bitmap.createScaledBitmap(
             decoded,
@@ -122,7 +201,7 @@ private suspend fun encodeStoryBitmap(context: Context, uri: Uri): String = with
             true
         )
         val out = ByteArrayOutputStream()
-        resized.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        resized.compress(Bitmap.CompressFormat.JPEG, 76, out)
         val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         "data:image/jpeg;base64,$base64"
     } catch (_: Exception) {
@@ -143,15 +222,62 @@ fun PivoStoryStudioScreen(
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
+    var selectedFilter by remember { mutableStateOf("Original") }
     var selectedTextColorIndex by remember { mutableIntStateOf(0) }
     var textSizeSp by remember { mutableFloatStateOf(22f) }
     var isSerifFont by remember { mutableStateOf(false) }
+    var showTextEditor by remember { mutableStateOf(false) }
+
     var storyText by remember { mutableStateOf("") }
+    var captionText by remember { mutableStateOf("") }
+    var locationText by remember { mutableStateOf("") }
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var isPublishing by remember { mutableStateOf(false) }
 
+    val tracks = remember { PivoMusicLibrary.defaultTracks }
+    var trackIndex by remember { mutableIntStateOf(0) }
+    val activeTrack: PivoTrack = tracks[trackIndex % tracks.size]
+    var isMusicPlaying by remember { mutableStateOf(false) }
+
     val activeTheme = PivoStoryThemes[selectedThemeIndex]
     val activeTextColor = StoryTextColors[selectedTextColorIndex]
+
+    val mediaPlayer = remember { MediaPlayer() }
+
+    LaunchedEffect(isMusicPlaying, activeTrack.id) {
+        try {
+            if (isMusicPlaying && activeTrack.previewUrl.isNotBlank()) {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.reset()
+                mediaPlayer.setDataSource(activeTrack.previewUrl)
+                mediaPlayer.setOnPreparedListener { mp ->
+                    if (activeTrack.hookStartSec > 0) {
+                        mp.seekTo(activeTrack.hookStartSec * 1000)
+                    }
+                    mp.start()
+                }
+                mediaPlayer.setOnErrorListener { _, _, _ ->
+                    isMusicPlaying = false
+                    true
+                }
+                mediaPlayer.prepareAsync()
+            } else if (mediaPlayer.isPlaying) {
+                mediaPlayer.pause()
+            }
+        } catch (_: Exception) {
+            isMusicPlaying = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     val cameraUri = remember {
         val file = File(context.cacheDir, "pivo_story_${System.currentTimeMillis()}.jpg")
@@ -179,27 +305,35 @@ fun PivoStoryStudioScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Bar
+            // Top Bar (Single clean primary action)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { if (!isPublishing) onClose() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary)
+                IconButton(
+                    onClick = { if (!isPublishing) onClose() },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .glassPill(CircleShape)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
+
                 Text(
                     text = "Customize Story",
                     color = TextPrimary,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
+
                 Button(
                     enabled = !isPublishing,
                     onClick = {
-                        if (selectedMediaUri == null && storyText.isBlank()) {
+                        val finalCaption = storyText.trim().ifBlank { captionText.trim() }
+                        if (selectedMediaUri == null && finalCaption.isBlank()) {
                             Toast.makeText(context, "Photo chuno ya story text likho!", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
@@ -209,6 +343,7 @@ fun PivoStoryStudioScreen(
                         }
 
                         isPublishing = true
+                        isMusicPlaying = false
                         scope.launch {
                             val storyId = UUID.randomUUID().toString()
                             val now = System.currentTimeMillis()
@@ -221,10 +356,16 @@ fun PivoStoryStudioScreen(
                                 "username" to username.ifBlank { "user" },
                                 "avatarUrl" to avatarUrl,
                                 "mediaUrl" to mediaData,
-                                "caption" to storyText.trim(),
-                                "text" to storyText.trim(),
+                                "caption" to finalCaption,
+                                "text" to finalCaption,
+                                "location" to locationText.trim(),
+                                "filterName" to selectedFilter,
+                                "songTitle" to activeTrack.title,
+                                "songArtist" to activeTrack.artist,
+                                "songPreviewUrl" to activeTrack.previewUrl,
                                 "themeName" to activeTheme.name,
                                 "themeColors" to activeTheme.colors.map { it.value.toLong() },
+                                "accentColor" to activeTheme.accent.value.toLong(),
                                 "textColor" to activeTextColor.value.toLong(),
                                 "fontSizeSp" to textSizeSp,
                                 "isSerif" to isSerifFont,
@@ -248,64 +389,94 @@ fun PivoStoryStudioScreen(
                                 }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet),
-                    shape = RoundedCornerShape(12.dp)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = activeTheme.accent.copy(alpha = 0.85f)
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     if (isPublishing) {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Post", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Share Story", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
 
-            // Live Customizable Story Canvas Preview
+            // Filter Presets Row
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(StoryFilterPresets) { _, preset ->
+                    val isPicked = selectedFilter == preset
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isPicked) activeTheme.accent.copy(alpha = 0.45f)
+                                else Color.White.copy(alpha = 0.10f)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isPicked) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                                shape = CircleShape
+                            )
+                            .clickable { selectedFilter = preset }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = preset,
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // Live Customizable Story Canvas Preview + Glass Side Tools
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(340.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(Brush.linearGradient(activeTheme.colors))
-                    .border(1.5.dp, activeTheme.accent.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
             ) {
                 if (selectedMediaUri != null) {
                     SubcomposeAsyncImage(
                         model = selectedMediaUri,
                         contentDescription = "Story Preview",
                         contentScale = ContentScale.Crop,
+                        colorFilter = storyFilterMatrix(selectedFilter),
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.25f))
+                            .background(Color.Black.copy(alpha = 0.22f))
                     )
                 }
 
-                // Top Author Pill inside Story Preview
+                // Top Author Glass Pill inside Story Preview
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(14.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(12.dp)
+                        .glassPill(CircleShape, borderAlpha = 0.20f, bgAlpha = 0.18f)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .background(activeTheme.accent),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = username.take(1).uppercase().ifBlank { "P" },
+                            text = username.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
                             color = Color.White,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -323,8 +494,7 @@ fun PivoStoryStudioScreen(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 20.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.35f))
+                            .glassPill(RoundedCornerShape(14.dp), borderAlpha = 0.22f, bgAlpha = 0.22f)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text(
@@ -337,121 +507,82 @@ fun PivoStoryStudioScreen(
                         )
                     }
                 }
-            }
 
-            // Media Source Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = CosmicSurface),
-                    shape = RoundedCornerShape(12.dp)
+                // Glass Vertical Tool Stack (No duplicate controls)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = activeTheme.accent)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Gallery", color = TextPrimary)
-                }
-
-                Button(
-                    onClick = { cameraCapture.launch(cameraUri) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = CosmicSurface),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = activeTheme.accent)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Camera", color = TextPrimary)
-                }
-
-                if (selectedMediaUri != null) {
-                    Button(
-                        onClick = { selectedMediaUri = null },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3F1D2B)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Clear BG", color = Color(0xFFFCA5A5), fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // Story Text Input
-            OutlinedTextField(
-                value = storyText,
-                onValueChange = { storyText = it },
-                placeholder = { Text("Apni story ka text likho...", color = TextSecondary) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = activeTheme.accent,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                )
-            )
-
-            // Theme Presets Customizer
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CosmicSurface)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Palette, contentDescription = null, tint = activeTheme.accent, modifier = Modifier.size(18.dp))
-                    Text("Story Background Style", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(PivoStoryThemes) { index, theme ->
-                        val isSelected = index == selectedThemeIndex
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { selectedThemeIndex = index }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(theme.colors))
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSelected) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(theme.name, color = if (isSelected) TextPrimary else TextSecondary, fontSize = 10.5.sp)
+                    StoryGlassActionButton(
+                        icon = Icons.Default.TextFields,
+                        label = "Text",
+                        onClick = { showTextEditor = !showTextEditor }
+                    )
+                    StoryGlassActionButton(
+                        icon = Icons.Default.MusicNote,
+                        label = "Song",
+                        onClick = { trackIndex = (trackIndex + 1) % tracks.size }
+                    )
+                    StoryGlassActionButton(
+                        icon = Icons.Default.Palette,
+                        label = "Theme",
+                        onClick = { selectedThemeIndex = (selectedThemeIndex + 1) % PivoStoryThemes.size }
+                    )
+                    StoryGlassActionButton(
+                        icon = Icons.Default.PhotoLibrary,
+                        label = "Gallery",
+                        onClick = {
+                            galleryPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
                         }
-                    }
+                    )
+                    StoryGlassActionButton(
+                        icon = Icons.Default.CameraAlt,
+                        label = "Camera",
+                        onClick = { cameraCapture.launch(cameraUri) }
+                    )
                 }
+            }
 
-                // Text Color & Font Customizer
-                Row(
+            if (showTextEditor) {
+                OutlinedTextField(
+                    value = storyText,
+                    onValueChange = { storyText = it },
+                    placeholder = { Text("Screen par dikhne wala text likho...", color = TextSecondary, fontSize = 13.sp) },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = activeTheme.accent,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPill(RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StoryTextColors.forEachIndexed { idx, color ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        StoryTextColors.forEachIndexed { idx, col ->
                             val picked = idx == selectedTextColorIndex
                             Box(
                                 modifier = Modifier
-                                    .size(26.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(color)
+                                    .background(col)
                                     .border(
-                                        width = if (picked) 2.5.dp else 1.dp,
-                                        color = if (picked) PivoViolet else Color.Gray,
+                                        width = if (picked) 2.dp else 1.dp,
+                                        color = if (picked) Color.White else Color.White.copy(alpha = 0.25f),
                                         shape = CircleShape
                                     )
                                     .clickable { selectedTextColorIndex = idx }
@@ -460,25 +591,377 @@ fun PivoStoryStudioScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(
-                            onClick = { isSerifFont = !isSerifFont },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = VoidBlack.copy(alpha = 0.7f)),
-                            shape = RoundedCornerShape(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .glassPill(RoundedCornerShape(8.dp))
+                                .clickable { isSerifFont = !isSerifFont }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(if (isSerifFont) "Serif" else "Sans", color = TextPrimary, fontSize = 11.sp)
                         }
-                        Button(
-                            onClick = { textSizeSp = if (textSizeSp >= 30f) 18f else textSizeSp + 4f },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = VoidBlack.copy(alpha = 0.7f)),
-                            shape = RoundedCornerShape(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .glassPill(RoundedCornerShape(8.dp))
+                                .clickable { textSizeSp = if (textSizeSp >= 30f) 18f else textSizeSp + 4f }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Default.FormatSize, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("${textSizeSp.toInt()}", color = TextPrimary, fontSize = 11.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.FormatSize, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("${textSizeSp.toInt()}", color = TextPrimary, fontSize = 11.sp)
+                            }
                         }
                     }
+                }
+            }
+
+            // Glass Caption Input
+            OutlinedTextField(
+                value = captionText,
+                onValueChange = { captionText = it },
+                placeholder = { Text("Add a caption...", color = TextSecondary, fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = activeTheme.accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            // Glass Music Row (Single preview toggle)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPill(RoundedCornerShape(14.dp))
+                    .clickable { trackIndex = (trackIndex + 1) % tracks.size }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = activeTheme.accent, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "${activeTrack.title} - ${activeTrack.artist}",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = { isMusicPlaying = !isMusicPlaying },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isMusicPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause Song",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            // Glass Location Row
+            OutlinedTextField(
+                value = locationText,
+                onValueChange = { locationText = it },
+                placeholder = { Text("Add location (optional)", color = TextSecondary, fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = activeTheme.accent, modifier = Modifier.size(18.dp))
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = activeTheme.accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            if (selectedMediaUri != null) {
+                Box(
+                    modifier = Modifier
+                        .glassPill(RoundedCornerShape(10.dp))
+                        .clickable { selectedMediaUri = null }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text("Clear Photo", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryGlassActionButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .glassPill(RoundedCornerShape(12.dp), borderAlpha = 0.24f, bgAlpha = 0.18f)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(18.dp))
+        Text(label, color = TextPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun PivoStoryViewerScreen(
+    stories: List<PivoStoryItem>,
+    initialIndex: Int = 0,
+    onClose: () -> Unit
+) {
+    if (stories.isEmpty()) return
+
+    val context = LocalContext.current
+    var currentIdx by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex)) }
+    val item = stories[currentIdx]
+
+    var isLiked by remember(item.storyId) { mutableStateOf(false) }
+    var replyText by remember(item.storyId) { mutableStateOf("") }
+
+    val bgBrush = remember(item.storyId, item.themeColors) {
+        if (item.themeColors.size >= 2) {
+            Brush.verticalGradient(item.themeColors)
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF1A0B2E), Color(0xFF4C1D95), VoidBlack))
+        }
+    }
+
+    val timeLabel = remember(item.createdAt) {
+        val diffHours = ((System.currentTimeMillis() - item.createdAt).coerceAtLeast(0L)) / 3_600_000L
+        if (diffHours < 1L) "Just now" else "${diffHours}h ago"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VoidBlack
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgBrush)
+        ) {
+            if (item.mediaUrl.startsWith("http") || item.mediaUrl.startsWith("data:image")) {
+                SubcomposeAsyncImage(
+                    model = item.mediaUrl,
+                    contentDescription = item.caption,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = storyFilterMatrix(item.filterName),
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.65f)
+                                )
+                            )
+                        )
+                )
+            }
+
+            if (item.caption.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .glassPill(RoundedCornerShape(14.dp), borderAlpha = 0.22f, bgAlpha = 0.22f)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = item.caption,
+                        color = item.textColor,
+                        fontSize = item.fontSizeSp.sp,
+                        fontFamily = if (item.isSerif) FontFamily.Serif else FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Top Progress Bars + Author Header
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    stories.forEachIndexed { idx, _ ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx <= currentIdx) Color.White
+                                    else Color.White.copy(alpha = 0.30f)
+                                )
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.clickable {
+                            if (currentIdx < stories.lastIndex) currentIdx++
+                        }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, item.accentColor, CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (item.avatarUrl.startsWith("http") || item.avatarUrl.startsWith("data:image")) {
+                                SubcomposeAsyncImage(
+                                    model = item.avatarUrl,
+                                    contentDescription = item.username,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = item.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Column {
+                            Text(
+                                text = item.username,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (item.location.isNotBlank()) "$timeLabel • ${item.location}" else timeLabel,
+                                color = TextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = {
+                                Toast.makeText(context, "Story by @${item.username}", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .glassPill(CircleShape)
+                        ) {
+                            Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .glassPill(CircleShape)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Bottom Glass Reply Bar (Single Like & Send, Pivo Coins removed)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+                    .glassPill(CircleShape, borderAlpha = 0.22f, bgAlpha = 0.16f)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        placeholder = {
+                            Text(
+                                text = "Reply to ${item.username}...",
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    Icon(
+                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Like Story",
+                        tint = if (isLiked) Color(0xFFEC4899) else TextPrimary,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clickable { isLiked = !isLiked }
+                    )
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send Reply",
+                        tint = TextPrimary,
+                        modifier = Modifier
+                            .size(21.dp)
+                            .clickable {
+                                val msg = replyText.trim()
+                                if (msg.isNotEmpty()) {
+                                    Toast.makeText(context, "Reply sent to @${item.username}", Toast.LENGTH_SHORT).show()
+                                    replyText = ""
+                                } else {
+                                    Toast.makeText(context, "Story shared", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                    )
                 }
             }
         }
