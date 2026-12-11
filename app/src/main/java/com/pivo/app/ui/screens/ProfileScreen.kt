@@ -8,10 +8,12 @@ import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,21 +42,30 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,10 +109,13 @@ import com.pivo.app.ui.theme.VoidBlack
 import java.io.ByteArrayOutputStream
 import java.util.ArrayList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private val TwitterBlueTick = Color(0xFF1D9BF0)
 
 private data class ProfileMediaItem(
     val id: String,
@@ -119,6 +133,14 @@ private data class SavedHighlightItem(
     val coverUrl: String
 )
 
+private data class AccountSessionEntry(
+    val uid: String,
+    val username: String,
+    val fullName: String,
+    val avatarUrl: String,
+    val isVerified: Boolean
+)
+
 private val CANDIDATE_MEDIA_COLLECTIONS = listOf(
     "posts",
     "reels",
@@ -128,11 +150,15 @@ private val CANDIDATE_MEDIA_COLLECTIONS = listOf(
     "media"
 )
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
     repository: PivoRepository,
     onOpenSettings: () -> Unit = {},
-    onOpenReel: (String) -> Unit = {}
+    onOpenReel: (String) -> Unit = {},
+    onAddAccount: () -> Unit = {},
+    onCreateAccount: () -> Unit = {},
+    onSwitchAccount: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,6 +184,12 @@ fun ProfileScreen(
     var websiteInput by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
     var isUpdatingDp by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+
+    var showAdminBlueTickPanel by remember { mutableStateOf(false) }
+    var adminSearchQuery by remember { mutableStateOf("") }
+    var updatingBlueTickUid by remember { mutableStateOf<String?>(null) }
 
     var localDpBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var firestoreAvatarUrl by remember { mutableStateOf("") }
@@ -168,6 +200,9 @@ fun ProfileScreen(
     val mediaByCollection = remember { mutableStateMapOf<String, List<ProfileMediaItem>>() }
     var savedItems by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
     var permanentHighlights by remember { mutableStateOf<List<SavedHighlightItem>>(emptyList()) }
+
+    var loggedInAccounts by remember { mutableStateOf<List<AccountSessionEntry>>(emptyList()) }
+    var showAccountSwitcherDialog by remember { mutableStateOf(false) }
 
     var activeListTitle by remember { mutableStateOf<String?>(null) }
     var activeUidList by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -183,9 +218,29 @@ fun ProfileScreen(
         if (!user?.avatarUrl.isNullOrBlank()) {
             firestoreAvatarUrl = user?.avatarUrl.orEmpty()
         }
+        if (resolvedUid.isNotBlank()) {
+            val currentEntry = AccountSessionEntry(
+                uid = resolvedUid,
+                username = user?.username?.ifBlank { "rahul" } ?: "rahul",
+                fullName = user?.fullName?.ifBlank { user?.username ?: "rahul" } ?: "rahul",
+                avatarUrl = firestoreAvatarUrl.ifBlank { user?.avatarUrl.orEmpty() },
+                isVerified = user?.isVerified == true
+            )
+            val updatedList = (listOf(currentEntry) + loggedInAccounts.filter { it.uid != resolvedUid })
+                .distinctBy { it.uid }
+            loggedInAccounts = updatedList
+            saveAccountsToPrefs(context, updatedList)
+        }
     }
 
-    DisposableEffect(resolvedUid, currentUsername) {
+    LaunchedEffect(Unit) {
+        val savedAccounts = loadAccountsFromPrefs(context)
+        if (savedAccounts.isNotEmpty()) {
+            loggedInAccounts = (loggedInAccounts + savedAccounts).distinctBy { it.uid }
+        }
+    }
+
+    DisposableEffect(resolvedUid, currentUsername, refreshNonce) {
         if (resolvedUid.isBlank() && currentUsername.isBlank()) {
             mediaByCollection.clear()
             mediaVersion++
@@ -263,6 +318,80 @@ fun ProfileScreen(
         }
     }
 
+    fun triggerPullToRefresh() {
+        if (isRefreshing) return
+        isRefreshing = true
+        scope.launch {
+            try {
+                refreshNonce++
+                if (resolvedUid.isNotBlank()) {
+                    val userSnap = firestore.collection("users").document(resolvedUid).get().await()
+                    if (userSnap.exists()) {
+                        val av = firstNonBlank(userSnap.get("avatarUrl"), userSnap.get("photoUrl"), userSnap.get("avatar"))
+                        if (av.isNotBlank()) {
+                            firestoreAvatarUrl = av
+                        }
+                    }
+                }
+                delay(450)
+            } catch (_: Exception) {
+            } finally {
+                isRefreshing = false
+            }
+        }
+    }
+
+    fun switchToAccount(target: AccountSessionEntry) {
+        showAccountSwitcherDialog = false
+        if (target.uid == resolvedUid) {
+            Toast.makeText(context, "Already on @${target.username}", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "Switching to @${target.username}...", Toast.LENGTH_SHORT).show()
+        onSwitchAccount(target.uid)
+    }
+
+    fun handleBottomProfileDoubleTap() {
+        val otherAccounts = loggedInAccounts.filter { it.uid.isNotBlank() && it.uid != resolvedUid }
+        if (otherAccounts.isEmpty()) {
+            Toast.makeText(context, "No other logged-in account to switch", Toast.LENGTH_SHORT).show()
+            return
+        }
+        switchToAccount(otherAccounts.first())
+    }
+
+    fun handleBottomProfileLongPress() {
+        showAccountSwitcherDialog = true
+    }
+
+    fun toggleUserBlueTick(targetUser: PivoUser, enabled: Boolean) {
+        if (targetUser.uid.isBlank()) return
+        updatingBlueTickUid = targetUser.uid
+        scope.launch {
+            try {
+                firestore.collection("users").document(targetUser.uid)
+                    .set(
+                        mapOf(
+                            "isVerified" to enabled,
+                            "verified" to enabled,
+                            "blueTick" to enabled
+                        ),
+                        SetOptions.merge()
+                    )
+                    .await()
+                Toast.makeText(
+                    context,
+                    if (enabled) "Blue tick granted to @${targetUser.username}" else "Blue tick removed from @${targetUser.username}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Failed to update blue tick", Toast.LENGTH_SHORT).show()
+            } finally {
+                updatingBlueTickUid = null
+            }
+        }
+    }
+
     val allUserMedia: List<ProfileMediaItem> = remember(mediaVersion) {
         val flatList = ArrayList<ProfileMediaItem>()
         for (entry in mediaByCollection.values) {
@@ -276,11 +405,10 @@ fun ProfileScreen(
     }
 
     fun handleMediaTileClick(item: ProfileMediaItem) {
-        if (item.isReel) {
-            val target = item.reelTarget.ifBlank { item.id }
+        inspectedMedia = item
+        val target = item.reelTarget.ifBlank { item.id }
+        if (target.isNotBlank()) {
             onOpenReel(target)
-        } else {
-            inspectedMedia = item
         }
     }
 
@@ -388,7 +516,22 @@ fun ProfileScreen(
         else -> savedItems
     }
 
-    Box(
+    val filteredAdminUsers: List<PivoUser> = remember(allUsers, adminSearchQuery) {
+        val q = adminSearchQuery.trim().removePrefix("@").lowercase()
+        if (q.isEmpty()) {
+            allUsers
+        } else {
+            allUsers.filter { u ->
+                u.username.lowercase().contains(q) ||
+                    u.fullName.lowercase().contains(q) ||
+                    u.uid.lowercase().contains(q)
+            }
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { triggerPullToRefresh() },
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -405,8 +548,8 @@ fun ProfileScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "profile_top_bar") {
                 Row(
@@ -416,36 +559,35 @@ fun ProfileScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showAccountSwitcherDialog = true }
+                            .padding(vertical = 2.dp, horizontal = 4.dp)
                     ) {
                         Text(
                             text = user?.username?.ifBlank { "rahul" } ?: "rahul",
                             color = TextPrimary,
-                            fontSize = 22.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Switch account",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                         if (user?.isVerified == true) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(Color(0xFFA855F7), Color(0xFFEC4899))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Verified",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Verified",
+                                tint = TwitterBlueTick,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
 
@@ -642,12 +784,23 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text(
-                        text = user?.fullName?.ifBlank { "rahul" } ?: "rahul",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.5.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = user?.fullName?.ifBlank { "rahul" } ?: "rahul",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.5.sp
+                        )
+                        if (user?.isVerified == true) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Verified",
+                                tint = TwitterBlueTick,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
@@ -832,6 +985,176 @@ fun ProfileScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF142236))
+                                .border(1.dp, TwitterBlueTick.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .clickable { showAdminBlueTickPanel = !showAdminBlueTickPanel }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = "Admin Panel",
+                                    tint = TwitterBlueTick,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Admin Panel - Blue Tick",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    Text(
+                                        text = "Give or remove blue verification badge",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (showAdminBlueTickPanel) "Hide" else "Open",
+                                color = TwitterBlueTick,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        if (showAdminBlueTickPanel) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(VoidBlack.copy(alpha = 0.65f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = adminSearchQuery,
+                                    onValueChange = { adminSearchQuery = it },
+                                    placeholder = { Text("Search user by @username or name", color = TextSecondary, fontSize = 12.sp) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = "Search",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = TwitterBlueTick,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                                        focusedTextColor = TextPrimary,
+                                        unfocusedTextColor = TextPrimary
+                                    )
+                                )
+
+                                if (filteredAdminUsers.isEmpty()) {
+                                    Text(
+                                        text = "No users found.",
+                                        color = TextSecondary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    )
+                                } else {
+                                    filteredAdminUsers.forEach { targetUser ->
+                                        val hasBlueTick = targetUser.isVerified
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(CosmicSurface.copy(alpha = 0.7f))
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(PivoViolet.copy(alpha = 0.25f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    ProfileAvatarContent(
+                                                        imageUrl = targetUser.avatarUrl,
+                                                        fallbackLabel = targetUser.fullName.ifBlank { targetUser.username },
+                                                        iconSize = 18.dp
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = targetUser.fullName.ifBlank { targetUser.username },
+                                                            color = TextPrimary,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 13.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (hasBlueTick) {
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Icon(
+                                                                imageVector = Icons.Default.CheckCircle,
+                                                                contentDescription = "Blue tick active",
+                                                                tint = TwitterBlueTick,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "@${targetUser.username.ifBlank { targetUser.uid.take(8) }}",
+                                                        color = TextSecondary,
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            if (updatingBlueTickUid == targetUser.uid) {
+                                                CircularProgressIndicator(
+                                                    color = TwitterBlueTick,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            } else {
+                                                Switch(
+                                                    checked = hasBlueTick,
+                                                    onCheckedChange = { checked ->
+                                                        toggleUserBlueTick(targetUser, checked)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color.White,
+                                                        checkedTrackColor = TwitterBlueTick,
+                                                        uncheckedThumbColor = TextSecondary,
+                                                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -998,6 +1321,179 @@ fun ProfileScreen(
             }
         }
 
+        if (showAccountSwitcherDialog) {
+            AlertDialog(
+                onDismissRequest = { showAccountSwitcherDialog = false },
+                containerColor = CosmicSurface,
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Accounts",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                        IconButton(onClick = { showAccountSwitcherDialog = false }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (loggedInAccounts.isNotEmpty()) {
+                            loggedInAccounts.forEach { acc ->
+                                val isCurrent = acc.uid == resolvedUid
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isCurrent) PivoViolet.copy(alpha = 0.22f)
+                                            else VoidBlack.copy(alpha = 0.6f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isCurrent) PivoViolet.copy(alpha = 0.65f)
+                                            else Color.White.copy(alpha = 0.1f),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable { switchToAccount(acc) }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(PivoViolet.copy(alpha = 0.25f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ProfileAvatarContent(
+                                                imageUrl = acc.avatarUrl,
+                                                fallbackLabel = acc.fullName.ifBlank { acc.username },
+                                                iconSize = 20.dp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = acc.username,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (acc.isVerified) {
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = "Verified",
+                                                        tint = TwitterBlueTick,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = acc.fullName,
+                                                color = TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = if (isCurrent) "Active" else "Switch",
+                                        color = if (isCurrent) Color(0xFFD8B4FE) else TextSecondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.07f))
+                                .clickable {
+                                    showAccountSwitcherDialog = false
+                                    onAddAccount()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = "Add account",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Add account",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PivoViolet.copy(alpha = 0.20f))
+                                .border(1.dp, PivoViolet.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showAccountSwitcherDialog = false
+                                    onCreateAccount()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Create new account",
+                                tint = Color(0xFFD8B4FE),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Create new account",
+                                color = Color(0xFFF3E8FF),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAccountSwitcherDialog = false }) {
+                        Text("Close", color = PivoViolet, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
         if (activeListTitle != null) {
             val matchedUsers = activeUidList.map { targetId ->
                 allUsers.find { it.uid == targetId } ?: PivoUser(
@@ -1079,7 +1575,7 @@ fun ProfileScreen(
                                                 Icon(
                                                     imageVector = Icons.Default.CheckCircle,
                                                     contentDescription = "Verified",
-                                                    tint = PivoViolet,
+                                                    tint = TwitterBlueTick,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                             }
@@ -1121,7 +1617,7 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (currentMedia.isReel) "Reel Preview" else "Post Preview",
+                            text = if (currentMedia.isReel) "Reel" else "Post",
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
@@ -1143,7 +1639,12 @@ fun ProfileScreen(
                             .fillMaxWidth()
                             .height(260.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(VoidBlack),
+                            .background(VoidBlack)
+                            .clickable {
+                                val target = currentMedia.reelTarget.ifBlank { currentMedia.id }
+                                inspectedMedia = null
+                                onOpenReel(target)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         val bmp = remember(currentMedia.mediaUrl) {
@@ -1173,6 +1674,23 @@ fun ProfileScreen(
                                 tint = PivoViolet,
                                 modifier = Modifier.size(44.dp)
                             )
+                        }
+
+                        if (currentMedia.isReel) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play reel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1297,6 +1815,27 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ProfileNavGestureBox(
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit,
+    onDoubleTap: () -> Unit,
+    onLongPress: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier.combinedClickable(
+            onClick = onSingleTap,
+            onDoubleClick = onDoubleTap,
+            onLongClick = onLongPress
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
     }
 }
 
@@ -1559,6 +2098,44 @@ private fun StatBlock(
             color = TextSecondary,
             fontSize = 12.sp
         )
+    }
+}
+
+private fun saveAccountsToPrefs(context: Context, accounts: List<AccountSessionEntry>) {
+    try {
+        val prefs = context.getSharedPreferences("pivo_accounts_cache", Context.MODE_PRIVATE)
+        val encoded = accounts.joinToString("\n") { acc ->
+            val safeUser = acc.username.replace("|", "")
+            val safeName = acc.fullName.replace("|", "")
+            val safeAv = acc.avatarUrl.replace("\n", "")
+            "${acc.uid}|$safeUser|$safeName|${acc.isVerified}|$safeAv"
+        }
+        prefs.edit().putString("accounts_v1", encoded).apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun loadAccountsFromPrefs(context: Context): List<AccountSessionEntry> {
+    return try {
+        val prefs = context.getSharedPreferences("pivo_accounts_cache", Context.MODE_PRIVATE)
+        val raw = prefs.getString("accounts_v1", "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        raw.lines().mapNotNull { line ->
+            val parts = line.split("|", limit = 5)
+            if (parts.size >= 4 && parts[0].isNotBlank()) {
+                AccountSessionEntry(
+                    uid = parts[0],
+                    username = parts[1].ifBlank { "rahul" },
+                    fullName = parts[2].ifBlank { parts[1] },
+                    isVerified = parts[3].toBooleanStrictOrNull() == true,
+                    avatarUrl = parts.getOrElse(4) { "" }
+                )
+            } else {
+                null
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
     }
 }
 
