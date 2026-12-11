@@ -1,5 +1,6 @@
 package com.pivo.app.ui.screens
 
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -98,6 +99,7 @@ private data class IndianLanguageOption(
 @Composable
 fun AuthScreen(
     repository: PivoRepository,
+    initialSignUpMode: Boolean = false,
     onAuthenticated: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -134,7 +136,7 @@ fun AuthScreen(
         selectedLang = indianLanguages.find { it.code == savedCode } ?: indianLanguages[0]
     }
 
-    var isSignUpMode by remember { mutableStateOf(false) }
+    var isSignUpMode by remember(initialSignUpMode) { mutableStateOf(initialSignUpMode) }
     var identifierInput by remember { mutableStateOf("") }
     var fullNameInput by remember { mutableStateOf("") }
     var usernameInput by remember { mutableStateOf("") }
@@ -147,6 +149,30 @@ fun AuthScreen(
 
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingUsername by remember { mutableStateOf(false) }
+
+    fun cacheAccountSession(
+        uid: String,
+        username: String,
+        fullName: String,
+        avatarUrl: String,
+        isVerified: Boolean
+    ) {
+        if (uid.isBlank()) return
+        try {
+            val prefs = context.getSharedPreferences("pivo_accounts_cache", Context.MODE_PRIVATE)
+            val existingRaw = prefs.getString("accounts_v1", "").orEmpty()
+            val existingLines = existingRaw.lines().filter { line ->
+                line.isNotBlank() && !line.startsWith("$uid|")
+            }
+            val safeUser = username.ifBlank { "rahul" }.replace("|", "")
+            val safeName = fullName.ifBlank { safeUser }.replace("|", "")
+            val safeAv = avatarUrl.replace("\n", "")
+            val newLine = "$uid|$safeUser|$safeName|$isVerified|$safeAv"
+            val merged = (listOf(newLine) + existingLines).distinct().take(8).joinToString("\n")
+            prefs.edit().putString("accounts_v1", merged).apply()
+        } catch (_: Exception) {
+        }
+    }
 
     LaunchedEffect(usernameInput, isSignUpMode) {
         if (!isSignUpMode) {
@@ -394,6 +420,24 @@ fun AuthScreen(
                                                 "createdAt" to System.currentTimeMillis()
                                             )
                                             firestore.collection("pivo_users").document(uid).set(userMap)
+                                            firestore.collection("users").document(uid).set(
+                                                mapOf(
+                                                    "uid" to uid,
+                                                    "fullName" to cleanName,
+                                                    "username" to cleanUser,
+                                                    "avatarUrl" to "",
+                                                    "coins" to 100L,
+                                                    "isVerified" to false
+                                                ),
+                                                com.google.firebase.firestore.SetOptions.merge()
+                                            )
+                                            cacheAccountSession(
+                                                uid = uid,
+                                                username = cleanUser,
+                                                fullName = cleanName,
+                                                avatarUrl = "",
+                                                isVerified = false
+                                            )
                                         }
                                         isSubmitting = false
                                         Toast.makeText(
@@ -923,7 +967,19 @@ fun AuthScreen(
                                     rawInput = rawIdentifier,
                                     onResolved = { resolvedEmail ->
                                         auth.signInWithEmailAndPassword(resolvedEmail, cleanPass)
-                                            .addOnSuccessListener {
+                                            .addOnSuccessListener { authRes ->
+                                                val signedUid = authRes.user?.uid.orEmpty()
+                                                if (signedUid.isNotBlank()) {
+                                                    firestore.collection("pivo_users").document(signedUid).get()
+                                                        .addOnSuccessListener { doc ->
+                                                            val uname = doc.getString("username")
+                                                                ?: resolvedEmail.substringBefore("@")
+                                                            val fname = doc.getString("fullName") ?: uname
+                                                            val av = doc.getString("avatarUrl") ?: ""
+                                                            val ver = doc.getBoolean("isVerified") == true
+                                                            cacheAccountSession(signedUid, uname, fname, av, ver)
+                                                        }
+                                                }
                                                 isSubmitting = false
                                                 Toast.makeText(context, "Welcome back!", Toast.LENGTH_SHORT).show()
                                                 onAuthenticated()
