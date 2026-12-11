@@ -116,6 +116,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private val TwitterBlueTick = Color(0xFF1D9BF0)
+private val ADMIN_HANDLES = setOf("rahul", "pivo")
 
 private data class ProfileMediaItem(
     val id: String,
@@ -150,6 +151,21 @@ private val CANDIDATE_MEDIA_COLLECTIONS = listOf(
     "media"
 )
 
+private fun isCurrentUserAdmin(user: PivoUser?, authUid: String): Boolean {
+    val cleanHandle = user?.username
+        ?.trim()
+        ?.removePrefix("@")
+        ?.lowercase()
+        .orEmpty()
+    if (cleanHandle in ADMIN_HANDLES) return true
+
+    val cleanName = user?.fullName
+        ?.trim()
+        ?.lowercase()
+        .orEmpty()
+    return cleanName in ADMIN_HANDLES && authUid.isNotBlank()
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
@@ -174,6 +190,9 @@ fun ProfileScreen(
     val currentUsername = remember(user) {
         user?.username?.trim().orEmpty()
     }
+    val isAdminUser = remember(user, authUid) {
+        isCurrentUserAdmin(user, authUid)
+    }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -189,6 +208,7 @@ fun ProfileScreen(
 
     var showAdminBlueTickPanel by remember { mutableStateOf(false) }
     var adminSearchQuery by remember { mutableStateOf("") }
+    var adminOnlyVerifiedFilter by remember { mutableStateOf(false) }
     var updatingBlueTickUid by remember { mutableStateOf<String?>(null) }
 
     var localDpBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -209,11 +229,14 @@ fun ProfileScreen(
     var inspectedMedia by remember { mutableStateOf<ProfileMediaItem?>(null) }
     var inspectedHighlight by remember { mutableStateOf<SavedHighlightItem?>(null) }
 
-    LaunchedEffect(user) {
+    LaunchedEffect(user, isAdminUser) {
         if (!isEditing) {
             fullNameInput = user?.fullName.orEmpty()
             bioInput = user?.bio.orEmpty()
             websiteInput = user?.website.orEmpty()
+        }
+        if (!isAdminUser) {
+            showAdminBlueTickPanel = false
         }
         if (!user?.avatarUrl.isNullOrBlank()) {
             firestoreAvatarUrl = user?.avatarUrl.orEmpty()
@@ -351,34 +374,27 @@ fun ProfileScreen(
         onSwitchAccount(target.uid)
     }
 
-    fun handleBottomProfileDoubleTap() {
-        val otherAccounts = loggedInAccounts.filter { it.uid.isNotBlank() && it.uid != resolvedUid }
-        if (otherAccounts.isEmpty()) {
-            Toast.makeText(context, "No other logged-in account to switch", Toast.LENGTH_SHORT).show()
+    fun toggleUserBlueTick(targetUser: PivoUser, enabled: Boolean) {
+        if (!isAdminUser) {
+            Toast.makeText(context, "Only @rahul and @pivo have admin access", Toast.LENGTH_SHORT).show()
             return
         }
-        switchToAccount(otherAccounts.first())
-    }
-
-    fun handleBottomProfileLongPress() {
-        showAccountSwitcherDialog = true
-    }
-
-    fun toggleUserBlueTick(targetUser: PivoUser, enabled: Boolean) {
         if (targetUser.uid.isBlank()) return
         updatingBlueTickUid = targetUser.uid
         scope.launch {
             try {
+                val payload = mapOf(
+                    "isVerified" to enabled,
+                    "verified" to enabled,
+                    "blueTick" to enabled
+                )
                 firestore.collection("users").document(targetUser.uid)
-                    .set(
-                        mapOf(
-                            "isVerified" to enabled,
-                            "verified" to enabled,
-                            "blueTick" to enabled
-                        ),
-                        SetOptions.merge()
-                    )
+                    .set(payload, SetOptions.merge())
                     .await()
+                firestore.collection("pivo_users").document(targetUser.uid)
+                    .set(payload, SetOptions.merge())
+                    .await()
+
                 Toast.makeText(
                     context,
                     if (enabled) "Blue tick granted to @${targetUser.username}" else "Blue tick removed from @${targetUser.username}",
@@ -516,16 +532,19 @@ fun ProfileScreen(
         else -> savedItems
     }
 
-    val filteredAdminUsers: List<PivoUser> = remember(allUsers, adminSearchQuery) {
+    val verifiedUsersCount: Int = remember(allUsers) {
+        allUsers.count { it.isVerified }
+    }
+
+    val filteredAdminUsers: List<PivoUser> = remember(allUsers, adminSearchQuery, adminOnlyVerifiedFilter) {
         val q = adminSearchQuery.trim().removePrefix("@").lowercase()
-        if (q.isEmpty()) {
-            allUsers
-        } else {
-            allUsers.filter { u ->
+        allUsers.filter { u ->
+            val matchesFilter = !adminOnlyVerifiedFilter || u.isVerified
+            val matchesQuery = q.isEmpty() ||
                 u.username.lowercase().contains(q) ||
-                    u.fullName.lowercase().contains(q) ||
-                    u.uid.lowercase().contains(q)
-            }
+                u.fullName.lowercase().contains(q) ||
+                u.uid.lowercase().contains(q)
+            matchesFilter && matchesQuery
         }
     }
 
@@ -986,169 +1005,289 @@ fun ProfileScreen(
                             )
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        if (isAdminUser) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF142236))
-                                .border(1.dp, TwitterBlueTick.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                                .clickable { showAdminBlueTickPanel = !showAdminBlueTickPanel }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Shield,
-                                    contentDescription = "Admin Panel",
-                                    tint = TwitterBlueTick,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Admin Panel - Blue Tick",
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    Text(
-                                        text = "Give or remove blue verification badge",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (showAdminBlueTickPanel) "Hide" else "Open",
-                                color = TwitterBlueTick,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        if (showAdminBlueTickPanel) {
-                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(VoidBlack.copy(alpha = 0.65f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = adminSearchQuery,
-                                    onValueChange = { adminSearchQuery = it },
-                                    placeholder = { Text("Search user by @username or name", color = TextSecondary, fontSize = 12.sp) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Search,
-                                            contentDescription = "Search",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(18.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF102542),
+                                                Color(0xFF21163B)
+                                            )
                                         )
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = TwitterBlueTick,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                                        focusedTextColor = TextPrimary,
-                                        unfocusedTextColor = TextPrimary
                                     )
-                                )
-
-                                if (filteredAdminUsers.isEmpty()) {
-                                    Text(
-                                        text = "No users found.",
-                                        color = TextSecondary,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(vertical = 6.dp)
-                                    )
-                                } else {
-                                    filteredAdminUsers.forEach { targetUser ->
-                                        val hasBlueTick = targetUser.isVerified
+                                    .border(1.dp, TwitterBlueTick.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                                    .clickable { showAdminBlueTickPanel = !showAdminBlueTickPanel }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(TwitterBlueTick.copy(alpha = 0.20f))
+                                            .border(1.dp, TwitterBlueTick.copy(alpha = 0.55f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Shield,
+                                            contentDescription = "Admin Panel",
+                                            tint = TwitterBlueTick,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Column {
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(CosmicSurface.copy(alpha = 0.7f))
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
+                                            Text(
+                                                text = "Admin Control • Blue Tick",
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 14.sp
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(TwitterBlueTick.copy(alpha = 0.22f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(PivoViolet.copy(alpha = 0.25f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    ProfileAvatarContent(
-                                                        imageUrl = targetUser.avatarUrl,
-                                                        fallbackLabel = targetUser.fullName.ifBlank { targetUser.username },
-                                                        iconSize = 18.dp
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text(
-                                                            text = targetUser.fullName.ifBlank { targetUser.username },
-                                                            color = TextPrimary,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 13.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        if (hasBlueTick) {
-                                                            Spacer(modifier = Modifier.width(4.dp))
-                                                            Icon(
-                                                                imageVector = Icons.Default.CheckCircle,
-                                                                contentDescription = "Blue tick active",
-                                                                tint = TwitterBlueTick,
-                                                                modifier = Modifier.size(14.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    Text(
-                                                        text = "@${targetUser.username.ifBlank { targetUser.uid.take(8) }}",
-                                                        color = TextSecondary,
-                                                        fontSize = 11.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                Text(
+                                                    text = "$verifiedUsersCount/${allUsers.size}",
+                                                    color = TwitterBlueTick,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Exclusive for @rahul & @pivo • Grant or revoke blue tick",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = if (showAdminBlueTickPanel) "Hide" else "Open",
+                                    color = TwitterBlueTick,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+
+                            if (showAdminBlueTickPanel) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(VoidBlack.copy(alpha = 0.72f))
+                                        .border(1.dp, TwitterBlueTick.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (!adminOnlyVerifiedFilter) TwitterBlueTick.copy(alpha = 0.25f)
+                                                    else CosmicSurface
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (!adminOnlyVerifiedFilter) TwitterBlueTick else Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { adminOnlyVerifiedFilter = false }
+                                                .padding(vertical = 7.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "All Users (${allUsers.size})",
+                                                color = if (!adminOnlyVerifiedFilter) TextPrimary else TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (adminOnlyVerifiedFilter) TwitterBlueTick.copy(alpha = 0.25f)
+                                                    else CosmicSurface
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (adminOnlyVerifiedFilter) TwitterBlueTick else Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { adminOnlyVerifiedFilter = true }
+                                                .padding(vertical = 7.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Blue Tick ($verifiedUsersCount)",
+                                                color = if (adminOnlyVerifiedFilter) TwitterBlueTick else TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = adminSearchQuery,
+                                        onValueChange = { adminSearchQuery = it },
+                                        placeholder = {
+                                            Text(
+                                                text = "Search by @username, name or UID",
+                                                color = TextSecondary,
+                                                fontSize = 12.sp
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Search,
+                                                contentDescription = "Search",
+                                                tint = TwitterBlueTick,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (adminSearchQuery.isNotBlank()) {
+                                                IconButton(onClick = { adminSearchQuery = "" }) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Clear",
+                                                        tint = TextSecondary,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = TwitterBlueTick,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                                            focusedTextColor = TextPrimary,
+                                            unfocusedTextColor = TextPrimary
+                                        )
+                                    )
 
-                                            if (updatingBlueTickUid == targetUser.uid) {
-                                                CircularProgressIndicator(
-                                                    color = TwitterBlueTick,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            } else {
-                                                Switch(
-                                                    checked = hasBlueTick,
-                                                    onCheckedChange = { checked ->
-                                                        toggleUserBlueTick(targetUser, checked)
-                                                    },
-                                                    colors = SwitchDefaults.colors(
-                                                        checkedThumbColor = Color.White,
-                                                        checkedTrackColor = TwitterBlueTick,
-                                                        uncheckedThumbColor = TextSecondary,
-                                                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                                    if (filteredAdminUsers.isEmpty()) {
+                                        Text(
+                                            text = "No matching users found.",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+                                    } else {
+                                        filteredAdminUsers.forEach { targetUser ->
+                                            val hasBlueTick = targetUser.isVerified
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(CosmicSurface.copy(alpha = 0.85f))
+                                                    .border(
+                                                        1.dp,
+                                                        if (hasBlueTick) TwitterBlueTick.copy(alpha = 0.45f)
+                                                        else Color.White.copy(alpha = 0.08f),
+                                                        RoundedCornerShape(12.dp)
                                                     )
-                                                )
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .clip(CircleShape)
+                                                            .background(PivoViolet.copy(alpha = 0.25f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        ProfileAvatarContent(
+                                                            imageUrl = targetUser.avatarUrl,
+                                                            fallbackLabel = targetUser.fullName.ifBlank { targetUser.username },
+                                                            iconSize = 18.dp
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Text(
+                                                                text = targetUser.fullName.ifBlank { targetUser.username },
+                                                                color = TextPrimary,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 13.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (hasBlueTick) {
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Icon(
+                                                                    imageVector = Icons.Default.CheckCircle,
+                                                                    contentDescription = "Blue tick active",
+                                                                    tint = TwitterBlueTick,
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = "@${targetUser.username.ifBlank { targetUser.uid.take(8) }}",
+                                                            color = if (hasBlueTick) TwitterBlueTick.copy(alpha = 0.9f) else TextSecondary,
+                                                            fontSize = 11sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+
+                                                if (updatingBlueTickUid == targetUser.uid) {
+                                                    CircularProgressIndicator(
+                                                        color = TwitterBlueTick,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                } else {
+                                                    Switch(
+                                                        checked = hasBlueTick,
+                                                        onCheckedChange = { checked ->
+                                                            toggleUserBlueTick(targetUser, checked)
+                                                        },
+                                                        colors = SwitchDefaults.colors(
+                                                            checkedThumbColor = Color.White,
+                                                            checkedTrackColor = TwitterBlueTick,
+                                                            uncheckedThumbColor = TextSecondary,
+                                                            uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                                                        )
+                                                    )
+                                                }
                                             }
                                         }
                                     }
