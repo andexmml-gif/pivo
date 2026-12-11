@@ -3,8 +3,12 @@ package com.pivo.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +92,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -115,7 +120,6 @@ import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
@@ -232,7 +236,26 @@ private data class SelectedPostMenuData(
 )
 
 private fun isSupportedMediaUrl(url: String): Boolean {
-    return url.startsWith("http") || url.startsWith("data:image")
+    val clean = url.trim()
+    return clean.startsWith("http") ||
+        clean.startsWith("data:image") ||
+        decodeBase64BitmapSafe(clean) != null
+}
+
+private fun decodeBase64BitmapSafe(raw: String): Bitmap? {
+    val clean = raw.trim()
+    if (clean.isBlank() || clean.startsWith("http")) return null
+    return try {
+        val pureBase64 = if (clean.contains("base64,")) {
+            clean.substringAfter("base64,")
+        } else {
+            clean
+        }
+        val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun isVideoUrl(url: String): Boolean {
@@ -285,6 +308,7 @@ private fun mapToPivoStoryItem(
         ?: "pivo_user"
     val avatar = overrideAvatar?.ifBlank { null }
         ?: storyMap["avatarUrl"]?.toString()
+        ?: storyMap["photoUrl"]?.toString()
         .orEmpty()
     val mediaUrl = (storyMap["mediaUrl"]?.toString()
         ?: storyMap["imageUrl"]?.toString()
@@ -373,7 +397,7 @@ fun HomeFeedScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
-    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+    val authUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
     val feedListState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -383,7 +407,11 @@ fun HomeFeedScreen(
     val langCode by PivoAppLanguage.currentLangCode.collectAsState()
 
     val postsFlow = remember { repository.getAllPostsFlow().catch { emit(ArrayList()) } }
-    val rawPosts: ArrayList<HashMap<String, Any>> by postsFlow.collectAsState(initial = ArrayList())
+    val rawRepoPosts: ArrayList<HashMap<String, Any>> by postsFlow.collectAsState(initial = ArrayList())
+
+    var extraPostsDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
+    var rawReelsDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
+    var liveDirectAvatarUrl by remember { mutableStateOf("") }
 
     val storiesFlow = remember { repository.getAllStoriesFlow().catch { emit(ArrayList()) } }
     val rawStories: ArrayList<HashMap<String, Any>> by storiesFlow.collectAsState(initial = ArrayList())
@@ -394,11 +422,15 @@ fun HomeFeedScreen(
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
-    var rawReelsDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
-    DisposableEffect(Unit) {
-        val sub = firestore.collection("pivo_reels")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(25)
+    val currentUid = remember(authUid, currentUser) {
+        authUid.ifBlank { currentUser?.uid.orEmpty() }
+    }
+
+    DisposableEffect(currentUid) {
+        val listeners = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+
+        listeners += firestore.collection("posts")
+            .limit(40)
             .addSnapshotListener { snap, _ ->
                 val list = ArrayList<HashMap<String, Any>>()
                 snap?.documents?.forEach { d ->
@@ -406,12 +438,56 @@ fun HomeFeedScreen(
                     if (data != null) {
                         val copy = HashMap<String, Any>(data)
                         copy["docId"] = d.id
+                        copy["__col"] = "posts"
                         list.add(copy)
                     }
                 }
-                rawReelsDocs = list
+                extraPostsDocs = list
             }
-        onDispose { sub.remove() }
+
+        for (reelCol in listOf("pivo_reels", "reels")) {
+            listeners += firestore.collection(reelCol)
+                .limit(40)
+                .addSnapshotListener { snap, _ ->
+                    val list = ArrayList<HashMap<String, Any>>()
+                    snap?.documents?.forEach { d ->
+                        val data = d.data
+                        if (data != null) {
+                            val copy = HashMap<String, Any>(data)
+                            copy["docId"] = d.id
+                            copy["__col"] = reelCol
+                            list.add(copy)
+                        }
+                    }
+                    val merged = ArrayList<HashMap<String, Any>>()
+                    merged.addAll(rawReelsDocs.filter { it["__col"] != reelCol })
+                    merged.addAll(list)
+                    rawReelsDocs = merged
+                }
+        }
+
+        if (currentUid.isNotBlank()) {
+            listeners += firestore.collection("users").document(currentUid)
+                .addSnapshotListener { doc, _ ->
+                    if (doc != null && doc.exists()) {
+                        val av = (doc.get("avatarUrl")?.toString()
+                            ?: doc.get("photoUrl")?.toString()
+                            ?: doc.get("avatar")?.toString()
+                            .orEmpty()).trim()
+                        if (av.isNotBlank()) {
+                            liveDirectAvatarUrl = av
+                        }
+                    }
+                }
+        }
+
+        onDispose {
+            listeners.forEach { it.remove() }
+        }
+    }
+
+    val effectiveCurrentAvatar = remember(liveDirectAvatarUrl, currentUser) {
+        liveDirectAvatarUrl.ifBlank { currentUser?.avatarUrl.orEmpty() }.trim()
     }
 
     var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -438,12 +514,10 @@ fun HomeFeedScreen(
     var editCaptionPost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editCaptionDraft by remember { mutableStateOf("") }
 
-    // Comments Bottom Sheet State
     var activeCommentEntry by remember { mutableStateOf<UnifiedFeedEntry?>(null) }
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
 
-    // Share Bottom Sheet State (Following list)
     var activeShareEntry by remember { mutableStateOf<UnifiedFeedEntry?>(null) }
     var sentToUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -479,7 +553,6 @@ fun HomeFeedScreen(
         else -> "Your story"
     }
 
-    // O(1) lookup map so feed sorting doesn't run O(N) .find{} on every post
     val usersByIdMap = remember(allUsers) {
         allUsers.associateBy { it.uid }
     }
@@ -511,7 +584,7 @@ fun HomeFeedScreen(
         }
     }
 
-    val myActiveStories = remember(activeStories, currentUid, currentUser) {
+    val myActiveStories = remember(activeStories, currentUid, currentUser, effectiveCurrentAvatar) {
         activeStories
             .filter { storyMap ->
                 val uid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
@@ -526,7 +599,7 @@ fun HomeFeedScreen(
                 mapToPivoStoryItem(
                     storyMap = it,
                     overrideUsername = currentUser?.username,
-                    overrideAvatar = currentUser?.avatarUrl
+                    overrideAvatar = effectiveCurrentAvatar
                 )
             }
     }
@@ -559,26 +632,54 @@ fun HomeFeedScreen(
         allFollowingStories.distinctBy { it.userId }
     }
 
-    val unifiedFeedEntries = remember(rawPosts, rawReelsDocs, selectedTab, myFollowingSet, usersByIdMap, currentUid, hiddenPostIds) {
-        val combined = ArrayList<UnifiedFeedEntry>(rawPosts.size + rawReelsDocs.size)
+    val combinedPostMaps = remember(rawRepoPosts, extraPostsDocs) {
+        val list = ArrayList<HashMap<String, Any>>(rawRepoPosts.size + extraPostsDocs.size)
+        for (p in rawRepoPosts) {
+            val copy = HashMap<String, Any>(p)
+            if (!copy.containsKey("__col")) copy["__col"] = "pivo_posts"
+            list.add(copy)
+        }
+        list.addAll(extraPostsDocs)
+        list
+    }
 
-        for (postMap in rawPosts) {
-            val pid = postMap["postId"]?.toString().orEmpty()
+    val unifiedFeedEntries = remember(
+        combinedPostMaps,
+        rawReelsDocs,
+        selectedTab,
+        myFollowingSet,
+        usersByIdMap,
+        currentUid,
+        effectiveCurrentAvatar,
+        hiddenPostIds
+    ) {
+        val combined = ArrayList<UnifiedFeedEntry>(combinedPostMaps.size + rawReelsDocs.size)
+        val seenKeys = HashSet<String>()
+
+        for (postMap in combinedPostMaps) {
+            val colName = postMap["__col"]?.toString() ?: "pivo_posts"
+            val pid = (postMap["postId"]?.toString() ?: postMap["docId"]?.toString()).orEmpty()
             if (pid.isBlank() || hiddenPostIds.contains(pid)) continue
 
-            val authorUid = postMap["userId"]?.toString()
+            val authorUid = (postMap["userId"]?.toString()
                 ?: postMap["uid"]?.toString()
-                ?: postMap["authorId"]?.toString().orEmpty()
+                ?: postMap["authorId"]?.toString()).orEmpty()
             val authorObj = usersByIdMap[authorUid]
             val isPrivate = authorObj?.isPrivate ?: (postMap["isPrivate"] as? Boolean ?: false)
-            val isMine = authorUid == currentUid
+            val isMine = currentUid.isNotBlank() && authorUid == currentUid
             val isFollowed = myFollowingSet.contains(authorUid)
 
             val allowed = if (selectedTab == 1) (isMine || isFollowed) else (isMine || isFollowed || !isPrivate)
             if (!allowed) continue
 
             val mediaUrl = (postMap["mediaUrl"]?.toString()
-                ?: postMap["imageUrl"]?.toString().orEmpty()).trim()
+                ?: postMap["imageUrl"]?.toString()
+                ?: postMap["photoUrl"]?.toString()
+                .orEmpty()).trim()
+
+            val dedupeKey = "${authorUid}_${mediaUrl.take(64)}_${postMap["caption"]?.toString().orEmpty().take(24)}"
+            if (!seenKeys.add(dedupeKey)) continue
+
             val likedBy = (postMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                 ?: (postMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
                 ?: emptyList()
@@ -595,16 +696,23 @@ fun HomeFeedScreen(
                 ?: postMap["description"]?.toString().orEmpty()
             val lCount = (postMap["likesCount"] as? Number)?.toInt() ?: likedBy.size
 
+            val resolvedAvatar = if (isMine && effectiveCurrentAvatar.isNotBlank()) {
+                effectiveCurrentAvatar
+            } else {
+                authorObj?.avatarUrl?.ifBlank { null }
+                    ?: postMap["authorAvatar"]?.toString()
+                    ?: postMap["avatarUrl"]?.toString()
+                    .orEmpty()
+            }
+
             combined.add(
                 UnifiedFeedEntry(
                     docId = pid,
-                    collectionName = "pivo_posts",
+                    collectionName = colName,
                     isReelVideo = isVideoUrl(mediaUrl),
                     authorUid = authorUid,
                     authorUsername = uname,
-                    authorAvatar = authorObj?.avatarUrl?.ifBlank { null }
-                        ?: postMap["authorAvatar"]?.toString()
-                        ?: postMap["avatarUrl"]?.toString().orEmpty(),
+                    authorAvatar = resolvedAvatar,
                     isVerified = authorObj?.isVerified ?: (postMap["isVerified"] as? Boolean ?: false),
                     subMetaLabel = if (loc.isNotBlank()) "$loc • ${formatPostTimeAgo(createdTimestamp)}" else formatPostTimeAgo(createdTimestamp),
                     createdAt = createdTimestamp,
@@ -628,15 +736,16 @@ fun HomeFeedScreen(
         }
 
         for (reelMap in rawReelsDocs) {
-            val rid = reelMap["docId"]?.toString()
-                ?: reelMap["reelId"]?.toString().orEmpty()
+            val colName = reelMap["__col"]?.toString() ?: "pivo_reels"
+            val rid = (reelMap["docId"]?.toString()
+                ?: reelMap["reelId"]?.toString()).orEmpty()
             if (rid.isBlank() || hiddenPostIds.contains(rid)) continue
 
-            val authorUid = reelMap["userId"]?.toString()
+            val authorUid = (reelMap["userId"]?.toString()
                 ?: reelMap["uid"]?.toString()
-                ?: reelMap["authorId"]?.toString().orEmpty()
+                ?: reelMap["authorId"]?.toString()).orEmpty()
             val authorObj = usersByIdMap[authorUid]
-            val isMine = authorUid == currentUid
+            val isMine = currentUid.isNotBlank() && authorUid == currentUid
             val isFollowed = myFollowingSet.contains(authorUid)
 
             if (selectedTab == 1 && !isMine && !isFollowed) continue
@@ -645,6 +754,9 @@ fun HomeFeedScreen(
                 ?: reelMap["mediaUrl"]?.toString().orEmpty()).trim()
             val thumbUrl = (reelMap["thumbnailUrl"]?.toString().orEmpty()).ifBlank { videoUrl }
             if (!isSupportedMediaUrl(videoUrl) && !isSupportedMediaUrl(thumbUrl)) continue
+
+            val dedupeKey = "reel_${authorUid}_${videoUrl.take(64)}"
+            if (!seenKeys.add(dedupeKey)) continue
 
             val likedBy = (reelMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                 ?: (reelMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
@@ -660,16 +772,23 @@ fun HomeFeedScreen(
                 ?: reelMap["description"]?.toString().orEmpty()
             val lCount = (reelMap["likesCount"] as? Number)?.toInt() ?: likedBy.size
 
+            val resolvedAvatar = if (isMine && effectiveCurrentAvatar.isNotBlank()) {
+                effectiveCurrentAvatar
+            } else {
+                authorObj?.avatarUrl?.ifBlank { null }
+                    ?: reelMap["authorAvatar"]?.toString()
+                    ?: reelMap["avatarUrl"]?.toString()
+                    .orEmpty()
+            }
+
             combined.add(
                 UnifiedFeedEntry(
                     docId = rid,
-                    collectionName = "pivo_reels",
+                    collectionName = colName,
                     isReelVideo = true,
                     authorUid = authorUid,
                     authorUsername = uname,
-                    authorAvatar = authorObj?.avatarUrl?.ifBlank { null }
-                        ?: reelMap["authorAvatar"]?.toString()
-                        ?: reelMap["avatarUrl"]?.toString().orEmpty(),
+                    authorAvatar = resolvedAvatar,
                     isVerified = authorObj?.isVerified ?: (reelMap["isVerified"] as? Boolean ?: false),
                     subMetaLabel = if (loc.isNotBlank()) "$loc • ${formatPostTimeAgo(createdTimestamp)}" else formatPostTimeAgo(createdTimestamp),
                     createdAt = createdTimestamp,
@@ -693,7 +812,6 @@ fun HomeFeedScreen(
         combined
     }
 
-    // 180ms Debounced Auto-Play: ExoPlayer initializes ONLY after scrolling pauses
     var activeAutoPlayIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(feedListState) {
         snapshotFlow {
@@ -725,7 +843,6 @@ fun HomeFeedScreen(
     val cardSurface = Color(0xFF161124).copy(alpha = 0.88f)
     val borderSubtle = Color.White.copy(alpha = 0.12f)
 
-    // Pre-allocated static gradient brush (zero per-frame Canvas draw overhead)
     val ambientBgBrush = remember {
         Brush.verticalGradient(
             colors = listOf(
@@ -799,7 +916,7 @@ fun HomeFeedScreen(
                         }
 
                         Text(
-                            text = "Pivo",
+                            text = "PIVO",
                             color = TextPrimary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -938,25 +1055,11 @@ fun HomeFeedScreen(
                                         .background(Color(0xFF272235)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val myAvatar = currentUser?.avatarUrl.orEmpty()
-                                    if (isSupportedMediaUrl(myAvatar)) {
-                                        SubcomposeAsyncImage(
-                                            model = ImageRequest.Builder(context)
-                                                .data(myAvatar)
-                                                .crossfade(false)
-                                                .build(),
-                                            contentDescription = yourStoryLabel,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = yourStoryLabel,
-                                            tint = Color(0xFF9CA3AF),
-                                            modifier = Modifier.size(34.dp)
-                                        )
-                                    }
+                                    UniversalAvatarImage(
+                                        imageUrl = effectiveCurrentAvatar,
+                                        contentDescription = yourStoryLabel,
+                                        fallbackInitial = currentUser?.username?.take(1)?.uppercase(Locale.ROOT)
+                                    )
                                 }
 
                                 Box(
@@ -1031,24 +1134,11 @@ fun HomeFeedScreen(
                                     .background(Color(0xFF272235)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isSupportedMediaUrl(avatar)) {
-                                    SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(avatar)
-                                            .crossfade(false)
-                                            .build(),
-                                        contentDescription = uname,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Text(
-                                        text = letter,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 22.sp
-                                    )
-                                }
+                                UniversalAvatarImage(
+                                    imageUrl = avatar,
+                                    contentDescription = uname,
+                                    fallbackInitial = letter
+                                )
                             }
                             Spacer(modifier = Modifier.height(5.dp))
                             Text(
@@ -1175,23 +1265,11 @@ fun HomeFeedScreen(
                                         .background(PivoViolet.copy(alpha = 0.25f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (isSupportedMediaUrl(item.authorAvatar)) {
-                                        SubcomposeAsyncImage(
-                                            model = ImageRequest.Builder(context)
-                                                .data(item.authorAvatar)
-                                                .crossfade(false)
-                                                .build(),
-                                            contentDescription = item.authorUsername,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = item.authorUsername.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    UniversalAvatarImage(
+                                        imageUrl = item.authorAvatar,
+                                        contentDescription = item.authorUsername,
+                                        fallbackInitial = item.authorUsername.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+                                    )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
@@ -1268,7 +1346,6 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        // Video Post: Full edges visible (RESIZE_MODE_FIT + dynamic aspect ratio)
                         if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
                             Box(
                                 modifier = Modifier
@@ -1306,7 +1383,6 @@ fun HomeFeedScreen(
                                 }
                             }
                         } else if (isSupportedMediaUrl(item.mediaUrl)) {
-                            // Photo Post: Full edges visible without cropping (ContentScale.Fit)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1314,22 +1390,32 @@ fun HomeFeedScreen(
                                     .background(Color.Black.copy(alpha = 0.35f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(item.mediaUrl)
-                                        .crossfade(false)
-                                        .build(),
-                                    contentDescription = item.caption,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    success = {
-                                        SubcomposeAsyncImageContent(
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    },
-                                    error = {}
-                                )
+                                val base64Bmp = remember(item.mediaUrl) { decodeBase64BitmapSafe(item.mediaUrl) }
+                                if (base64Bmp != null) {
+                                    Image(
+                                        bitmap = base64Bmp.asImageBitmap(),
+                                        contentDescription = item.caption,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    SubcomposeAsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(item.mediaUrl)
+                                            .crossfade(false)
+                                            .build(),
+                                        contentDescription = item.caption,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        success = {
+                                            SubcomposeAsyncImageContent(
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        },
+                                        error = {}
+                                    )
+                                }
 
                                 if (item.overlayText.isNotBlank()) {
                                     Box(
@@ -1397,7 +1483,6 @@ fun HomeFeedScreen(
                                         }
                                 )
 
-                                // Comment Button -> Bottom Sheet
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1437,7 +1522,6 @@ fun HomeFeedScreen(
                                     }
                                 }
 
-                                // Share Button -> Following List Sheet
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.Send,
                                     contentDescription = "Share to Following",
@@ -1491,7 +1575,6 @@ fun HomeFeedScreen(
             }
         }
 
-        // COMMENTS BOTTOM SHEET
         val commentTarget = activeCommentEntry
         if (commentTarget != null) {
             ModalBottomSheet(
@@ -1638,7 +1721,6 @@ fun HomeFeedScreen(
             }
         }
 
-        // SHARE TO FOLLOWING BOTTOM SHEET
         val shareTarget = activeShareEntry
         if (shareTarget != null) {
             ModalBottomSheet(
@@ -1721,23 +1803,11 @@ fun HomeFeedScreen(
                                                 .background(PivoViolet.copy(alpha = 0.3f)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (isSupportedMediaUrl(friend.avatarUrl)) {
-                                                SubcomposeAsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(friend.avatarUrl)
-                                                        .crossfade(false)
-                                                        .build(),
-                                                    contentDescription = friend.username,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = friend.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
-                                                    color = TextPrimary,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                                            UniversalAvatarImage(
+                                                imageUrl = friend.avatarUrl,
+                                                contentDescription = friend.username,
+                                                fallbackInitial = friend.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+                                            )
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column {
@@ -1844,7 +1914,7 @@ fun HomeFeedScreen(
             PivoStudioEditorScreen(
                 initialMode = editorInitialMode,
                 username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
-                avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                avatarUrl = effectiveCurrentAvatar,
                 onClose = { showStudioEditor = false },
                 onPublished = { showStudioEditor = false }
             )
@@ -2088,6 +2158,66 @@ fun HomeFeedScreen(
 }
 
 @Composable
+private fun UniversalAvatarImage(
+    imageUrl: String,
+    contentDescription: String,
+    fallbackInitial: String? = null
+) {
+    val context = LocalContext.current
+    val decodedBmp = remember(imageUrl) { decodeBase64BitmapSafe(imageUrl) }
+
+    if (decodedBmp != null) {
+        Image(
+            bitmap = decodedBmp.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else if (imageUrl.trim().startsWith("http")) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(imageUrl.trim())
+                .crossfade(false)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            error = {
+                if (!fallbackInitial.isNullOrBlank()) {
+                    Text(
+                        text = fallbackInitial,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = contentDescription,
+                        tint = Color(0xFF9CA3AF),
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+        )
+    } else if (!fallbackInitial.isNullOrBlank()) {
+        Text(
+            text = fallbackInitial,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Default.Person,
+            contentDescription = contentDescription,
+            tint = Color(0xFF9CA3AF),
+            modifier = Modifier.size(30.dp)
+        )
+    }
+}
+
+@Composable
 private fun FeedInlineVideoPlayer(
     videoUrl: String,
     thumbnailUrl: String,
@@ -2158,15 +2288,25 @@ private fun FeedInlineVideoPlayer(
 
         if (!shouldPlay || !isFirstFrameReady) {
             if (isSupportedMediaUrl(thumbnailUrl)) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(thumbnailUrl)
-                        .crossfade(false)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val thumbBmp = remember(thumbnailUrl) { decodeBase64BitmapSafe(thumbnailUrl) }
+                if (thumbBmp != null) {
+                    Image(
+                        bitmap = thumbBmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(thumbnailUrl)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             if (!shouldPlay) {
                 Box(
@@ -2196,7 +2336,6 @@ private fun SuggestedForYouCarousel(
     onOpenProfile: (String) -> Unit,
     onFollowUser: (PivoUser) -> Unit
 ) {
-    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2249,24 +2388,11 @@ private fun SuggestedForYouCarousel(
                             .background(PivoViolet.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isSupportedMediaUrl(user.avatarUrl)) {
-                            SubcomposeAsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(user.avatarUrl)
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = user.username,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = user.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp
-                            )
-                        }
+                        UniversalAvatarImage(
+                            imageUrl = user.avatarUrl,
+                            contentDescription = user.username,
+                            fallbackInitial = user.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+                        )
                     }
 
                     Text(
