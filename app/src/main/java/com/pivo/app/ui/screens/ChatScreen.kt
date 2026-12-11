@@ -1,14 +1,26 @@
 package com.pivo.app.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,13 +46,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +67,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -63,13 +83,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -77,14 +102,21 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Calendar
 import java.util.Date
 import java.util.HashMap
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class ChatBackgroundConfig(
@@ -100,7 +132,8 @@ fun ChatScreen(
     chatId: String = "chat_1",
     peerUsername: String = "pivo_user",
     backgroundConfig: ChatBackgroundConfig = ChatBackgroundConfig(),
-    onBackClick: () -> Unit = {}
+    onBackClick: () -> Unit = {},
+    onOpenPeerProfile: (peerUid: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -116,7 +149,6 @@ fun ChatScreen(
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
 
-    // chatId या username से दूसरे यूज़र की जानकारी निकालना
     val peerUid = remember(chatId, currentUid) {
         chatId.removePrefix("preview_").split("_").firstOrNull { it.isNotBlank() && it != currentUid }.orEmpty()
     }
@@ -133,11 +165,14 @@ fun ChatScreen(
         ?: peerUsername.ifBlank { "pivo_user" }
     val peerAvatarUrl = peerUser?.avatarUrl.orEmpty()
 
-    // अलग से कस्टमाइज़ होने वाला चैट बैकग्राउंड
     var activeBgConfig by remember(backgroundConfig) { mutableStateOf(backgroundConfig) }
     var showBgCustomizerDialog by remember { mutableStateOf(false) }
+    var showStickersDialog by remember { mutableStateOf(false) }
+    var reactingMessageId by remember { mutableStateOf<String?>(null) }
+    var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
+    var isUploadingMedia by remember { mutableStateOf(false) }
 
-    // सामने वाले का एक्टिव 24h नोट (केवल तभी दिखेगा जब उन्होंने नोट डाला हो)
+    // Peer's active 24h note
     var peerNoteBanner by remember { mutableStateOf("") }
     DisposableEffect(resolvedPeerUid) {
         if (resolvedPeerUid.isBlank()) return@DisposableEffect onDispose {}
@@ -160,14 +195,36 @@ fun ChatScreen(
         onDispose { sub.remove() }
     }
 
-    // वॉइस नोट प्लेयर
+    // Voice Playback State
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     val voicePlayer = remember { MediaPlayer() }
+
+    // Voice Recording State
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var activeRecordingFile by remember { mutableStateOf<File?>(null) }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            recordingSeconds = 0
+            while (isRecordingVoice) {
+                delay(1000L)
+                recordingSeconds += 1
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             try {
                 if (voicePlayer.isPlaying) voicePlayer.stop()
                 voicePlayer.release()
+            } catch (_: Exception) {
+            }
+            try {
+                activeRecorder?.stop()
+                activeRecorder?.release()
             } catch (_: Exception) {
             }
         }
@@ -180,6 +237,50 @@ fun ChatScreen(
         if (rawMessages.isNotEmpty()) {
             listState.animateScrollToItem(rawMessages.size - 1)
         }
+    }
+
+    suspend fun pushStructuredMessage(
+        text: String,
+        type: String,
+        mediaUrl: String,
+        fileName: String,
+        durationSec: Int
+    ) {
+        if (currentUid.isBlank() || chatId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val chatRef = firestore.collection("pivo_chats").document(chatId)
+        val msgRef = chatRef.collection("messages").document()
+
+        val payload = HashMap<String, Any>()
+        payload["messageId"] = msgRef.id
+        payload["senderId"] = currentUid
+        payload["text"] = text
+        payload["type"] = type
+        payload["mediaUrl"] = mediaUrl
+        payload["fileName"] = fileName
+        payload["durationSec"] = durationSec
+        payload["timestamp"] = now
+        msgRef.set(payload).await()
+
+        val summaryText = when (type) {
+            "image" -> "📷 Photo"
+            "voice" -> "🎤 Voice message (${durationSec}s)"
+            else -> text
+        }
+        val participants = ArrayList<String>()
+        participants.add(currentUid)
+        if (resolvedPeerUid.isNotBlank()) participants.add(resolvedPeerUid)
+
+        val meta = HashMap<String, Any>()
+        meta["chatId"] = chatId
+        meta["participants"] = participants
+        meta["lastMessage"] = summaryText
+        meta["lastSenderId"] = currentUid
+        meta["updatedAt"] = now
+        if (resolvedPeerUid.isNotBlank()) {
+            meta["unreadCount_$resolvedPeerUid"] = FieldValue.increment(1L)
+        }
+        chatRef.set(meta, SetOptions.merge()).await()
     }
 
     fun sendTextNow(rawText: String) {
@@ -205,12 +306,170 @@ fun ChatScreen(
         }
     }
 
+    // Compress & Send Photo (Gallery Uri or Camera Bitmap) directly via Firestore payload
+    fun sendCompressedPhoto(sourceUri: Uri?, sourceBitmap: Bitmap?, displayFileName: String) {
+        if (currentUid.isBlank() || chatId.isBlank()) return
+        isUploadingMedia = true
+        scope.launch {
+            try {
+                val compressedBytes = withContext(Dispatchers.IO) {
+                    compressImageToJpegBytes(context, sourceUri, sourceBitmap)
+                }
+                if (compressedBytes == null || compressedBytes.isEmpty()) {
+                    throw IllegalStateException("Could not process photo")
+                }
+
+                val b64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+                val dataUri = "data:image/jpeg;base64,$b64"
+
+                pushStructuredMessage(
+                    text = "",
+                    type = "image",
+                    mediaUrl = dataUri,
+                    fileName = displayFileName,
+                    durationSec = 0
+                )
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Photo send failed", Toast.LENGTH_SHORT).show()
+            } finally {
+                isUploadingMedia = false
+            }
+        }
+    }
+
+    // Start / Cancel / Send Voice Recording
+    fun startVoiceRecording() {
+        try {
+            val outDir = File(context.cacheDir, "pivo_voice")
+            if (!outDir.exists()) outDir.mkdirs()
+            val outFile = File(outDir, "VOICE_${System.currentTimeMillis()}.m4a")
+
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(32000)
+            recorder.setAudioSamplingRate(16000)
+            recorder.setOutputFile(outFile.absolutePath)
+            recorder.prepare()
+            recorder.start()
+
+            activeRecorder = recorder
+            activeRecordingFile = outFile
+            isRecordingVoice = true
+        } catch (e: Exception) {
+            isRecordingVoice = false
+            Toast.makeText(context, "Mic unavailable: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun cancelVoiceRecording() {
+        try {
+            activeRecorder?.stop()
+            activeRecorder?.release()
+        } catch (_: Exception) {
+        }
+        activeRecorder = null
+        activeRecordingFile?.delete()
+        activeRecordingFile = null
+        isRecordingVoice = false
+    }
+
+    fun finishAndSendVoiceRecording() {
+        val recordedFile = activeRecordingFile
+        val duration = recordingSeconds.coerceAtLeast(1)
+        try {
+            activeRecorder?.stop()
+            activeRecorder?.release()
+        } catch (_: Exception) {
+        }
+        activeRecorder = null
+        activeRecordingFile = null
+        isRecordingVoice = false
+
+        if (recordedFile == null || !recordedFile.exists() || recordedFile.length() == 0L) {
+            Toast.makeText(context, "Voice message too short", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        isUploadingMedia = true
+        scope.launch {
+            try {
+                val audioBytes = withContext(Dispatchers.IO) { recordedFile.readBytes() }
+                if (audioBytes.size > 650_000) {
+                    throw IllegalStateException("Keep voice note under 45 seconds")
+                }
+                val b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+                val audioDataUri = "data:audio/mp4;base64,$b64"
+
+                pushStructuredMessage(
+                    text = "",
+                    type = "voice",
+                    mediaUrl = audioDataUri,
+                    fileName = recordedFile.name,
+                    durationSec = duration
+                )
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Voice send failed", Toast.LENGTH_SHORT).show()
+            } finally {
+                isUploadingMedia = false
+            }
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            Toast.makeText(context, "Microphone permission required for voice message", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun toggleMessageReaction(messageDocId: String, currentReactions: Map<String, String>, emoji: String) {
+        if (currentUid.isBlank() || chatId.isBlank() || messageDocId.isBlank()) return
+        reactingMessageId = null
+        scope.launch {
+            try {
+                val msgRef = firestore.collection("pivo_chats")
+                    .document(chatId)
+                    .collection("messages")
+                    .document(messageDocId)
+
+                val existingEmoji = currentReactions[currentUid]
+                if (existingEmoji == emoji) {
+                    msgRef.update("reactions.$currentUid", FieldValue.delete()).await()
+                } else {
+                    msgRef.update("reactions.$currentUid", emoji).await()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // Gallery Picker (Opens Photo Gallery only)
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
             val pickedName = uri.lastPathSegment?.substringAfterLast('/') ?: "IMG_${System.currentTimeMillis()}.JPG"
-            sendTextNow("📷 $pickedName")
+            sendCompressedPhoto(sourceUri = uri, sourceBitmap = null, displayFileName = pickedName)
+        }
+    }
+
+    // Camera Launcher (Opens Device Camera directly)
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            val photoName = "CAM_${System.currentTimeMillis()}.JPG"
+            sendCompressedPhoto(sourceUri = null, sourceBitmap = bitmap, displayFileName = photoName)
         }
     }
 
@@ -219,30 +478,64 @@ fun ChatScreen(
             .fillMaxSize()
             .imePadding()
     ) {
-        // 1. अलग कस्टमाइज़ेबल बैकग्राउंड लेयर (डिफ़ॉल्ट साफ़ डार्क)
         CustomizableChatBackgroundLayer(config = activeBgConfig)
 
-        // 2. मेन चैट लेआउट
-        Column(modifier = Modifier.fillMaxSize()) {
-            // टॉप फ्रोस्टेड कैप्सूल हेडर (बिना कॉल बटन के)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
             ChatTopCapsuleHeader(
                 peerName = displayPeerName,
                 avatarUrl = peerAvatarUrl,
                 isActiveNow = true,
                 onBackClick = onBackClick,
+                onProfileClick = {
+                    if (resolvedPeerUid.isNotBlank()) {
+                        onOpenPeerProfile(resolvedPeerUid)
+                    } else {
+                        Toast.makeText(context, "Opening @$displayPeerName", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onInfoClick = { showBgCustomizerDialog = true }
             )
 
-            // चैट मैसेज लिस्ट
+            AnimatedVisibility(visible = isUploadingMedia) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        color = PivoViolet,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sending media...",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) {
+                        if (reactingMessageId != null) reactingMessageId = null
+                    },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // सामने वाले का नोट पिल (अगर एक्टिव नोट है)
                 if (peerNoteBanner.isNotBlank()) {
                     item(key = "peer_note_banner") {
                         Box(
@@ -251,12 +544,12 @@ fun ChatScreen(
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF2B2438).copy(alpha = 0.78f))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF282136).copy(alpha = 0.85f))
                                     .border(
                                         width = 1.dp,
                                         color = Color.White.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(16.dp)
+                                        shape = RoundedCornerShape(18.dp)
                                     )
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -264,9 +557,9 @@ fun ChatScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFA78BFA).copy(alpha = 0.35f)),
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0xFFA78BFA).copy(alpha = 0.30f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -300,7 +593,7 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 48.dp),
+                                .padding(vertical = 52.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -334,13 +627,15 @@ fun ChatScreen(
                         val fileName = msgMap["fileName"]?.toString().orEmpty()
                         val durationSec = (msgMap["durationSec"] as? Number)?.toInt() ?: 0
                         val timestamp = extractMessageTimestamp(msgMap)
-                        val msgId = msgMap["messageId"]?.toString() ?: index.toString()
+                        val msgId = msgMap["messageId"]?.toString()
+                            ?: msgMap["id"]?.toString()
+                            ?: index.toString()
+
+                        val reactionsMap = extractReactionsMap(msgMap)
 
                         val currentDayKey = getDayIdentifier(timestamp)
                         val prevTimestamp = if (index > 0) extractMessageTimestamp(rawMessages[index - 1]) else 0L
                         val prevDayKey = getDayIdentifier(prevTimestamp)
-
-                        // तारीख/दिन सिर्फ दिन बदलने पर (जैसे रात 12:00 बजे के बाद) एक बार दिखेगा
                         val showDateHeader = timestamp > 0L && currentDayKey != prevDayKey
 
                         if (text.isNotBlank() || mediaUrl.isNotBlank()) {
@@ -358,7 +653,7 @@ fun ChatScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFF2A2438).copy(alpha = 0.72f))
+                                                .background(Color(0xFF282236).copy(alpha = 0.78f))
                                                 .border(
                                                     width = 1.dp,
                                                     color = Color.White.copy(alpha = 0.14f),
@@ -369,7 +664,7 @@ fun ChatScreen(
                                             Text(
                                                 text = formatSmartDayHeader(timestamp),
                                                 color = TextSecondary,
-                                                fontSize = 12.sp,
+                                                fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Medium
                                             )
                                         }
@@ -384,9 +679,23 @@ fun ChatScreen(
                                     durationSec = durationSec,
                                     timestamp = timestamp,
                                     isMine = isMine,
+                                    reactions = reactionsMap,
+                                    showReactionPicker = reactingMessageId == msgId,
+                                    onOpenReactionPicker = {
+                                        reactingMessageId = if (reactingMessageId == msgId) null else msgId
+                                    },
+                                    onSelectReaction = { selectedEmoji ->
+                                        toggleMessageReaction(msgId, reactionsMap, selectedEmoji)
+                                    },
+                                    onOpenImageFullScreen = { url ->
+                                        fullScreenPhotoUrl = url
+                                    },
                                     isPlayingVoice = playingMsgId == msgId,
                                     onToggleVoice = {
-                                        if (mediaUrl.isBlank()) return@ChatBubbleRow
+                                        if (mediaUrl.isBlank()) {
+                                            Toast.makeText(context, "Audio not available", Toast.LENGTH_SHORT).show()
+                                            return@ChatBubbleRow
+                                        }
                                         try {
                                             if (playingMsgId == msgId) {
                                                 if (voicePlayer.isPlaying) voicePlayer.stop()
@@ -399,7 +708,8 @@ fun ChatScreen(
                                                         .setUsage(AudioAttributes.USAGE_MEDIA)
                                                         .build()
                                                 )
-                                                voicePlayer.setDataSource(mediaUrl)
+                                                val playableSource = preparePlayableAudioPath(context, mediaUrl, msgId)
+                                                voicePlayer.setDataSource(playableSource)
                                                 voicePlayer.setOnPreparedListener { mp ->
                                                     mp.start()
                                                     playingMsgId = msgId
@@ -411,6 +721,7 @@ fun ChatScreen(
                                             }
                                         } catch (_: Exception) {
                                             playingMsgId = null
+                                            Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 )
@@ -420,19 +731,126 @@ fun ChatScreen(
                 }
             }
 
-            // नीचे फ्रोस्टेड कैप्सूल इनपुट बार
             ChatBottomCapsuleInput(
                 value = messageInput,
                 onValueChange = { messageInput = it },
+                isRecordingVoice = isRecordingVoice,
+                recordingSeconds = recordingSeconds,
+                onStartRecording = {
+                    val hasPerm = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasPerm) {
+                        startVoiceRecording()
+                    } else {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onCancelRecording = { cancelVoiceRecording() },
+                onSendRecording = { finishAndSendVoiceRecording() },
                 onPlusClick = { galleryPicker.launch("image/*") },
-                onEmojiClick = { messageInput += "🔥" },
+                onStickersClick = { showStickersDialog = true },
                 onGalleryClick = { galleryPicker.launch("image/*") },
-                onCameraClick = { galleryPicker.launch("image/*") },
+                onCameraClick = { cameraLauncher.launch(null) },
                 onSendClick = { sendTextNow(messageInput) }
             )
         }
 
-        // चैट बैकग्राउंड कस्टमाइज़ करने का डायलॉग (Info बटन से खुलेगा)
+        // Full-Screen Photo Viewer
+        val previewPhoto = fullScreenPhotoUrl
+        if (previewPhoto != null) {
+            Dialog(onDismissRequest = { fullScreenPhotoUrl = null }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF14101D))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                        .padding(10.dp)
+                ) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(previewPhoto)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = "Full photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(420.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .clickable { fullScreenPhotoUrl = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Stickers "Coming Soon" Dialog
+        if (showStickersDialog) {
+            AlertDialog(
+                onDismissRequest = { showStickersDialog = false },
+                containerColor = CosmicSurface,
+                title = {
+                    Text(
+                        text = "PIVO Stickers",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "✨",
+                            fontSize = 32.sp
+                        )
+                        Text(
+                            text = "Coming Soon",
+                            color = Color(0xFFE879F9),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Animated cosmic stickers & custom packs are launching soon in PIVO!",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showStickersDialog = false }) {
+                        Text("OK", color = PivoViolet, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        // Background Customizer Dialog
         if (showBgCustomizerDialog) {
             AlertDialog(
                 onDismissRequest = { showBgCustomizerDialog = false },
@@ -547,6 +965,7 @@ private fun ChatTopCapsuleHeader(
     avatarUrl: String,
     isActiveNow: Boolean,
     onBackClick: () -> Unit,
+    onProfileClick: () -> Unit,
     onInfoClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -555,13 +974,14 @@ private fun ChatTopCapsuleHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+            .shadow(10.dp, RoundedCornerShape(32.dp))
             .clip(RoundedCornerShape(32.dp))
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        Color(0xFF282236).copy(alpha = 0.85f),
-                        Color(0xFF1F1A2B).copy(alpha = 0.85f)
+                        Color(0xFF2B233B).copy(alpha = 0.94f),
+                        Color(0xFF1D1729).copy(alpha = 0.94f)
                     )
                 )
             )
@@ -592,75 +1012,86 @@ private fun ChatTopCapsuleHeader(
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        Box(contentAlignment = Alignment.BottomEnd) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                    .background(Color(0xFF33284A)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (avatarUrl.startsWith("http") || avatarUrl.startsWith("data:image")) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(avatarUrl)
-                            .crossfade(false)
-                            .build(),
-                        contentDescription = peerName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = initial,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onProfileClick)
+                .padding(vertical = 2.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.BottomEnd) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Color(0xFFA855F7).copy(alpha = 0.65f), CircleShape)
+                        .background(Color(0xFF33284A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (avatarUrl.startsWith("http") || avatarUrl.startsWith("data:image")) {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(avatarUrl)
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = peerName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = initial,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                    }
+                }
+
+                if (isActiveNow) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                            .border(2.dp, Color(0xFF1D1729), CircleShape)
                     )
                 }
             }
 
-            if (isActiveNow) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF22C55E))
-                        .border(2.dp, Color(0xFF1F1A2B), CircleShape)
-                )
-            }
-        }
+            Spacer(modifier = Modifier.width(10.dp))
 
-        Spacer(modifier = Modifier.width(10.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = peerName,
-                color = TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF22C55E))
-                )
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Active now",
-                    color = Color(0xFF86EFAC),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    text = peerName,
+                    color = TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                    )
+                    Text(
+                        text = "Active now",
+                        color = Color(0xFF86EFAC),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
+
+        Spacer(modifier = Modifier.width(6.dp))
 
         Box(
             modifier = Modifier
@@ -681,6 +1112,7 @@ private fun ChatTopCapsuleHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleRow(
     text: String,
@@ -690,17 +1122,48 @@ private fun ChatBubbleRow(
     durationSec: Int,
     timestamp: Long,
     isMine: Boolean,
+    reactions: Map<String, String>,
+    showReactionPicker: Boolean,
+    onOpenReactionPicker: () -> Unit,
+    onSelectReaction: (String) -> Unit,
+    onOpenImageFullScreen: (String) -> Unit,
     isPlayingVoice: Boolean,
     onToggleVoice: () -> Unit
 ) {
     val context = LocalContext.current
-    val alignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
+    val alignment = if (isMine) Alignment.End else Alignment.Start
     val timeText = formatMessageClockTime(timestamp)
+    val reactionChoices = remember { listOf("❤️", "😂", "😮", "😢", "🔥", "👍") }
 
-    Box(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = alignment
+        horizontalAlignment = alignment
     ) {
+        if (showReactionPicker) {
+            Row(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .shadow(8.dp, RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF2A213B))
+                    .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                reactionChoices.forEach { emoji ->
+                    Text(
+                        text = emoji,
+                        fontSize = 20.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onSelectReaction(emoji) }
+                            .padding(2.dp)
+                    )
+                }
+            }
+        }
+
         when (type) {
             "voice" -> {
                 val waveformHeights = remember {
@@ -714,12 +1177,13 @@ private fun ChatBubbleRow(
                 val formattedDuration = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
 
                 Column(
-                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                    horizontalAlignment = alignment,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .widthIn(min = 210.dp, max = 270.dp)
+                            .widthIn(min = 215.dp, max = 275.dp)
+                            .shadow(6.dp, RoundedCornerShape(24.dp))
                             .clip(RoundedCornerShape(24.dp))
                             .background(
                                 if (isMine) {
@@ -732,8 +1196,11 @@ private fun ChatBubbleRow(
                                     )
                                 }
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
-                            .clickable(onClick = onToggleVoice)
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                            .combinedClickable(
+                                onClick = onToggleVoice,
+                                onLongClick = onOpenReactionPicker
+                            )
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -765,7 +1232,7 @@ private fun ChatBubbleRow(
                                         .width(2.5.dp)
                                         .height(h.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(Color.White.copy(alpha = 0.85f))
+                                        .background(Color.White.copy(alpha = 0.88f))
                                 )
                             }
                         }
@@ -781,8 +1248,8 @@ private fun ChatBubbleRow(
                     if (timeText.isNotBlank()) {
                         Text(
                             text = timeText,
-                            color = TextSecondary.copy(alpha = 0.78f),
-                            fontSize = 10.5.sp,
+                            color = TextSecondary.copy(alpha = 0.80f),
+                            fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 6.dp)
                         )
                     }
@@ -792,19 +1259,38 @@ private fun ChatBubbleRow(
             "image" -> {
                 Column(
                     modifier = Modifier
-                        .width(205.dp)
+                        .width(215.dp)
+                        .shadow(8.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF262033).copy(alpha = 0.90f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+                        .background(
+                            if (isMine) {
+                                Color(0xFF33234F).copy(alpha = 0.94f)
+                            } else {
+                                Color(0xFF262033).copy(alpha = 0.94f)
+                            }
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isMine) Color(0xFFA855F7).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .combinedClickable(
+                            onClick = {
+                                if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl)
+                            },
+                            onDoubleClick = { onSelectReaction("❤️") },
+                            onLongClick = onOpenReactionPicker
+                        )
                         .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(175.dp)
+                            .height(185.dp)
                             .clip(RoundedCornerShape(15.dp))
-                            .background(Color(0xFF1A1524))
+                            .background(Color(0xFF1A1524)),
+                        contentAlignment = Alignment.Center
                     ) {
                         if (mediaUrl.isNotBlank()) {
                             SubcomposeAsyncImage(
@@ -815,6 +1301,12 @@ private fun ChatBubbleRow(
                                 contentDescription = fileName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = "Image unavailable",
+                                color = TextSecondary,
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -856,7 +1348,8 @@ private fun ChatBubbleRow(
 
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 270.dp)
+                        .widthIn(max = 275.dp)
+                        .shadow(4.dp, bubbleShape)
                         .clip(bubbleShape)
                         .background(
                             if (isMine) {
@@ -866,19 +1359,24 @@ private fun ChatBubbleRow(
                             } else {
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xFF2D273B).copy(alpha = 0.88f),
-                                        Color(0xFF231E2E).copy(alpha = 0.88f)
+                                        Color(0xFF2E273D).copy(alpha = 0.92f),
+                                        Color(0xFF231E2E).copy(alpha = 0.92f)
                                     )
                                 )
                             }
                         )
                         .border(
                             width = 1.dp,
-                            color = Color.White.copy(alpha = if (isMine) 0.25f else 0.16f),
+                            color = Color.White.copy(alpha = if (isMine) 0.28f else 0.16f),
                             shape = bubbleShape
                         )
+                        .combinedClickable(
+                            onClick = {},
+                            onDoubleClick = { onSelectReaction("❤️") },
+                            onLongClick = onOpenReactionPicker
+                        )
                         .padding(horizontal = 14.dp, vertical = 9.dp),
-                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+                    horizontalAlignment = alignment
                 ) {
                     Text(
                         text = text,
@@ -888,12 +1386,48 @@ private fun ChatBubbleRow(
                     )
                     if (timeText.isNotBlank()) {
                         Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = timeText,
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 10.sp
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = timeText,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.sp
+                            )
+                            if (isMine) {
+                                Icon(
+                                    imageVector = Icons.Default.DoneAll,
+                                    contentDescription = "Sent",
+                                    tint = Color.White.copy(alpha = 0.80f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
+                }
+            }
+        }
+
+        if (reactions.isNotEmpty()) {
+            val grouped = reactions.values.groupingBy { it }.eachCount()
+            Row(
+                modifier = Modifier
+                    .padding(top = 3.dp, start = 6.dp, end = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF261E36))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenReactionPicker)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                grouped.forEach { (emoji, count) ->
+                    Text(
+                        text = if (count > 1) "$emoji $count" else emoji,
+                        color = TextPrimary,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
@@ -904,18 +1438,94 @@ private fun ChatBubbleRow(
 private fun ChatBottomCapsuleInput(
     value: String,
     onValueChange: (String) -> Unit,
+    isRecordingVoice: Boolean,
+    recordingSeconds: Int,
+    onStartRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onSendRecording: () -> Unit,
     onPlusClick: () -> Unit,
-    onEmojiClick: () -> Unit,
+    onStickersClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onCameraClick: () -> Unit,
     onSendClick: () -> Unit
 ) {
+    if (isRecordingVoice) {
+        val formattedRec = String.format(Locale.US, "%d:%02d", recordingSeconds / 60, recordingSeconds % 60)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .shadow(10.dp, RoundedCornerShape(32.dp))
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color(0xFF2E1A36).copy(alpha = 0.96f))
+                .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.55f), RoundedCornerShape(32.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444).copy(alpha = 0.20f))
+                    .clickable(onClick = onCancelRecording),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Cancel recording",
+                    tint = Color(0xFFF87171),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444))
+            )
+
+            Text(
+                text = "Recording $formattedRec",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF9333EA), Color(0xFFEC4899))
+                        )
+                    )
+                    .clickable(onClick = onSendRecording),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send voice message",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        return
+    }
+
+    val hasTypedText = value.trim().isNotEmpty()
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp)
+            .shadow(10.dp, RoundedCornerShape(32.dp))
             .clip(RoundedCornerShape(32.dp))
-            .background(Color(0xFF262033).copy(alpha = 0.88f))
+            .background(Color(0xFF262033).copy(alpha = 0.94f))
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(32.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -965,12 +1575,12 @@ private fun ChatBottomCapsuleInput(
         }
 
         Icon(
-            imageVector = Icons.Default.SentimentSatisfiedAlt,
-            contentDescription = "Emoji",
-            tint = TextPrimary.copy(alpha = 0.85f),
+            imageVector = Icons.Default.AutoAwesome,
+            contentDescription = "Stickers",
+            tint = Color(0xFFE879F9),
             modifier = Modifier
                 .size(22.dp)
-                .clickable(onClick = onEmojiClick)
+                .clickable(onClick = onStickersClick)
         )
 
         Icon(
@@ -1001,17 +1611,83 @@ private fun ChatBottomCapsuleInput(
                     )
                 )
                 .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                .clickable(onClick = onSendClick),
+                .clickable(onClick = if (hasTypedText) onSendClick else onStartRecording),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.Send,
-                contentDescription = "Send",
+                imageVector = if (hasTypedText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
+                contentDescription = if (hasTypedText) "Send" else "Record voice message",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp)
             )
         }
     }
+}
+
+private fun compressImageToJpegBytes(
+    context: Context,
+    uri: Uri?,
+    bitmap: Bitmap?
+): ByteArray? {
+    return try {
+        val rawBmp: Bitmap? = when {
+            bitmap != null -> bitmap
+            uri != null -> context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+            else -> null
+        }
+        if (rawBmp == null) return null
+
+        val maxDim = 820
+        val ratio = minOf(
+            maxDim.toFloat() / rawBmp.width.coerceAtLeast(1),
+            maxDim.toFloat() / rawBmp.height.coerceAtLeast(1),
+            1f
+        )
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(
+                rawBmp,
+                (rawBmp.width * ratio).toInt().coerceAtLeast(1),
+                (rawBmp.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            rawBmp
+        }
+
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        out.toByteArray()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun preparePlayableAudioPath(context: Context, mediaUrl: String, msgId: String): String {
+    if (!mediaUrl.startsWith("data:audio")) return mediaUrl
+    val base64Part = mediaUrl.substringAfter("base64,", "")
+    if (base64Part.isBlank()) return mediaUrl
+    val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
+    val playDir = File(context.cacheDir, "pivo_voice_play")
+    if (!playDir.exists()) playDir.mkdirs()
+    val safeName = msgId.replace(Regex("[^a-zA-Z0-9_]"), "_")
+    val tempAudio = File(playDir, "play_$safeName.m4a")
+    FileOutputStream(tempAudio).use { it.write(decodedBytes) }
+    return tempAudio.absolutePath
+}
+
+private fun extractReactionsMap(msgMap: HashMap<String, Any>): Map<String, String> {
+    val raw = msgMap["reactions"] as? Map<*, *> ?: return emptyMap()
+    val result = HashMap<String, String>()
+    for ((k, v) in raw) {
+        val key = k?.toString().orEmpty()
+        val value = v?.toString().orEmpty()
+        if (key.isNotBlank() && value.isNotBlank()) {
+            result[key] = value
+        }
+    }
+    return result
 }
 
 private fun extractMessageTimestamp(msgMap: HashMap<String, Any>): Long {
