@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.view.ViewGroup
 import android.widget.Toast
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,27 +70,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +111,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
+import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -128,9 +130,12 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -181,6 +186,7 @@ private object SuggestionCooldownManager {
     }
 }
 
+@Immutable
 private data class FeedCommentItem(
     val id: String,
     val authorUsername: String,
@@ -188,6 +194,7 @@ private data class FeedCommentItem(
     val timestampLabel: String
 )
 
+@Immutable
 private data class UnifiedFeedEntry(
     val docId: String,
     val collectionName: String,
@@ -196,21 +203,23 @@ private data class UnifiedFeedEntry(
     val authorUsername: String,
     val authorAvatar: String,
     val isVerified: Boolean,
-    val location: String,
+    val subMetaLabel: String,
     val createdAt: Long,
     val mediaUrl: String,
     val thumbnailUrl: String,
     val caption: String,
+    val styledCaption: AnnotatedString,
     val overlayText: String,
     val overlayOffsetX: Float,
     val overlayOffsetY: Float,
     val overlayColor: Color,
     val overlaySizeSp: Float,
     val likedByList: List<String>,
-    val likesCount: Int,
+    val likesLabel: String,
     val rawComments: List<*>
 )
 
+@Immutable
 private data class SelectedPostMenuData(
     val postId: String,
     val collectionName: String,
@@ -232,6 +241,32 @@ private fun isVideoUrl(url: String): Boolean {
         lower.endsWith(".mp4") ||
         lower.endsWith(".mov") ||
         lower.endsWith(".webm")
+}
+
+private fun buildPreStyledCaption(username: String, caption: String): AnnotatedString {
+    if (caption.isBlank()) return AnnotatedString("")
+    return buildAnnotatedString {
+        withStyle(
+            SpanStyle(
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp
+            )
+        ) {
+            append("$username • ")
+        }
+        caption.split(" ").forEach { word ->
+            val isTag = word.startsWith("#") || word.startsWith("@")
+            withStyle(
+                SpanStyle(
+                    color = if (isTag) Color(0xFFE879F9) else Color(0xFFE5E7EB),
+                    fontSize = 12.5.sp
+                )
+            ) {
+                append("$word ")
+            }
+        }
+    }
 }
 
 private fun mapToPivoStoryItem(
@@ -397,7 +432,7 @@ fun HomeFeedScreen(
         onDispose { sub.remove() }
     }
 
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     var activePostMenu by remember { mutableStateOf<SelectedPostMenuData?>(null) }
     var deleteConfirmPost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editCaptionPost by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -413,7 +448,7 @@ fun HomeFeedScreen(
     var sentToUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var viewerStories by remember { mutableStateOf<List<PivoStoryItem>>(emptyList()) }
-    var viewerStartIndex by remember { mutableStateOf(0) }
+    var viewerStartIndex by remember { mutableIntStateOf(0) }
     var showStoryViewer by remember { mutableStateOf(false) }
 
     var showStudioEditor by remember { mutableStateOf(false) }
@@ -444,6 +479,11 @@ fun HomeFeedScreen(
         else -> "Your story"
     }
 
+    // O(1) lookup map so feed sorting doesn't run O(N) .find{} on every post
+    val usersByIdMap = remember(allUsers) {
+        allUsers.associateBy { it.uid }
+    }
+
     val myFollowingSet = remember(currentUser) {
         currentUser?.followingList?.toSet() ?: emptySet()
     }
@@ -455,14 +495,12 @@ fun HomeFeedScreen(
     val suggestedUsersList = remember(allUsers, myFollowingSet, currentUid) {
         allUsers
             .filter { it.uid.isNotBlank() && it.uid != currentUid && !myFollowingSet.contains(it.uid) }
-            .shuffled()
             .take(10)
     }
 
-    val nowMs = System.currentTimeMillis()
-    val cutoff24h = nowMs - 24L * 60L * 60L * 1000L
-
-    val activeStories = remember(rawStories, nowMs) {
+    val activeStories = remember(rawStories) {
+        val nowMs = System.currentTimeMillis()
+        val cutoff24h = nowMs - 24L * 60L * 60L * 1000L
         rawStories.filter { storyMap ->
             val created = (storyMap["createdAt"] as? Number)?.toLong()
                 ?: (storyMap["timestamp"] as? Number)?.toLong()
@@ -493,9 +531,7 @@ fun HomeFeedScreen(
             }
     }
 
-    // Stories from users followed by current user (so only followed users' stories appear here,
-    // and your story appears in followers' feeds when they follow you)
-    val allFollowingStories = remember(activeStories, myFollowingSet, currentUid, allUsers) {
+    val allFollowingStories = remember(activeStories, myFollowingSet, currentUid, usersByIdMap) {
         activeStories
             .filter { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
@@ -510,7 +546,7 @@ fun HomeFeedScreen(
             }
             .map { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
-                val author = allUsers.find { it.uid == storyUid }
+                val author = usersByIdMap[storyUid]
                 mapToPivoStoryItem(
                     storyMap = storyMap,
                     overrideUsername = author?.username,
@@ -523,8 +559,8 @@ fun HomeFeedScreen(
         allFollowingStories.distinctBy { it.userId }
     }
 
-    val unifiedFeedEntries = remember(rawPosts, rawReelsDocs, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
-        val combined = ArrayList<UnifiedFeedEntry>()
+    val unifiedFeedEntries = remember(rawPosts, rawReelsDocs, selectedTab, myFollowingSet, usersByIdMap, currentUid, hiddenPostIds) {
+        val combined = ArrayList<UnifiedFeedEntry>(rawPosts.size + rawReelsDocs.size)
 
         for (postMap in rawPosts) {
             val pid = postMap["postId"]?.toString().orEmpty()
@@ -533,7 +569,7 @@ fun HomeFeedScreen(
             val authorUid = postMap["userId"]?.toString()
                 ?: postMap["uid"]?.toString()
                 ?: postMap["authorId"]?.toString().orEmpty()
-            val authorObj = allUsers.find { it.uid == authorUid }
+            val authorObj = usersByIdMap[authorUid]
             val isPrivate = authorObj?.isPrivate ?: (postMap["isPrivate"] as? Boolean ?: false)
             val isMine = authorUid == currentUid
             val isFollowed = myFollowingSet.contains(authorUid)
@@ -546,6 +582,18 @@ fun HomeFeedScreen(
             val likedBy = (postMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                 ?: (postMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
                 ?: emptyList()
+            val createdTimestamp = (postMap["createdAt"] as? Number)?.toLong()
+                ?: (postMap["timestamp"] as? Number)?.toLong() ?: 0L
+            val uname = authorObj?.username?.ifBlank { null }
+                ?: postMap["username"]?.toString()
+                ?: postMap["authorUsername"]?.toString()
+                ?: "pivo_user"
+            val loc = postMap["location"]?.toString().orEmpty()
+            val rawCap = postMap["caption"]?.toString()
+                ?: postMap["content"]?.toString()
+                ?: postMap["text"]?.toString()
+                ?: postMap["description"]?.toString().orEmpty()
+            val lCount = (postMap["likesCount"] as? Number)?.toInt() ?: likedBy.size
 
             combined.add(
                 UnifiedFeedEntry(
@@ -553,23 +601,17 @@ fun HomeFeedScreen(
                     collectionName = "pivo_posts",
                     isReelVideo = isVideoUrl(mediaUrl),
                     authorUid = authorUid,
-                    authorUsername = authorObj?.username?.ifBlank { null }
-                        ?: postMap["username"]?.toString()
-                        ?: postMap["authorUsername"]?.toString()
-                        ?: "pivo_user",
+                    authorUsername = uname,
                     authorAvatar = authorObj?.avatarUrl?.ifBlank { null }
                         ?: postMap["authorAvatar"]?.toString()
                         ?: postMap["avatarUrl"]?.toString().orEmpty(),
                     isVerified = authorObj?.isVerified ?: (postMap["isVerified"] as? Boolean ?: false),
-                    location = postMap["location"]?.toString().orEmpty(),
-                    createdAt = (postMap["createdAt"] as? Number)?.toLong()
-                        ?: (postMap["timestamp"] as? Number)?.toLong() ?: 0L,
+                    subMetaLabel = if (loc.isNotBlank()) "$loc • ${formatPostTimeAgo(createdTimestamp)}" else formatPostTimeAgo(createdTimestamp),
+                    createdAt = createdTimestamp,
                     mediaUrl = mediaUrl,
                     thumbnailUrl = mediaUrl,
-                    caption = postMap["caption"]?.toString()
-                        ?: postMap["content"]?.toString()
-                        ?: postMap["text"]?.toString()
-                        ?: postMap["description"]?.toString().orEmpty(),
+                    caption = rawCap,
+                    styledCaption = buildPreStyledCaption(uname, rawCap),
                     overlayText = postMap["overlayText"]?.toString().orEmpty(),
                     overlayOffsetX = (postMap["overlayOffsetX"] as? Number)?.toFloat() ?: 0f,
                     overlayOffsetY = (postMap["overlayOffsetY"] as? Number)?.toFloat() ?: 0f,
@@ -579,7 +621,7 @@ fun HomeFeedScreen(
                     },
                     overlaySizeSp = ((postMap["overlaySizeSp"] as? Number)?.toFloat() ?: 20f).coerceIn(14f, 34f),
                     likedByList = likedBy,
-                    likesCount = (postMap["likesCount"] as? Number)?.toInt() ?: likedBy.size,
+                    likesLabel = "${formatLikesShort(lCount)} likes",
                     rawComments = postMap["comments"] as? List<*> ?: emptyList<Any>()
                 )
             )
@@ -593,7 +635,7 @@ fun HomeFeedScreen(
             val authorUid = reelMap["userId"]?.toString()
                 ?: reelMap["uid"]?.toString()
                 ?: reelMap["authorId"]?.toString().orEmpty()
-            val authorObj = allUsers.find { it.uid == authorUid }
+            val authorObj = usersByIdMap[authorUid]
             val isMine = authorUid == currentUid
             val isFollowed = myFollowingSet.contains(authorUid)
 
@@ -607,6 +649,16 @@ fun HomeFeedScreen(
             val likedBy = (reelMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                 ?: (reelMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
                 ?: emptyList()
+            val createdTimestamp = (reelMap["createdAt"] as? Number)?.toLong()
+                ?: (reelMap["timestamp"] as? Number)?.toLong() ?: 0L
+            val uname = authorObj?.username?.ifBlank { null }
+                ?: reelMap["username"]?.toString()
+                ?: reelMap["authorUsername"]?.toString()
+                ?: "pivo_creator"
+            val loc = reelMap["category"]?.toString().orEmpty()
+            val rawCap = reelMap["caption"]?.toString()
+                ?: reelMap["description"]?.toString().orEmpty()
+            val lCount = (reelMap["likesCount"] as? Number)?.toInt() ?: likedBy.size
 
             combined.add(
                 UnifiedFeedEntry(
@@ -614,59 +666,81 @@ fun HomeFeedScreen(
                     collectionName = "pivo_reels",
                     isReelVideo = true,
                     authorUid = authorUid,
-                    authorUsername = authorObj?.username?.ifBlank { null }
-                        ?: reelMap["username"]?.toString()
-                        ?: reelMap["authorUsername"]?.toString()
-                        ?: "pivo_creator",
+                    authorUsername = uname,
                     authorAvatar = authorObj?.avatarUrl?.ifBlank { null }
                         ?: reelMap["authorAvatar"]?.toString()
                         ?: reelMap["avatarUrl"]?.toString().orEmpty(),
                     isVerified = authorObj?.isVerified ?: (reelMap["isVerified"] as? Boolean ?: false),
-                    location = reelMap["category"]?.toString().orEmpty(),
-                    createdAt = (reelMap["createdAt"] as? Number)?.toLong()
-                        ?: (reelMap["timestamp"] as? Number)?.toLong() ?: 0L,
+                    subMetaLabel = if (loc.isNotBlank()) "$loc • ${formatPostTimeAgo(createdTimestamp)}" else formatPostTimeAgo(createdTimestamp),
+                    createdAt = createdTimestamp,
                     mediaUrl = videoUrl.ifBlank { thumbUrl },
                     thumbnailUrl = thumbUrl,
-                    caption = reelMap["caption"]?.toString()
-                        ?: reelMap["description"]?.toString().orEmpty(),
+                    caption = rawCap,
+                    styledCaption = buildPreStyledCaption(uname, rawCap),
                     overlayText = "",
                     overlayOffsetX = 0f,
                     overlayOffsetY = 0f,
                     overlayColor = Color.White,
                     overlaySizeSp = 20f,
                     likedByList = likedBy,
-                    likesCount = (reelMap["likesCount"] as? Number)?.toInt() ?: likedBy.size,
+                    likesLabel = "${formatLikesShort(lCount)} likes",
                     rawComments = reelMap["comments"] as? List<*> ?: emptyList<Any>()
                 )
             )
         }
 
-        combined.sortedByDescending { it.createdAt }
+        combined.sortByDescending { it.createdAt }
+        combined
     }
 
-    val centeredFeedIndex by remember {
-        derivedStateOf {
+    // 180ms Debounced Auto-Play: ExoPlayer initializes ONLY after scrolling pauses
+    var activeAutoPlayIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(feedListState) {
+        snapshotFlow {
+            val isScrolling = feedListState.isScrollInProgress
             val layoutInfo = feedListState.layoutInfo
             val visibleItems = layoutInfo.visibleItemsInfo
-            if (visibleItems.isEmpty()) -1
-            else {
+            if (isScrolling || visibleItems.isEmpty()) {
+                -1
+            } else {
                 val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
                 val feedVisible = visibleItems.filter { it.index >= 2 }
                 val closest = feedVisible.minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }
                 if (closest != null) closest.index - 2 else -1
             }
         }
+            .distinctUntilChanged()
+            .collectLatest { candidateIndex ->
+                if (candidateIndex == -1) {
+                    activeAutoPlayIndex = -1
+                } else {
+                    delay(180L)
+                    activeAutoPlayIndex = candidateIndex
+                }
+            }
     }
 
     val pinkMagenta = Color(0xFFEC4899)
     val neonPurple = Color(0xFF8B5CF6)
-    val cardSurface = Color(0xFF161124).copy(alpha = 0.85f)
+    val cardSurface = Color(0xFF161124).copy(alpha = 0.88f)
     val borderSubtle = Color.White.copy(alpha = 0.12f)
+
+    // Pre-allocated static gradient brush (zero per-frame Canvas draw overhead)
+    val ambientBgBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF1D0E30),
+                VoidBlack,
+                Color(0xFF140B26),
+                VoidBlack
+            )
+        )
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(ambientBgBrush)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { totalDragX = 0f },
@@ -682,41 +756,13 @@ fun HomeFeedScreen(
                 )
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        pinkMagenta.copy(alpha = 0.24f),
-                        neonPurple.copy(alpha = 0.10f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.15f, size.height * 0.12f),
-                    radius = size.width * 0.85f
-                ),
-                radius = size.width * 0.85f,
-                center = Offset(size.width * 0.15f, size.height * 0.12f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        neonPurple.copy(alpha = 0.26f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.9f, size.height * 0.45f),
-                    radius = size.width * 0.85f
-                ),
-                radius = size.width * 0.85f,
-                center = Offset(size.width * 0.9f, size.height * 0.45f)
-            )
-        }
-
         LazyColumn(
             state = feedListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 84.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "top_header") {
+            item(key = "top_header", contentType = "top_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -845,7 +891,7 @@ fun HomeFeedScreen(
                 }
             }
 
-            item(key = "stories_bar") {
+            item(key = "stories_bar", contentType = "stories_bar") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 14.dp),
@@ -895,7 +941,10 @@ fun HomeFeedScreen(
                                     val myAvatar = currentUser?.avatarUrl.orEmpty()
                                     if (isSupportedMediaUrl(myAvatar)) {
                                         SubcomposeAsyncImage(
-                                            model = myAvatar,
+                                            model = ImageRequest.Builder(context)
+                                                .data(myAvatar)
+                                                .crossfade(false)
+                                                .build(),
                                             contentDescription = yourStoryLabel,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -984,7 +1033,10 @@ fun HomeFeedScreen(
                             ) {
                                 if (isSupportedMediaUrl(avatar)) {
                                     SubcomposeAsyncImage(
-                                        model = avatar,
+                                        model = ImageRequest.Builder(context)
+                                            .data(avatar)
+                                            .crossfade(false)
+                                            .build(),
                                         contentDescription = uname,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1012,7 +1064,7 @@ fun HomeFeedScreen(
             }
 
             if (unifiedFeedEntries.isEmpty()) {
-                item(key = "empty_feed_card") {
+                item(key = "empty_feed_card", contentType = "empty_feed") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1050,7 +1102,8 @@ fun HomeFeedScreen(
             } else {
                 itemsIndexed(
                     unifiedFeedEntries,
-                    key = { _, item -> "${item.collectionName}_${item.docId}" }
+                    key = { _, item -> "${item.collectionName}_${item.docId}" },
+                    contentType = { _, item -> if (item.isReelVideo) "video_post" else "photo_post" }
                 ) { index, item ->
 
                     if (index == 1 && showSuggestedUsersCard && suggestedUsersList.isNotEmpty()) {
@@ -1074,7 +1127,7 @@ fun HomeFeedScreen(
                     val isSaved = savedPostIds.contains(item.docId)
                     val isMine = item.authorUid == currentUid && currentUid.isNotBlank()
                     val isFollowingAuthor = myFollowingSet.contains(item.authorUid)
-                    val isCenteredVideo = item.isReelVideo && (centeredFeedIndex == index)
+                    val isCenteredVideo = item.isReelVideo && (activeAutoPlayIndex == index)
                     var cardSwipeX by remember(item.docId) { mutableFloatStateOf(0f) }
 
                     Column(
@@ -1124,7 +1177,10 @@ fun HomeFeedScreen(
                                 ) {
                                     if (isSupportedMediaUrl(item.authorAvatar)) {
                                         SubcomposeAsyncImage(
-                                            model = item.authorAvatar,
+                                            model = ImageRequest.Builder(context)
+                                                .data(item.authorAvatar)
+                                                .crossfade(false)
+                                                .build(),
                                             contentDescription = item.authorUsername,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -1158,15 +1214,8 @@ fun HomeFeedScreen(
                                             )
                                         }
                                     }
-                                    val subMeta = buildString {
-                                        if (item.location.isNotBlank()) {
-                                            append(item.location)
-                                            append(" • ")
-                                        }
-                                        append(formatPostTimeAgo(item.createdAt))
-                                    }
                                     Text(
-                                        text = subMeta,
+                                        text = item.subMetaLabel,
                                         color = TextSecondary,
                                         fontSize = 11.sp
                                     )
@@ -1266,7 +1315,10 @@ fun HomeFeedScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 SubcomposeAsyncImage(
-                                    model = item.mediaUrl,
+                                    model = ImageRequest.Builder(context)
+                                        .data(item.mediaUrl)
+                                        .crossfade(false)
+                                        .build(),
                                     contentDescription = item.caption,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxWidth(),
@@ -1420,7 +1472,7 @@ fun HomeFeedScreen(
                         }
 
                         Text(
-                            text = "${formatLikesShort(item.likesCount)} likes",
+                            text = item.likesLabel,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
@@ -1429,28 +1481,7 @@ fun HomeFeedScreen(
 
                         if (item.caption.isNotBlank()) {
                             Text(
-                                text = buildAnnotatedString {
-                                    withStyle(
-                                        SpanStyle(
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp
-                                        )
-                                    ) {
-                                        append("${item.authorUsername} • ")
-                                    }
-                                    item.caption.split(" ").forEach { word ->
-                                        val isTag = word.startsWith("#") || word.startsWith("@")
-                                        withStyle(
-                                            SpanStyle(
-                                                color = if (isTag) Color(0xFFE879F9) else Color(0xFFE5E7EB),
-                                                fontSize = 12.5.sp
-                                            )
-                                        ) {
-                                            append("$word ")
-                                        }
-                                    }
-                                },
+                                text = item.styledCaption,
                                 lineHeight = 17.sp,
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
@@ -1692,7 +1723,10 @@ fun HomeFeedScreen(
                                         ) {
                                             if (isSupportedMediaUrl(friend.avatarUrl)) {
                                                 SubcomposeAsyncImage(
-                                                    model = friend.avatarUrl,
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(friend.avatarUrl)
+                                                        .crossfade(false)
+                                                        .build(),
                                                     contentDescription = friend.username,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize()
@@ -2125,7 +2159,10 @@ private fun FeedInlineVideoPlayer(
         if (!shouldPlay || !isFirstFrameReady) {
             if (isSupportedMediaUrl(thumbnailUrl)) {
                 SubcomposeAsyncImage(
-                    model = thumbnailUrl,
+                    model = ImageRequest.Builder(context)
+                        .data(thumbnailUrl)
+                        .crossfade(false)
+                        .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
@@ -2159,6 +2196,7 @@ private fun SuggestedForYouCarousel(
     onOpenProfile: (String) -> Unit,
     onFollowUser: (PivoUser) -> Unit
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2213,7 +2251,10 @@ private fun SuggestedForYouCarousel(
                     ) {
                         if (isSupportedMediaUrl(user.avatarUrl)) {
                             SubcomposeAsyncImage(
-                                model = user.avatarUrl,
+                                model = ImageRequest.Builder(context)
+                                    .data(user.avatarUrl)
+                                    .crossfade(false)
+                                    .build(),
                                 contentDescription = user.username,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
