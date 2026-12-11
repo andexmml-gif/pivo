@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -160,10 +161,9 @@ fun ProfileScreen(
     var firestoreAvatarUrl by remember { mutableStateOf("") }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var mediaVersion by remember { mutableIntStateOf(0) }
 
-    var mediaByCollection by remember {
-        mutableStateOf>>(emptyMap())
-    }
+    val mediaByCollection = remember { mutableStateMapOf<String, List<ProfileMediaItem>>() }
     var savedItems by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
     var permanentHighlights by remember { mutableStateOf<List<SavedHighlightItem>>(emptyList()) }
 
@@ -185,7 +185,8 @@ fun ProfileScreen(
 
     DisposableEffect(resolvedUid, currentUsername) {
         if (resolvedUid.isBlank() && currentUsername.isBlank()) {
-            mediaByCollection = emptyMap()
+            mediaByCollection.clear()
+            mediaVersion++
             savedItems = emptyList()
             permanentHighlights = emptyList()
             return@DisposableEffect onDispose {}
@@ -250,9 +251,8 @@ fun ProfileScreen(
                                 forceReel = defaultIsReel
                             )
                         }
-                    val updated = mediaByCollection.toMutableMap()
-                    updated[colName] = matched
-                    mediaByCollection = updated
+                    mediaByCollection[colName] = matched
+                    mediaVersion++
                 }
         }
 
@@ -261,8 +261,12 @@ fun ProfileScreen(
         }
     }
 
-    val allUserMedia: List<ProfileMediaItem> = remember(mediaByCollection) {
-        mediaByCollection.values.flatten().distinctBy { item -> item.id }
+    val allUserMedia: List<ProfileMediaItem> = remember(mediaVersion) {
+        val flatList = ArrayList<ProfileMediaItem>()
+        for (entry in mediaByCollection.values) {
+            flatList.addAll(entry)
+        }
+        flatList.distinctBy { item -> item.id }
     }
 
     val userPosts: List<ProfileMediaItem> = remember(allUserMedia) {
