@@ -161,7 +161,6 @@ fun ProfileScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    // Map<collectionName, List<ProfileMediaItem>>
     var mediaByCollection by remember {
         mutableStateOf>>(emptyMap())
     }
@@ -251,9 +250,9 @@ fun ProfileScreen(
                                 forceReel = defaultIsReel
                             )
                         }
-                    mediaByCollection = mediaByCollection.toMutableMap().apply {
-                        put(colName, matched)
-                    }
+                    val updated = mediaByCollection.toMutableMap()
+                    updated[colName] = matched
+                    mediaByCollection = updated
                 }
         }
 
@@ -263,15 +262,15 @@ fun ProfileScreen(
     }
 
     val allUserMedia: List<ProfileMediaItem> = remember(mediaByCollection) {
-        mediaByCollection.values.flatten().distinctBy { it.id }
+        mediaByCollection.values.flatten().distinctBy { item -> item.id }
     }
 
     val userPosts: List<ProfileMediaItem> = remember(allUserMedia) {
-        allUserMedia.filter { !it.isReel }
+        allUserMedia.filter { item -> !item.isReel }
     }
 
     val userReels: List<ProfileMediaItem> = remember(allUserMedia) {
-        allUserMedia.filter { it.isReel }
+        allUserMedia.filter { item -> item.isReel }
     }
 
     fun saveAndSyncDp(bmp: Bitmap, dataUri: String) {
@@ -398,7 +397,6 @@ fun ProfileScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Bar
             item(key = "profile_top_bar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -454,7 +452,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Main Cosmic Profile Card
             item(key = "profile_summary_card") {
                 Column(
                     modifier = Modifier
@@ -681,7 +678,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Compact & Attractive Coins Strip
             item(key = "compact_coins_strip") {
                 Row(
                     modifier = Modifier
@@ -764,7 +760,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Edit Profile Form
             if (isEditing) {
                 item(key = "edit_profile_form") {
                     Column(
@@ -861,7 +856,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Permanent Highlights Row — ONLY shown when user has added highlights from Story
             if (permanentHighlights.isNotEmpty()) {
                 item(key = "permanent_highlights_row") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -910,7 +904,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Media Tab Switcher (Posts / Reels / Saved)
             item(key = "media_tabs_header") {
                 Row(
                     modifier = Modifier
@@ -945,7 +938,6 @@ fun ProfileScreen(
                 }
             }
 
-            // 3-Column Clickable Posts & Reels Grid
             if (activeGridItems.isEmpty()) {
                 item(key = "empty_media_grid") {
                     Column(
@@ -1026,7 +1018,6 @@ fun ProfileScreen(
             }
         }
 
-        // Followers / Following List Dialog
         if (activeListTitle != null) {
             val matchedUsers = activeUidList.map { targetId ->
                 allUsers.find { it.uid == targetId } ?: PivoUser(
@@ -1132,7 +1123,6 @@ fun ProfileScreen(
             )
         }
 
-        // Full Post / Reel Detail Viewer Dialog
         val currentMedia = inspectedMedia
         if (currentMedia != null) {
             Dialog(onDismissRequest = { inspectedMedia = null }) {
@@ -1248,7 +1238,6 @@ fun ProfileScreen(
             }
         }
 
-        // Permanent Highlight Viewer Dialog
         val currentHighlight = inspectedHighlight
         if (currentHighlight != null) {
             Dialog(onDismissRequest = { inspectedHighlight = null }) {
