@@ -3,11 +3,14 @@ package com.pivo.app.ui.screens
 import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,10 +90,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.remote.CloudinaryUploader
+import com.pivo.app.data.remote.PivoMediaEngine
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
@@ -261,7 +269,7 @@ fun PivoStoryStudioScreen(
     var storyText by remember { mutableStateOf("") }
     var captionText by remember { mutableStateOf("") }
     var locationText by remember { mutableStateOf("") }
-    var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedMediaUri by remember { mutableStateOf(null as Uri?) }
     var selectedMediaType by remember { mutableStateOf("image") }
     var isPublishing by remember { mutableStateOf(false) }
 
@@ -399,7 +407,7 @@ fun PivoStoryStudioScreen(
 
                                 val finalDurationSec = if (isVid) 60 else selectedPhotoDurationSec.coerceIn(15, 30)
 
-                                val storyDoc = hashMapOf<String, Any>(
+                                val storyDoc = hashMapOf(
                                     "storyId" to storyId,
                                     "userId" to currentUid,
                                     "uid" to currentUid,
@@ -490,7 +498,7 @@ fun PivoStoryStudioScreen(
                 }
             }
 
-            // Photo / Text Duration Selector (15s, 20s, 25s, 30s) or Video Auto (Max 60s)
+            // Duration Selector
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -596,7 +604,7 @@ fun PivoStoryStudioScreen(
                     )
                 }
 
-                // Top Author Glass Pill inside Story Preview
+                // Top Author Glass Pill
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -628,7 +636,7 @@ fun PivoStoryStudioScreen(
                     )
                 }
 
-                // Centered Customizable Story Caption
+                // Centered Story Caption
                 if (storyText.isNotBlank()) {
                     Box(
                         modifier = Modifier
@@ -869,6 +877,7 @@ private fun StoryGlassActionButton(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PivoStoryViewerScreen(
     stories: List<PivoStoryItem>,
@@ -900,12 +909,76 @@ fun PivoStoryViewerScreen(
     var progress by remember(item.storyId) { mutableFloatStateOf(0f) }
     var showMoreMenu by remember(item.storyId) { mutableStateOf(false) }
     var videoDurationMs by remember(item.storyId) { mutableIntStateOf(0) }
+    var isVideoBuffering by remember(item.storyId) { mutableStateOf(true) }
+
+    // Shared Fast ExoPlayer with 250MB Disk Cache for Stories
+    val storyPlayer = remember {
+        PivoMediaEngine.createFastExoPlayer(context).apply {
+            repeatMode = Player.REPEAT_MODE_OFF
+            playWhenReady = true
+        }
+    }
+
+    DisposableEffect(storyPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                isVideoBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
+                if (state == Player.STATE_READY) {
+                    val dur = storyPlayer.duration
+                    if (dur > 0L) {
+                        videoDurationMs = dur.toInt()
+                    }
+                }
+            }
+        }
+        storyPlayer.addListener(listener)
+        onDispose {
+            storyPlayer.removeListener(listener)
+            storyPlayer.release()
+        }
+    }
+
+    // Play current video story & prefetch next 2 stories in background!
+    LaunchedEffect(currentIdx, stories.size) {
+        if (isVideoStory) {
+            isVideoBuffering = true
+            storyPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(resolvedVideoUrl))
+            storyPlayer.prepare()
+            storyPlayer.playWhenReady = true
+        } else {
+            storyPlayer.stop()
+        }
+
+        // Prefetch next 2 stories (photo or video) for zero-lag tap switching
+        for (ahead in 1..2) {
+            val nextIdx = currentIdx + ahead
+            if (nextIdx in stories.indices) {
+                val nextStory = stories[nextIdx]
+                val nextVid = when {
+                    nextStory.videoUri.isNotBlank() -> nextStory.videoUri
+                    nextStory.mediaType == "video" && nextStory.mediaUrl.isNotBlank() -> nextStory.mediaUrl
+                    isVideoUrl(nextStory.mediaUrl) -> nextStory.mediaUrl
+                    else -> ""
+                }
+                if (nextVid.startsWith("http")) {
+                    PivoMediaEngine.prefetchVideo(context, nextVid)
+                } else if (nextStory.mediaUrl.startsWith("http")) {
+                    PivoMediaEngine.prefetchImage(context, nextStory.mediaUrl)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showMoreMenu) {
+        if (isVideoStory) {
+            storyPlayer.playWhenReady = !showMoreMenu
+        }
+    }
 
     LaunchedEffect(currentIdx, stories.size, isVideoStory, showMoreMenu, videoDurationMs) {
         if (showMoreMenu) return@LaunchedEffect
         if (isVideoStory && videoDurationMs <= 0) return@LaunchedEffect
 
-        // Video: natural duration up to max 60s | Photo/Text: user-selected 15s..30s
         val totalMs = if (isVideoStory) {
             videoDurationMs.toLong().coerceIn(1_000L, 60_000L)
         } else {
@@ -950,36 +1023,39 @@ fun PivoStoryViewerScreen(
                 .background(bgBrush)
         ) {
             if (isVideoStory) {
-                var videoViewRef by remember(item.storyId) { mutableStateOf<VideoView?>(null) }
-                DisposableEffect(item.storyId, resolvedVideoUrl) {
-                    onDispose {
-                        try {
-                            videoViewRef?.stopPlayback()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
                 AndroidView(
                     factory = { ctx ->
-                        VideoView(ctx).apply {
-                            videoViewRef = this
-                            setVideoURI(Uri.parse(resolvedVideoUrl))
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = false
-                                videoDurationMs = mp.duration.coerceAtLeast(1_000)
-                                start()
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                videoDurationMs = 15_000
-                                true
-                            }
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            player = storyPlayer
+                        }
+                    },
+                    update = { pv ->
+                        if (pv.player !== storyPlayer) {
+                            pv.player = storyPlayer
                         }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (isVideoBuffering) {
+                    CircularProgressIndicator(
+                        color = item.accentColor,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(34.dp)
+                    )
+                }
             } else if (item.mediaUrl.startsWith("http") || item.mediaUrl.startsWith("data:image")) {
                 SubcomposeAsyncImage(
-                    model = item.mediaUrl,
+                    model = PivoMediaEngine.optimizeUrl(item.mediaUrl, isVideo = false),
+                    imageLoader = PivoMediaEngine.getFastImageLoader(context),
                     contentDescription = item.caption,
                     contentScale = ContentScale.Crop,
                     colorFilter = storyFilterMatrix(item.filterName),
@@ -1001,7 +1077,7 @@ fun PivoStoryViewerScreen(
                     )
             )
 
-            // Full-screen Left (Previous) & Right (Next) Tap Zones
+            // Left (Previous) & Right (Next) Tap Zones
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
@@ -1109,7 +1185,8 @@ fun PivoStoryViewerScreen(
                         ) {
                             if (item.avatarUrl.startsWith("http") || item.avatarUrl.startsWith("data:image")) {
                                 SubcomposeAsyncImage(
-                                    model = item.avatarUrl,
+                                    model = PivoMediaEngine.optimizeUrl(item.avatarUrl, isVideo = false),
+                                    imageLoader = PivoMediaEngine.getFastImageLoader(context),
                                     contentDescription = item.username,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
