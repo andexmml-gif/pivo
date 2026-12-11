@@ -109,6 +109,7 @@ private data class ProfileMediaItem(
     val isReel: Boolean,
     val titleOrCaption: String,
     val mediaUrl: String,
+    val reelTarget: String = "",
     val viewsCount: Long = 0L
 )
 
@@ -130,7 +131,8 @@ private val CANDIDATE_MEDIA_COLLECTIONS = listOf(
 @Composable
 fun ProfileScreen(
     repository: PivoRepository,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenReel: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -269,12 +271,17 @@ fun ProfileScreen(
         flatList.distinctBy { item -> item.id }
     }
 
-    val userPosts: List<ProfileMediaItem> = remember(allUserMedia) {
-        allUserMedia.filter { item -> !item.isReel }
-    }
-
     val userReels: List<ProfileMediaItem> = remember(allUserMedia) {
         allUserMedia.filter { item -> item.isReel }
+    }
+
+    fun handleMediaTileClick(item: ProfileMediaItem) {
+        if (item.isReel) {
+            val target = item.reelTarget.ifBlank { item.id }
+            onOpenReel(target)
+        } else {
+            inspectedMedia = item
+        }
     }
 
     fun saveAndSyncDp(bmp: Bitmap, dataUri: String) {
@@ -370,13 +377,13 @@ fun ProfileScreen(
 
     val followersIds: List<String> = user?.followersList?.filter { it.isNotBlank() } ?: emptyList()
     val followingIds: List<String> = user?.followingList?.filter { it.isNotBlank() } ?: emptyList()
-    val combinedPostsAndReelsCount: Int = userPosts.size + userReels.size
+    val totalMediaCount: Int = allUserMedia.size
     val bioText: String = user?.bio?.trim().orEmpty()
     val effectiveAvatarUrl: String = firestoreAvatarUrl.ifBlank { user?.avatarUrl.orEmpty() }
     val coinsCount: Long = user?.coins ?: 0L
 
     val activeGridItems: List<ProfileMediaItem> = when (selectedTab) {
-        0 -> userPosts
+        0 -> allUserMedia
         1 -> userReels
         else -> savedItems
     }
@@ -407,12 +414,17 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Text(
                             text = user?.username?.ifBlank { "rahul" } ?: "rahul",
                             color = TextPrimary,
                             fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (user?.isVerified == true) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -437,21 +449,67 @@ fun ProfileScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                            .clickable(onClick = onOpenSettings),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color(0xFF2E2010),
+                                            Color(0xFF2B1842)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            GoldCoin.copy(alpha = 0.70f),
+                                            Color(0xFFC084FC).copy(alpha = 0.55f)
+                                        )
+                                    ),
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .clickable(onClick = onOpenSettings)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MonetizationOn,
+                                contentDescription = "Coins",
+                                tint = GoldCoin,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "$coinsCount",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .clickable(onClick = onOpenSettings),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -554,12 +612,12 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
                             StatBlock(
-                                label = "Posts",
-                                value = "$combinedPostsAndReelsCount",
+                                label = "All",
+                                value = "$totalMediaCount",
                                 onClick = {
                                     selectedTab = 0
                                     scope.launch {
-                                        listState.animateScrollToItem(index = 4)
+                                        listState.animateScrollToItem(index = 3)
                                     }
                                 }
                             )
@@ -678,88 +736,6 @@ fun ProfileScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            item(key = "compact_coins_strip") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFF2E2010),
-                                    Color(0xFF231638)
-                                )
-                            )
-                        )
-                        .border(
-                            1.dp,
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    GoldCoin.copy(alpha = 0.65f),
-                                    Color(0xFFC084FC).copy(alpha = 0.50f)
-                                )
-                            ),
-                            RoundedCornerShape(16.dp)
-                        )
-                        .clickable(onClick = onOpenSettings)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(GoldCoin.copy(alpha = 0.20f))
-                                .border(1.dp, GoldCoin.copy(alpha = 0.50f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Coins",
-                                tint = GoldCoin,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "$coinsCount Coins",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "PIVO Rewards",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(GoldCoin, Color(0xFFF59E0B))
-                                )
-                            )
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = "Spin & Win",
-                            color = VoidBlack,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp
-                        )
                     }
                 }
             }
@@ -919,7 +895,7 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ProfileTabPill(
-                        label = "Posts (${userPosts.size})",
+                        label = "All (${allUserMedia.size})",
                         selected = selectedTab == 0,
                         icon = Icons.Default.GridView,
                         modifier = Modifier.weight(1f),
@@ -983,7 +959,7 @@ fun ProfileScreen(
                             text = when (selectedTab) {
                                 1 -> "No reels yet"
                                 2 -> "No saved items yet"
-                                else -> "No posts yet"
+                                else -> "Nothing posted yet"
                             },
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
@@ -1011,7 +987,7 @@ fun ProfileScreen(
                             MediaGridTile(
                                 item = item,
                                 modifier = Modifier.weight(1f),
-                                onClick = { inspectedMedia = item }
+                                onClick = { handleMediaTileClick(item) }
                             )
                         }
                         repeat(3 - rowItems.size) {
@@ -1366,12 +1342,12 @@ private fun parseMediaDoc(
 ): ProfileMediaItem {
     val data = doc.data.orEmpty()
     val typeStr = data["type"]?.toString().orEmpty()
-    val hasVideoField = firstNonBlank(data["videoUrl"], data["video"]).isNotBlank()
+    val videoSrc = firstNonBlank(data["videoUrl"], data["video"], data["reelUrl"], data["streamUrl"])
     val isReelFlag = forceReel ||
         (data["isReel"] as? Boolean) == true ||
         typeStr.equals("reel", ignoreCase = true) ||
         typeStr.equals("video", ignoreCase = true) ||
-        hasVideoField
+        videoSrc.isNotBlank()
 
     val mediaStr = firstNonBlank(
         data["thumbnailUrl"],
@@ -1381,10 +1357,11 @@ private fun parseMediaDoc(
         data["photoUrl"],
         data["mediaUrl"],
         data["url"],
-        data["videoUrl"]
+        videoSrc
     )
 
     val countVal = ((data["viewsCount"] ?: data["views"] ?: data["likesCount"] ?: data["likes"]) as? Number)?.toLong() ?: 0L
+    val reelTargetStr = firstNonBlank(data["reelId"], data["id"]).ifBlank { doc.id }
 
     return ProfileMediaItem(
         id = doc.id,
@@ -1392,6 +1369,7 @@ private fun parseMediaDoc(
         isReel = isReelFlag,
         titleOrCaption = firstNonBlank(data["caption"], data["title"], data["description"], data["text"]),
         mediaUrl = mediaStr,
+        reelTarget = if (videoSrc.isNotBlank()) videoSrc else reelTargetStr,
         viewsCount = countVal
     )
 }
