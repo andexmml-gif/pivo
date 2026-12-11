@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -50,7 +51,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,6 +117,15 @@ private data class SavedHighlightItem(
     val coverUrl: String
 )
 
+private val CANDIDATE_MEDIA_COLLECTIONS = listOf(
+    "posts",
+    "reels",
+    "pivo_posts",
+    "pivo_reels",
+    "feed",
+    "media"
+)
+
 @Composable
 fun ProfileScreen(
     repository: PivoRepository,
@@ -132,6 +142,9 @@ fun ProfileScreen(
     val resolvedUid = remember(authUid, user) {
         authUid.ifBlank { user?.uid.orEmpty() }
     }
+    val currentUsername = remember(user) {
+        user?.username?.trim().orEmpty()
+    }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -143,14 +156,13 @@ fun ProfileScreen(
     var isSaving by remember { mutableStateOf(false) }
     var isUpdatingDp by remember { mutableStateOf(false) }
 
-    // Instant local preview bitmap so DP shows immediately even before stream roundtrip
     var localDpBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var firestoreAvatarUrl by remember { mutableStateOf("") }
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    var postsFromPostsCol by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
-    var postsFromReelsCol by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
+    // Map<collectionName, List<ProfileMediaItem>>
+    var mediaByCollection by remember { mutableStateOf>>(emptyMap()) }
     var savedItems by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
     var permanentHighlights by remember { mutableStateOf<List<SavedHighlightItem>>(emptyList()) }
 
@@ -170,89 +182,94 @@ fun ProfileScreen(
         }
     }
 
-    // Direct listener on users/{uid} so avatar updates reflect reliably
-    DisposableEffect(resolvedUid) {
-        if (resolvedUid.isBlank()) {
-            firestoreAvatarUrl = ""
-            postsFromPostsCol = emptyList()
-            postsFromReelsCol = emptyList()
+    DisposableEffect(resolvedUid, currentUsername) {
+        if (resolvedUid.isBlank() && currentUsername.isBlank()) {
+            mediaByCollection = emptyMap()
             savedItems = emptyList()
             permanentHighlights = emptyList()
             return@DisposableEffect onDispose {}
         }
 
-        val userDocSub = firestore.collection("users").document(resolvedUid)
-            .addSnapshotListener { snap, _ ->
-                if (snap != null && snap.exists()) {
-                    val av = firstNonBlank(snap.get("avatarUrl"), snap.get("photoUrl"), snap.get("avatar"))
-                    if (av.isNotBlank()) {
-                        firestoreAvatarUrl = av
+        val listeners = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+
+        if (resolvedUid.isNotBlank()) {
+            listeners += firestore.collection("users").document(resolvedUid)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null && snap.exists()) {
+                        val av = firstNonBlank(snap.get("avatarUrl"), snap.get("photoUrl"), snap.get("avatar"))
+                        if (av.isNotBlank()) {
+                            firestoreAvatarUrl = av
+                        }
                     }
                 }
-            }
 
-        // Load posts & reels without failing if some docs use userId/uid instead of authorId
-        val postsColSub = firestore.collection("posts")
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                postsFromPostsCol = snap.documents
-                    .filter { doc -> docBelongsToUser(doc, resolvedUid) }
-                    .map { doc -> parseMediaDoc(doc, defaultCollection = "posts", forceReel = false) }
-            }
-
-        val reelsColSub = firestore.collection("reels")
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                postsFromReelsCol = snap.documents
-                    .filter { doc -> docBelongsToUser(doc, resolvedUid) }
-                    .map { doc -> parseMediaDoc(doc, defaultCollection = "reels", forceReel = true) }
-            }
-
-        val savedSub = firestore.collection("users").document(resolvedUid)
-            .collection("saved")
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                savedItems = snap.documents.map { doc ->
-                    val data = doc.data.orEmpty()
-                    val isReelFlag = (data["isReel"] as? Boolean) == true ||
-                        data["type"]?.toString()?.equals("reel", ignoreCase = true) == true ||
-                        data["videoUrl"]?.toString()?.isNotBlank() == true
-                    parseMediaDoc(
-                        doc = doc,
-                        defaultCollection = if (isReelFlag) "reels" else "posts",
-                        forceReel = isReelFlag
-                    )
+            listeners += firestore.collection("users").document(resolvedUid)
+                .collection("saved")
+                .addSnapshotListener { snap, _ ->
+                    if (snap == null) return@addSnapshotListener
+                    savedItems = snap.documents.map { doc ->
+                        val data = doc.data.orEmpty()
+                        val isReelFlag = (data["isReel"] as? Boolean) == true ||
+                            data["type"]?.toString()?.equals("reel", ignoreCase = true) == true ||
+                            firstNonBlank(data["videoUrl"], data["video"]).isNotBlank()
+                        parseMediaDoc(
+                            doc = doc,
+                            defaultCollection = if (isReelFlag) "reels" else "posts",
+                            forceReel = isReelFlag
+                        )
+                    }
                 }
-            }
 
-        val highlightsSub = firestore.collection("users").document(resolvedUid)
-            .collection("highlights")
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                permanentHighlights = snap.documents.map { doc ->
-                    val data = doc.data.orEmpty()
-                    SavedHighlightItem(
-                        id = doc.id,
-                        title = firstNonBlank(data["title"], data["name"]).ifBlank { "Highlight" },
-                        coverUrl = firstNonBlank(data["coverUrl"], data["mediaUrl"], data["imageUrl"])
-                    )
+            listeners += firestore.collection("users").document(resolvedUid)
+                .collection("highlights")
+                .addSnapshotListener { snap, _ ->
+                    if (snap == null) return@addSnapshotListener
+                    permanentHighlights = snap.documents.map { doc ->
+                        val data = doc.data.orEmpty()
+                        SavedHighlightItem(
+                            id = doc.id,
+                            title = firstNonBlank(data["title"], data["name"]).ifBlank { "Highlight" },
+                            coverUrl = firstNonBlank(data["coverUrl"], data["mediaUrl"], data["imageUrl"])
+                        )
+                    }
                 }
-            }
+        }
+
+        for (colName in CANDIDATE_MEDIA_COLLECTIONS) {
+            val defaultIsReel = colName.contains("reel", ignoreCase = true)
+            listeners += firestore.collection(colName)
+                .addSnapshotListener { snap, _ ->
+                    if (snap == null) return@addSnapshotListener
+                    val matched = snap.documents
+                        .filter { doc -> docMatchesCurrentUser(doc, resolvedUid, currentUsername) }
+                        .map { doc ->
+                            parseMediaDoc(
+                                doc = doc,
+                                defaultCollection = colName,
+                                forceReel = defaultIsReel
+                            )
+                        }
+                    mediaByCollection = mediaByCollection.toMutableMap().apply {
+                        put(colName, matched)
+                    }
+                }
+        }
 
         onDispose {
-            userDocSub.remove()
-            postsColSub.remove()
-            reelsColSub.remove()
-            savedSub.remove()
-            highlightsSub.remove()
+            listeners.forEach { it.remove() }
         }
     }
 
-    val userPosts = remember(postsFromPostsCol, postsFromReelsCol) {
-        (postsFromPostsCol + postsFromReelsCol.filter { !it.isReel }).distinctBy { it.id }
+    val allUserMedia: List<ProfileMediaItem> = remember(mediaByCollection) {
+        mediaByCollection.values.flatten().distinctBy { it.id }
     }
-    val userReels = remember(postsFromPostsCol, postsFromReelsCol) {
-        (postsFromReelsCol + postsFromPostsCol.filter { it.isReel }).distinctBy { it.id }
+
+    val userPosts: List<ProfileMediaItem> = remember(allUserMedia) {
+        allUserMedia.filter { !it.isReel }
+    }
+
+    val userReels: List<ProfileMediaItem> = remember(allUserMedia) {
+        allUserMedia.filter { it.isReel }
     }
 
     fun saveAndSyncDp(bmp: Bitmap, dataUri: String) {
@@ -265,25 +282,22 @@ fun ProfileScreen(
         isUpdatingDp = true
         scope.launch {
             try {
-                val updates = mapOf(
-                    "avatarUrl" to dataUri,
-                    "photoUrl" to dataUri
-                )
                 firestore.collection("users").document(resolvedUid)
-                    .set(updates, SetOptions.merge())
+                    .set(
+                        mapOf(
+                            "avatarUrl" to dataUri,
+                            "photoUrl" to dataUri
+                        ),
+                        SetOptions.merge()
+                    )
                     .await()
 
-                val allPostsSnap = firestore.collection("posts").get().await()
-                for (doc in allPostsSnap.documents) {
-                    if (docBelongsToUser(doc, resolvedUid)) {
-                        doc.reference.update("authorAvatar", dataUri)
-                    }
-                }
-
-                val allReelsSnap = firestore.collection("reels").get().await()
-                for (doc in allReelsSnap.documents) {
-                    if (docBelongsToUser(doc, resolvedUid)) {
-                        doc.reference.update("authorAvatar", dataUri)
+                for (colName in CANDIDATE_MEDIA_COLLECTIONS) {
+                    val snap = firestore.collection(colName).get().await()
+                    for (doc in snap.documents) {
+                        if (docMatchesCurrentUser(doc, resolvedUid, currentUsername)) {
+                            doc.reference.update("authorAvatar", dataUri)
+                        }
                     }
                 }
 
@@ -368,8 +382,8 @@ fun ProfileScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF19102B),
-                        VoidBlack,
+                        Color(0xFF1D1135),
+                        Color(0xFF0E0A16),
                         VoidBlack
                     )
                 )
@@ -393,7 +407,7 @@ fun ProfileScreen(
                         Text(
                             text = user?.username?.ifBlank { "rahul" } ?: "rahul",
                             color = TextPrimary,
-                            fontSize = 21.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         if (user?.isVerified == true) {
@@ -402,7 +416,11 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
-                                    .background(PivoViolet),
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(Color(0xFFA855F7), Color(0xFFEC4899))
+                                        )
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -419,8 +437,8 @@ fun ProfileScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                             .clickable(onClick = onOpenSettings),
                         contentAlignment = Alignment.Center
                     ) {
@@ -434,32 +452,32 @@ fun ProfileScreen(
                 }
             }
 
-            // Main Cosmic Profile Card (Posts+Reels Combined | Followers | Following)
+            // Main Cosmic Profile Card
             item(key = "profile_summary_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(12.dp, RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
+                        .shadow(14.dp, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
-                                    Color(0xFF321E54),
-                                    Color(0xFF1B1528),
-                                    Color(0xFF14101E)
+                                    Color(0xFF3A2166),
+                                    Color(0xFF1F1630),
+                                    Color(0xFF140F1F)
                                 )
                             )
                         )
                         .border(
-                            width = 1.2.dp,
+                            width = 1.3.dp,
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
-                                    PivoViolet.copy(alpha = 0.75f),
-                                    Color(0xFFEC4899).copy(alpha = 0.40f),
-                                    PivoViolet.copy(alpha = 0.45f)
+                                    Color(0xFFC084FC).copy(alpha = 0.80f),
+                                    Color(0xFFEC4899).copy(alpha = 0.50f),
+                                    PivoViolet.copy(alpha = 0.60f)
                                 )
                             ),
-                            shape = RoundedCornerShape(22.dp)
+                            shape = RoundedCornerShape(24.dp)
                         )
                         .padding(16.dp)
                 ) {
@@ -467,10 +485,9 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Tappable Avatar with Camera Badge
                         Box(
                             modifier = Modifier
-                                .size(74.dp)
+                                .size(76.dp)
                                 .clickable(enabled = !isUpdatingDp) {
                                     dpPickerLauncher.launch("image/*")
                                 },
@@ -482,9 +499,9 @@ fun ProfileScreen(
                                     .clip(CircleShape)
                                     .background(Color(0xFF281D40))
                                     .border(
-                                        width = 2.dp,
+                                        width = 2.2.dp,
                                         brush = Brush.linearGradient(
-                                            colors = listOf(Color(0xFFC084FC), Color(0xFFEC4899))
+                                            colors = listOf(Color(0xFFD8B4FE), Color(0xFFEC4899))
                                         ),
                                         shape = CircleShape
                                     ),
@@ -508,14 +525,14 @@ fun ProfileScreen(
 
                             Box(
                                 modifier = Modifier
-                                    .size(25.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
                                     .background(
                                         Brush.linearGradient(
-                                            colors = listOf(PivoViolet, Color(0xFFEC4899))
+                                            colors = listOf(Color(0xFF9333EA), Color(0xFFEC4899))
                                         )
                                     )
-                                    .border(1.5.dp, Color(0xFF1B1528), CircleShape),
+                                    .border(1.5.dp, Color(0xFF1F1630), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -567,8 +584,8 @@ fun ProfileScreen(
                     Text(
                         text = user?.fullName?.ifBlank { "rahul" } ?: "rahul",
                         color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.5.sp
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -583,7 +600,7 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = user?.website.orEmpty(),
-                            color = Color(0xFFC084FC),
+                            color = Color(0xFFD8B4FE),
                             fontSize = 12.sp
                         )
                     }
@@ -599,8 +616,8 @@ fun ProfileScreen(
                                 .weight(1f)
                                 .height(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
                                 .clickable { isEditing = !isEditing },
                             contentAlignment = Alignment.Center
                         ) {
@@ -631,12 +648,12 @@ fun ProfileScreen(
                                 .background(
                                     Brush.horizontalGradient(
                                         colors = listOf(
-                                            PivoViolet.copy(alpha = 0.35f),
-                                            Color(0xFFEC4899).copy(alpha = 0.25f)
+                                            Color(0xFF9333EA).copy(alpha = 0.45f),
+                                            Color(0xFFEC4899).copy(alpha = 0.35f)
                                         )
                                     )
                                 )
-                                .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFFD8B4FE).copy(alpha = 0.50f), RoundedCornerShape(12.dp))
                                 .clickable { dpPickerLauncher.launch("image/*") },
                             contentAlignment = Alignment.Center
                         ) {
@@ -647,7 +664,7 @@ fun ProfileScreen(
                                 Icon(
                                     imageVector = Icons.Default.CameraAlt,
                                     contentDescription = "Change DP",
-                                    tint = Color(0xFFE9D5FF),
+                                    tint = Color(0xFFF3E8FF),
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -662,7 +679,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Compact & Attractive Coins Strip (Separate Section)
+            // Compact & Attractive Coins Strip
             item(key = "compact_coins_strip") {
                 Row(
                     modifier = Modifier
@@ -671,8 +688,8 @@ fun ProfileScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    Color(0xFF2B1F12),
-                                    Color(0xFF211734)
+                                    Color(0xFF2E2010),
+                                    Color(0xFF231638)
                                 )
                             )
                         )
@@ -680,8 +697,8 @@ fun ProfileScreen(
                             1.dp,
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    GoldCoin.copy(alpha = 0.55f),
-                                    PivoViolet.copy(alpha = 0.45f)
+                                    GoldCoin.copy(alpha = 0.65f),
+                                    Color(0xFFC084FC).copy(alpha = 0.50f)
                                 )
                             ),
                             RoundedCornerShape(16.dp)
@@ -699,8 +716,8 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(GoldCoin.copy(alpha = 0.18f))
-                                .border(1.dp, GoldCoin.copy(alpha = 0.45f), CircleShape),
+                                .background(GoldCoin.copy(alpha = 0.20f))
+                                .border(1.dp, GoldCoin.copy(alpha = 0.50f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -896,9 +913,9 @@ fun ProfileScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF181324))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1A1429))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -929,23 +946,56 @@ fun ProfileScreen(
             // 3-Column Clickable Posts & Reels Grid
             if (activeGridItems.isEmpty()) {
                 item(key = "empty_media_grid") {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF171222))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
-                            .padding(vertical = 36.dp),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF1E1630),
+                                        Color(0xFF140F1F)
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 20.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(PivoViolet.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when (selectedTab) {
+                                    1 -> Icons.Default.VideoLibrary
+                                    2 -> Icons.Default.Bookmark
+                                    else -> Icons.Default.Add
+                                },
+                                contentDescription = null,
+                                tint = Color(0xFFD8B4FE),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Text(
                             text = when (selectedTab) {
-                                1 -> "No reels posted yet."
-                                2 -> "No saved items yet."
-                                else -> "No posts yet."
+                                1 -> "No reels yet"
+                                2 -> "No saved items yet"
+                                else -> "No posts yet"
                             },
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Tap + in the bottom bar to upload a post or reel to PIVO.",
                             color = TextSecondary,
-                            fontSize = 13.5.sp
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -1279,17 +1329,39 @@ fun ProfileScreen(
     }
 }
 
-private fun docBelongsToUser(doc: DocumentSnapshot, uid: String): Boolean {
-    if (uid.isBlank()) return false
+private fun docMatchesCurrentUser(
+    doc: DocumentSnapshot,
+    uid: String,
+    username: String
+): Boolean {
     val data = doc.data.orEmpty()
-    val candidates = listOf(
+    val idCandidates = listOf(
         data["authorId"],
         data["userId"],
         data["uid"],
         data["ownerId"],
-        data["creatorId"]
-    )
-    return candidates.any { it?.toString()?.trim() == uid }
+        data["creatorId"],
+        data["postedBy"],
+        data["createdBy"]
+    ).mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+
+    if (uid.isNotBlank() && idCandidates.any { it == uid }) {
+        return true
+    }
+
+    if (username.isNotBlank()) {
+        val handleCandidates = listOf(
+            data["username"],
+            data["authorUsername"],
+            data["userName"]
+        ).mapNotNull { it?.toString()?.trim()?.removePrefix("@")?.takeIf { s -> s.isNotBlank() } }
+        val cleanUser = username.removePrefix("@")
+        if (handleCandidates.any { it.equals(cleanUser, ignoreCase = true) }) {
+            return true
+        }
+    }
+
+    return false
 }
 
 private fun parseMediaDoc(
@@ -1339,11 +1411,11 @@ private fun ProfileTabPill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) {
                     Brush.horizontalGradient(
-                        colors = listOf(PivoViolet.copy(alpha = 0.45f), Color(0xFF9333EA).copy(alpha = 0.35f))
+                        colors = listOf(Color(0xFF9333EA).copy(alpha = 0.55f), Color(0xFFEC4899).copy(alpha = 0.35f))
                     )
                 } else {
                     Brush.horizontalGradient(colors = listOf(Color.Transparent, Color.Transparent))
