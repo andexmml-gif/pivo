@@ -183,7 +183,7 @@ private data class FeedCommentItem(
 
 private data class UnifiedFeedEntry(
     val docId: String,
-    val collectionName: String, // "pivo_posts" or "pivo_reels"
+    val collectionName: String,
     val isReelVideo: Boolean,
     val authorUid: String,
     val authorUsername: String,
@@ -351,18 +351,22 @@ fun HomeFeedScreen(
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
-    // Live Reels from Firestore (to merge directly into vertical Home Feed)
-    var rawReelsDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var rawReelsDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
     DisposableEffect(Unit) {
         val sub = firestore.collection("pivo_reels")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(25)
             .addSnapshotListener { snap, _ ->
-                rawReelsDocs = snap?.documents?.mapNotNull { d ->
-                    val data = d.data?.toMutableMap() ?: return@mapNotNull null
-                    data["docId"] = d.id
-                    data
-                } ?: emptyList()
+                val list = ArrayList<HashMap<String, Any>>()
+                snap?.documents?.forEach { d ->
+                    val data = d.data
+                    if (data != null) {
+                        val copy = HashMap<String, Any>(data)
+                        copy["docId"] = d.id
+                        list.add(copy)
+                    }
+                }
+                rawReelsDocs = list
             }
         onDispose { sub.remove() }
     }
@@ -371,7 +375,6 @@ fun HomeFeedScreen(
     var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isFeedMuted by remember { mutableStateOf(false) }
 
-    // 3-4 din mein ek baar random "Suggested for you" check
     var showSuggestedUsersCard by remember {
         mutableStateOf(SuggestionCooldownManager.shouldShowSuggestions(context))
     }
@@ -388,7 +391,7 @@ fun HomeFeedScreen(
 
     var selectedTab by remember { mutableStateOf(0) }
     var activePostMenu by remember { mutableStateOf<SelectedPostMenuData?>(null) }
-    var deleteConfirmPost by remember { mutableStateOf<Pair<String, String>?>(null) } // docId to collection
+    var deleteConfirmPost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editCaptionPost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editCaptionDraft by remember { mutableStateOf("") }
 
@@ -397,16 +400,13 @@ fun HomeFeedScreen(
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
 
-    // Story viewer state
     var viewerStories by remember { mutableStateOf<List<PivoStoryItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableStateOf(0) }
     var showStoryViewer by remember { mutableStateOf(false) }
 
-    // Post & Reel Studio Editor state
     var showStudioEditor by remember { mutableStateOf(false) }
     var editorInitialMode by remember { mutableStateOf("post") }
 
-    // Global Horizontal Swipe (Right -> Create Story, Left -> Messages)
     var totalDragX by remember { mutableFloatStateOf(0f) }
 
     val forYouLabel = when (langCode) {
@@ -439,7 +439,6 @@ fun HomeFeedScreen(
         currentUser?.followersList?.toSet() ?: emptySet()
     }
 
-    // Random users to suggest once every 3-4 days
     val suggestedUsersList = remember(allUsers, myFollowingSet, currentUid) {
         allUsers
             .filter { it.uid.isNotBlank() && it.uid != currentUid && !myFollowingSet.contains(it.uid) }
@@ -510,14 +509,12 @@ fun HomeFeedScreen(
         allMutualFriendStories.distinctBy { it.userId }
     }
 
-    // Merge Posts + Reels into one Instagram-style Vertical Feed
     val unifiedFeedEntries = remember(rawPosts, rawReelsDocs, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
-        val combined = mutableListOf<UnifiedFeedEntry>()
+        val combined = ArrayList<UnifiedFeedEntry>()
 
-        // 1. Add Posts
-        rawPosts.forEach { postMap ->
+        for (postMap in rawPosts) {
             val pid = postMap["postId"]?.toString().orEmpty()
-            if (pid.isBlank() || hiddenPostIds.contains(pid)) return@forEach
+            if (pid.isBlank() || hiddenPostIds.contains(pid)) continue
 
             val authorUid = postMap["userId"]?.toString()
                 ?: postMap["uid"]?.toString()
@@ -528,7 +525,7 @@ fun HomeFeedScreen(
             val isFollowed = myFollowingSet.contains(authorUid)
 
             val allowed = if (selectedTab == 1) (isMine || isFollowed) else (isMine || isFollowed || !isPrivate)
-            if (!allowed) return@forEach
+            if (!allowed) continue
 
             val mediaUrl = (postMap["mediaUrl"]?.toString()
                 ?: postMap["imageUrl"]?.toString().orEmpty()).trim()
@@ -574,11 +571,10 @@ fun HomeFeedScreen(
             )
         }
 
-        // 2. Add Reels directly into the Home Feed (instead of top strip)
-        rawReelsDocs.forEach { reelMap ->
+        for (reelMap in rawReelsDocs) {
             val rid = reelMap["docId"]?.toString()
                 ?: reelMap["reelId"]?.toString().orEmpty()
-            if (rid.isBlank() || hiddenPostIds.contains(rid)) return@forEach
+            if (rid.isBlank() || hiddenPostIds.contains(rid)) continue
 
             val authorUid = reelMap["userId"]?.toString()
                 ?: reelMap["uid"]?.toString()
@@ -587,12 +583,12 @@ fun HomeFeedScreen(
             val isMine = authorUid == currentUid
             val isFollowed = myFollowingSet.contains(authorUid)
 
-            if (selectedTab == 1 && !isMine && !isFollowed) return@forEach
+            if (selectedTab == 1 && !isMine && !isFollowed) continue
 
             val videoUrl = (reelMap["videoUrl"]?.toString()
                 ?: reelMap["mediaUrl"]?.toString().orEmpty()).trim()
             val thumbUrl = (reelMap["thumbnailUrl"]?.toString().orEmpty()).ifBlank { videoUrl }
-            if (!isSupportedMediaUrl(videoUrl) && !isSupportedMediaUrl(thumbUrl)) return@forEach
+            if (!isSupportedMediaUrl(videoUrl) && !isSupportedMediaUrl(thumbUrl)) continue
 
             val likedBy = (reelMap["likes"] as? List<*>)?.mapNotNull { it as? String }
                 ?: (reelMap["likedBy"] as? List<*>)?.mapNotNull { it as? String }
@@ -634,7 +630,6 @@ fun HomeFeedScreen(
         combined.sortedByDescending { it.createdAt }
     }
 
-    // Track which feed item is currently centered on screen for smooth auto-play
     val centeredFeedIndex by remember {
         derivedStateOf {
             val layoutInfo = feedListState.layoutInfo
@@ -642,7 +637,6 @@ fun HomeFeedScreen(
             if (visibleItems.isEmpty()) -1
             else {
                 val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-                // First 2 items are Header (0) and Stories Bar (1), feed items start at index 2
                 val feedVisible = visibleItems.filter { it.index >= 2 }
                 val closest = feedVisible.minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }
                 if (closest != null) closest.index - 2 else -1
@@ -708,7 +702,6 @@ fun HomeFeedScreen(
             contentPadding = PaddingValues(bottom = 84.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. TOP HEADER (index 0)
             item(key = "top_header") {
                 Row(
                     modifier = Modifier
@@ -838,7 +831,6 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 2. STORIES BAR (index 1)
             item(key = "stories_bar") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1005,7 +997,6 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 3. INSTAGRAM-STYLE SCROLLABLE FEED (POSTS + AUTO-PLAY REELS TOGETHER)
             if (unifiedFeedEntries.isEmpty()) {
                 item(key = "empty_feed_card") {
                     Column(
@@ -1048,7 +1039,6 @@ fun HomeFeedScreen(
                     key = { _, item -> "${item.collectionName}_${item.docId}" }
                 ) { index, item ->
 
-                    // Show random "Suggested for you" accounts once every 3-4 days after 1st post
                     if (index == 1 && showSuggestedUsersCard && suggestedUsersList.isNotEmpty()) {
                         SuggestedForYouCarousel(
                             users = suggestedUsersList,
@@ -1085,7 +1075,6 @@ fun HomeFeedScreen(
                                     onDragStart = { cardSwipeX = 0f },
                                     onHorizontalDrag = { _, dragAmount -> cardSwipeX += dragAmount },
                                     onDragEnd = {
-                                        // Left swipe on post/reel card opens that creator's profile
                                         if (cardSwipeX < -110f && item.authorUid.isNotBlank()) {
                                             onOpenUserProfile(item.authorUid)
                                         }
@@ -1096,7 +1085,6 @@ fun HomeFeedScreen(
                             .padding(bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Card Header: Avatar + Username + Follow Button + 3 Dots
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1217,15 +1205,13 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        // Media Content (Video Auto-Play for Reels OR Image for Posts)
                         if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(0.82f) // 4:5 Instagram vertical reel card
+                                    .aspectRatio(0.82f)
                                     .background(Color.Black)
                                     .clickable {
-                                        // Tap on video opens full-screen Reels player directly at this reel
                                         onOpenReels(item.docId)
                                     },
                                 contentAlignment = Alignment.Center
@@ -1237,7 +1223,6 @@ fun HomeFeedScreen(
                                     isMuted = isFeedMuted
                                 )
 
-                                // Mute / Unmute Toggle Button
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -1299,7 +1284,6 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        // Action Bar (Like, Comment, Share, Save)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1438,7 +1422,6 @@ fun HomeFeedScreen(
                 }
             }
 
-            // 4. INLINE COMMENTS SECTION
             val targetCommentEntry = activeCommentPost
             if (targetCommentEntry != null) {
                 item(key = "inline_comments_box") {
@@ -1569,7 +1552,6 @@ fun HomeFeedScreen(
             }
         }
 
-        // FULL-SCREEN STORY VIEWER OVERLAY
         if (showStoryViewer && viewerStories.isNotEmpty()) {
             PivoStoryViewerScreen(
                 stories = viewerStories,
@@ -1578,7 +1560,6 @@ fun HomeFeedScreen(
             )
         }
 
-        // FULL-SCREEN POST & REEL STUDIO EDITOR OVERLAY
         if (showStudioEditor) {
             PivoStudioEditorScreen(
                 initialMode = editorInitialMode,
@@ -1589,7 +1570,6 @@ fun HomeFeedScreen(
             )
         }
 
-        // 3-DOT POST / REEL OPTIONS DIALOG
         val menuData = activePostMenu
         if (menuData != null) {
             AlertDialog(
@@ -1726,7 +1706,6 @@ fun HomeFeedScreen(
             )
         }
 
-        // Delete Confirmation Dialog
         val targetDeletePair = deleteConfirmPost
         if (targetDeletePair != null) {
             AlertDialog(
@@ -1775,7 +1754,6 @@ fun HomeFeedScreen(
             )
         }
 
-        // Edit Caption Dialog
         val targetEditPair = editCaptionPost
         if (targetEditPair != null) {
             AlertDialog(
@@ -1873,7 +1851,6 @@ private fun FeedInlineVideoPlayer(
             modifier = Modifier.fillMaxSize()
         )
     } else {
-        // Show thumbnail + play badge when scrolled away so memory stays ultra-light
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (isSupportedMediaUrl(thumbnailUrl)) {
                 SubcomposeAsyncImage(
