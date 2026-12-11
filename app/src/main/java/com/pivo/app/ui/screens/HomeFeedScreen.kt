@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,14 +58,17 @@ import androidx.compose.material.icons.outlined.MapsUgc
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -99,6 +104,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -108,6 +114,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -319,6 +326,7 @@ private fun mapToPivoStoryItem(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeFeedScreen(
     repository: PivoRepository,
@@ -395,10 +403,14 @@ fun HomeFeedScreen(
     var editCaptionPost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editCaptionDraft by remember { mutableStateOf("") }
 
-    var activeCommentPost by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var activeCommentPostAuthor by remember { mutableStateOf("") }
+    // Comments Bottom Sheet State
+    var activeCommentEntry by remember { mutableStateOf<UnifiedFeedEntry?>(null) }
     val comments = remember { mutableStateListOf<FeedCommentItem>() }
     var commentDraft by remember { mutableStateOf("") }
+
+    // Share Bottom Sheet State (Following list)
+    var activeShareEntry by remember { mutableStateOf<UnifiedFeedEntry?>(null) }
+    var sentToUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var viewerStories by remember { mutableStateOf<List<PivoStoryItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableStateOf(0) }
@@ -435,8 +447,9 @@ fun HomeFeedScreen(
     val myFollowingSet = remember(currentUser) {
         currentUser?.followingList?.toSet() ?: emptySet()
     }
-    val myFollowersSet = remember(currentUser) {
-        currentUser?.followersList?.toSet() ?: emptySet()
+
+    val followingUsersList = remember(allUsers, myFollowingSet) {
+        allUsers.filter { myFollowingSet.contains(it.uid) }
     }
 
     val suggestedUsersList = remember(allUsers, myFollowingSet, currentUid) {
@@ -480,14 +493,15 @@ fun HomeFeedScreen(
             }
     }
 
-    val allMutualFriendStories = remember(activeStories, myFollowingSet, myFollowersSet, currentUid, allUsers) {
+    // Stories from users followed by current user (so only followed users' stories appear here,
+    // and your story appears in followers' feeds when they follow you)
+    val allFollowingStories = remember(activeStories, myFollowingSet, currentUid, allUsers) {
         activeStories
             .filter { storyMap ->
                 val storyUid = storyMap["userId"]?.toString() ?: storyMap["uid"]?.toString().orEmpty()
                 storyUid.isNotBlank() &&
                     storyUid != currentUid &&
-                    myFollowingSet.contains(storyUid) &&
-                    myFollowersSet.contains(storyUid)
+                    myFollowingSet.contains(storyUid)
             }
             .sortedBy {
                 (it["createdAt"] as? Number)?.toLong()
@@ -505,8 +519,8 @@ fun HomeFeedScreen(
             }
     }
 
-    val mutualFriendRingItems = remember(allMutualFriendStories) {
-        allMutualFriendStories.distinctBy { it.userId }
+    val followingStoryRingItems = remember(allFollowingStories) {
+        allFollowingStories.distinctBy { it.userId }
     }
 
     val unifiedFeedEntries = remember(rawPosts, rawReelsDocs, selectedTab, myFollowingSet, allUsers, currentUid, hiddenPostIds) {
@@ -929,7 +943,7 @@ fun HomeFeedScreen(
                     }
 
                     itemsIndexed(
-                        mutualFriendRingItems,
+                        followingStoryRingItems,
                         key = { _, story -> story.userId }
                     ) { _, friendStory ->
                         val uname = friendStory.username.ifBlank { "friend" }
@@ -941,9 +955,9 @@ fun HomeFeedScreen(
                             modifier = Modifier
                                 .width(68.dp)
                                 .clickable {
-                                    val startIdx = allMutualFriendStories.indexOfFirst { it.userId == friendStory.userId }
+                                    val startIdx = allFollowingStories.indexOfFirst { it.userId == friendStory.userId }
                                         .coerceAtLeast(0)
-                                    viewerStories = allMutualFriendStories
+                                    viewerStories = allFollowingStories
                                     viewerStartIndex = startIdx
                                     showStoryViewer = true
                                 }
@@ -1205,11 +1219,12 @@ fun HomeFeedScreen(
                             }
                         }
 
+                        // Video Post: Full edges visible (RESIZE_MODE_FIT + dynamic aspect ratio)
                         if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(0.82f)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(Color.Black)
                                     .clickable {
                                         onOpenReels(item.docId)
@@ -1226,7 +1241,7 @@ fun HomeFeedScreen(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(12.dp)
+                                        .padding(10.dp)
                                         .size(32.dp)
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.6f))
@@ -1242,18 +1257,24 @@ fun HomeFeedScreen(
                                 }
                             }
                         } else if (isSupportedMediaUrl(item.mediaUrl)) {
+                            // Photo Post: Full edges visible without cropping (ContentScale.Fit)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(1.15f),
+                                    .heightIn(min = 180.dp, max = 440.dp)
+                                    .background(Color.Black.copy(alpha = 0.35f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 SubcomposeAsyncImage(
                                     model = item.mediaUrl,
                                     contentDescription = item.caption,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxWidth(),
                                     success = {
-                                        SubcomposeAsyncImageContent(modifier = Modifier.fillMaxSize())
+                                        SubcomposeAsyncImageContent(
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     },
                                     error = {}
                                 )
@@ -1300,7 +1321,7 @@ fun HomeFeedScreen(
                                     contentDescription = "Like",
                                     tint = if (isLiked) pinkMagenta else TextPrimary,
                                     modifier = Modifier
-                                        .size(24.dp)
+                                        .size(25.dp)
                                         .clickable {
                                             if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
                                             scope.launch {
@@ -1324,40 +1345,56 @@ fun HomeFeedScreen(
                                         }
                                 )
 
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = "Comments",
-                                    tint = TextPrimary,
-                                    modifier = Modifier
-                                        .size(23.dp)
-                                        .clickable {
-                                            activeCommentPost = item.docId to item.collectionName
-                                            activeCommentPostAuthor = item.authorUsername
-                                            comments.clear()
-                                            item.rawComments.forEachIndexed { idx, cItem ->
-                                                val mapItem = cItem as? Map<*, *>
-                                                if (mapItem != null) {
-                                                    comments.add(
-                                                        FeedCommentItem(
-                                                            id = "c_$idx",
-                                                            authorUsername = mapItem["username"]?.toString() ?: "user",
-                                                            text = mapItem["text"]?.toString() ?: "",
-                                                            timestampLabel = "Saved"
+                                // Comment Button -> Bottom Sheet
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable {
+                                        activeCommentEntry = item
+                                        comments.clear()
+                                        item.rawComments.forEachIndexed { idx, cItem ->
+                                            val mapItem = cItem as? Map<*, *>
+                                            if (mapItem != null) {
+                                                comments.add(
+                                                    FeedCommentItem(
+                                                        id = "c_$idx",
+                                                        authorUsername = mapItem["username"]?.toString() ?: "user",
+                                                        text = mapItem["text"]?.toString() ?: "",
+                                                        timestampLabel = formatPostTimeAgo(
+                                                            (mapItem["timestamp"] as? Number)?.toLong() ?: 0L
                                                         )
                                                     )
-                                                }
+                                                )
                                             }
                                         }
-                                )
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = "Comments",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    if (item.rawComments.isNotEmpty()) {
+                                        Text(
+                                            text = "${item.rawComments.size}",
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
 
+                                // Share Button -> Following List Sheet
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = "Share",
+                                    contentDescription = "Share to Following",
                                     tint = TextPrimary,
                                     modifier = Modifier
-                                        .size(23.dp)
+                                        .size(24.dp)
                                         .clickable {
-                                            copyPostLinkToClipboard(context, item.docId, item.authorUsername)
+                                            sentToUids = emptySet()
+                                            activeShareEntry = item
                                         }
                                 )
                             }
@@ -1421,80 +1458,104 @@ fun HomeFeedScreen(
                     }
                 }
             }
+        }
 
-            val targetCommentEntry = activeCommentPost
-            if (targetCommentEntry != null) {
-                item(key = "inline_comments_box") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CosmicSurface)
-                            .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+        // COMMENTS BOTTOM SHEET
+        val commentTarget = activeCommentEntry
+        if (commentTarget != null) {
+            ModalBottomSheet(
+                onDismissRequest = { activeCommentEntry = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = CosmicSurface,
+                contentColor = TextPrimary
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Comments (${comments.size})",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+                    if (comments.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Comments on @$activeCommentPostAuthor",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                text = "No comments yet. Be the first to comment!",
+                                color = TextSecondary,
+                                fontSize = 13.sp
                             )
-                            OutlinedButton(
-                                onClick = { activeCommentPost = null },
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Close", color = TextSecondary, fontSize = 12.sp)
-                            }
                         }
-
-                        comments.forEach { comment: FeedCommentItem ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(VoidBlack.copy(alpha = 0.65f))
-                                    .padding(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(comments, key = { it.id }) { comment ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(VoidBlack.copy(alpha = 0.6f))
+                                        .padding(10.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "@${comment.authorUsername}",
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp
+                                        )
+                                        Text(
+                                            text = comment.timestampLabel,
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "@${comment.authorUsername}",
+                                        text = comment.text,
                                         color = TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        text = comment.timestampLabel,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
+                                        fontSize = 13.5.sp
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = comment.text,
-                                    color = TextPrimary,
-                                    fontSize = 13.sp
-                                )
                             }
                         }
+                    }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedTextField(
                             value = commentDraft,
                             onValueChange = { commentDraft = it },
-                            label = { Text("Add a comment", color = TextSecondary) },
+                            placeholder = { Text("Add a comment as ${currentUser?.username ?: "you"}...", color = TextSecondary, fontSize = 13.sp) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(24.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = PivoViolet,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
                                 focusedTextColor = TextPrimary,
                                 unfocusedTextColor = TextPrimary
                             )
@@ -1503,23 +1564,22 @@ fun HomeFeedScreen(
                         Button(
                             onClick = {
                                 val cleanText = commentDraft.trim()
-                                val (targetDocId, targetCollection) = targetCommentEntry
-                                if (cleanText.isEmpty()) return@Button
+                                if (cleanText.isEmpty() || currentUid.isBlank()) return@Button
                                 val myUname = currentUser?.username?.ifBlank { "user" } ?: "user"
                                 comments.add(
                                     FeedCommentItem(
-                                        id = "c_${comments.size + 1}",
+                                        id = "c_${System.currentTimeMillis()}",
                                         authorUsername = myUname,
                                         text = cleanText,
-                                        timestampLabel = "Now"
+                                        timestampLabel = "now"
                                     )
                                 )
                                 commentDraft = ""
                                 scope.launch {
                                     try {
                                         firestore
-                                            .collection(targetCollection)
-                                            .document(targetDocId)
+                                            .collection(commentTarget.collectionName)
+                                            .document(commentTarget.docId)
                                             .update(
                                                 "comments",
                                                 FieldValue.arrayUnion(
@@ -1531,21 +1591,207 @@ fun HomeFeedScreen(
                                                     )
                                                 )
                                             ).await()
-                                    } catch (_: Exception) {
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, e.message ?: "Comment failed", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Text("Post", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // SHARE TO FOLLOWING BOTTOM SHEET
+        val shareTarget = activeShareEntry
+        if (shareTarget != null) {
+            ModalBottomSheet(
+                onDismissRequest = { activeShareEntry = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = CosmicSurface,
+                contentColor = TextPrimary
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Share to Following",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        TextButton(
+                            onClick = {
+                                copyPostLinkToClipboard(context, shareTarget.docId, shareTarget.authorUsername)
+                                activeShareEntry = null
+                            }
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color(0xFFD8B4FE), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Copy Link", color = Color(0xFFD8B4FE), fontSize = 13.sp)
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+                    if (followingUsersList.isEmpty()) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
+                                .height(130.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Post Comment",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                text = "You haven't followed anyone yet.",
+                                color = TextSecondary,
+                                fontSize = 13.sp
                             )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(followingUsersList, key = { it.uid }) { friend ->
+                                val isAlreadySent = sentToUids.contains(friend.uid)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(VoidBlack.copy(alpha = 0.55f))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(PivoViolet.copy(alpha = 0.3f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSupportedMediaUrl(friend.avatarUrl)) {
+                                                SubcomposeAsyncImage(
+                                                    model = friend.avatarUrl,
+                                                    contentDescription = friend.username,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = friend.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" },
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = friend.username.ifBlank { "pivo_user" },
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (friend.fullName.isNotBlank()) {
+                                                Text(
+                                                    text = friend.fullName,
+                                                    color = TextSecondary,
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (isAlreadySent || currentUid.isBlank()) return@Button
+                                            sentToUids = sentToUids + friend.uid
+                                            scope.launch {
+                                                try {
+                                                    val chatId = if (currentUid < friend.uid) {
+                                                        "${currentUid}_${friend.uid}"
+                                                    } else {
+                                                        "${friend.uid}_${currentUid}"
+                                                    }
+                                                    val now = System.currentTimeMillis()
+                                                    val shareLabel = if (shareTarget.isReelVideo) {
+                                                        "Shared a Reel by @${shareTarget.authorUsername}"
+                                                    } else {
+                                                        "Shared a Post by @${shareTarget.authorUsername}"
+                                                    }
+
+                                                    firestore.collection("pivo_chats").document(chatId)
+                                                        .set(
+                                                            mapOf(
+                                                                "chatId" to chatId,
+                                                                "participants" to listOf(currentUid, friend.uid),
+                                                                "lastMessage" to shareLabel,
+                                                                "lastMessageTime" to now,
+                                                                "updatedAt" to now
+                                                            ),
+                                                            SetOptions.merge()
+                                                        ).await()
+
+                                                    firestore.collection("pivo_chats").document(chatId)
+                                                        .collection("messages")
+                                                        .add(
+                                                            mapOf(
+                                                                "senderId" to currentUid,
+                                                                "receiverId" to friend.uid,
+                                                                "text" to "$shareLabel\n${shareTarget.mediaUrl}",
+                                                                "sharedPostId" to shareTarget.docId,
+                                                                "sharedCollection" to shareTarget.collectionName,
+                                                                "mediaUrl" to shareTarget.mediaUrl,
+                                                                "timestamp" to now,
+                                                                "isRead" to false
+                                                            )
+                                                        ).await()
+
+                                                    Toast.makeText(context, "Sent to @${friend.username}", Toast.LENGTH_SHORT).show()
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(context, e.message ?: "Send failed", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isAlreadySent) Color(0xFF272235) else PivoViolet
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isAlreadySent) "Sent" else "Send",
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1815,65 +2061,92 @@ private fun FeedInlineVideoPlayer(
     isMuted: Boolean
 ) {
     val context = LocalContext.current
+    var isFirstFrameReady by remember(videoUrl) { mutableStateOf(false) }
+    var videoRatio by remember(videoUrl) { mutableFloatStateOf(16f / 9f) }
 
-    if (shouldPlay) {
-        val exoPlayer = remember(videoUrl) {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(videoUrl))
-                repeatMode = Player.REPEAT_MODE_ONE
-                prepare()
-            }
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(videoRatio.coerceIn(0.55f, 2.0f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (shouldPlay) {
+            val exoPlayer = remember(videoUrl) {
+                ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(MediaItem.fromUri(videoUrl))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    addListener(object : Player.Listener {
+                        override fun onVideoSizeChanged(size: VideoSize) {
+                            if (size.width > 0 && size.height > 0) {
+                                val rawRatio = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
+                                if (rawRatio > 0f) {
+                                    videoRatio = rawRatio
+                                }
+                            }
+                        }
 
-        LaunchedEffect(shouldPlay, isMuted) {
-            exoPlayer.volume = if (isMuted) 0f else 1f
-            exoPlayer.playWhenReady = shouldPlay
-        }
-
-        DisposableEffect(exoPlayer) {
-            onDispose {
-                exoPlayer.release()
-            }
-        }
-
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
+                        override fun onRenderedFirstFrame() {
+                            isFirstFrameReady = true
+                        }
+                    })
+                    prepare()
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-    } else {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            }
+
+            LaunchedEffect(shouldPlay, isMuted) {
+                exoPlayer.volume = if (isMuted) 0f else 1f
+                exoPlayer.playWhenReady = shouldPlay
+            }
+
+            DisposableEffect(exoPlayer) {
+                onDispose {
+                    isFirstFrameReady = false
+                    exoPlayer.release()
+                }
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (!shouldPlay || !isFirstFrameReady) {
             if (isSupportedMediaUrl(thumbnailUrl)) {
                 SubcomposeAsyncImage(
                     model = thumbnailUrl,
                     contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
+            if (!shouldPlay) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     }
