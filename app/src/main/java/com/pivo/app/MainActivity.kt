@@ -1,6 +1,8 @@
 package com.pivo.app
 
+import android.content.Context
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
@@ -40,6 +43,7 @@ import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
+import com.pivo.app.ui.screens.ProfileNavGestureBox
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
 import com.pivo.app.ui.screens.SpinAndSettingsView
@@ -76,12 +80,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PivoRootApp(repository: PivoRepository) {
+    val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     var showAuth by remember { mutableStateOf(auth.currentUser == null) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var selectedReelTarget by remember { mutableStateOf<String?>(null) }
 
     // Track tab stack so back returns where user came from and settles on HOME
     val tabHistory = remember { mutableStateListOf<MainTab>() }
@@ -124,6 +130,30 @@ private fun PivoRootApp(repository: PivoRepository) {
         if (currentTab != MainTab.HOME) {
             currentTab = MainTab.HOME
         }
+    }
+
+    fun getSecondaryAccountUid(): String? {
+        val currentUid = auth.currentUser?.uid ?: currentUser?.uid.orEmpty()
+        return try {
+            val prefs = context.getSharedPreferences("pivo_accounts_cache", Context.MODE_PRIVATE)
+            val raw = prefs.getString("accounts_v1", "").orEmpty()
+            raw.lines().mapNotNull { line ->
+                val uidPart = line.substringBefore("|", "").trim()
+                if (uidPart.isNotBlank() && uidPart != currentUid) uidPart else null
+            }.firstOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun switchToSecondaryAccountIfLoggedIn() {
+        val nextUid = getSecondaryAccountUid()
+        if (nextUid.isNullOrBlank()) {
+            Toast.makeText(context, "No other logged-in account available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "Switching account...", Toast.LENGTH_SHORT).show()
+        showAuth = true
     }
 
     DisposableEffect(auth) {
@@ -258,10 +288,23 @@ private fun PivoRootApp(repository: PivoRepository) {
                         selected = selected,
                         onClick = { switchTab(tab) },
                         icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label
-                            )
+                            if (tab == MainTab.PROFILE) {
+                                ProfileNavGestureBox(
+                                    onSingleTap = { switchTab(MainTab.PROFILE) },
+                                    onDoubleTap = { switchToSecondaryAccountIfLoggedIn() },
+                                    onLongPress = { switchTab(MainTab.PROFILE) }
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label
+                                )
+                            }
                         },
                         label = {
                             Text(
@@ -327,7 +370,14 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.PROFILE -> ProfileScreen(
                     repository = repository,
-                    onOpenSettings = { showSpinAndSettings = true }
+                    onOpenSettings = { showSpinAndSettings = true },
+                    onOpenReel = { target ->
+                        selectedReelTarget = target
+                        switchTab(MainTab.REELS)
+                    },
+                    onAddAccount = { showAuth = true },
+                    onCreateAccount = { showAuth = true },
+                    onSwitchAccount = { _ -> showAuth = true }
                 )
             }
         }
