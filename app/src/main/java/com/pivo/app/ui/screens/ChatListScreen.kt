@@ -129,7 +129,6 @@ fun ChatListScreen(
         listOf("Primary", "General", "Requests", "Archive", "Inbox", "Spam")
     }
 
-    // Active Note Audio Player (plays ONLY when a note actually has a song URL)
     var playingNoteUserId by remember { mutableStateOf<String?>(null) }
     val mediaPlayer = remember { MediaPlayer() }
     DisposableEffect(Unit) {
@@ -142,14 +141,12 @@ fun ChatListScreen(
         }
     }
 
-    // Create / Update Your Note Dialog State
     var showNoteDialog by remember { mutableStateOf(false) }
     var myNoteDraft by remember { mutableStateOf("") }
     var mySongTitleDraft by remember { mutableStateOf("") }
     var mySongUrlDraft by remember { mutableStateOf("") }
 
-    // 1. Live Real Chats from Firestore ("pivo_chats")
-    var liveChatDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var liveChatDocs by remember { mutableStateOf(emptyList>()) }
     DisposableEffect(currentUid) {
         if (currentUid.isBlank()) return@DisposableEffect onDispose {}
         val sub = firestore.collection("pivo_chats")
@@ -158,15 +155,14 @@ fun ChatListScreen(
             .limit(60)
             .addSnapshotListener { snap, _ ->
                 val rows = snap?.documents?.mapNotNull { d ->
-                    d.data?.let { HashMap(it).apply { put("chatId", d.id) } }
+                    d.data?.let { HashMap<String, Any>(it).apply { put("chatId", d.id) } }
                 } ?: emptyList()
                 liveChatDocs = rows
             }
         onDispose { sub.remove() }
     }
 
-    // 2. Live Real Notes from Firestore ("pivo_notes") — active within 24 hours
-    var liveNoteDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var liveNoteDocs by remember { mutableStateOf(emptyList>()) }
     DisposableEffect(Unit) {
         val cutoff24h = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
         val sub = firestore.collection("pivo_notes")
@@ -175,7 +171,7 @@ fun ChatListScreen(
             .limit(50)
             .addSnapshotListener { snap, _ ->
                 val rows = snap?.documents?.mapNotNull { d ->
-                    d.data?.let { HashMap(it).apply { put("noteId", d.id) } }
+                    d.data?.let { HashMap<String, Any>(it).apply { put("noteId", d.id) } }
                 } ?: emptyList()
                 liveNoteDocs = rows
             }
@@ -184,7 +180,6 @@ fun ChatListScreen(
 
     val usersById = remember(allUsers) { allUsers.associateBy { it.uid } }
 
-    // Strict Mutual Follow Set: Users I follow AND who followed me back
     val mutualFollowSet = remember(currentUser, allUsers, currentUid) {
         val iFollow = currentUser?.followingList?.toSet() ?: emptySet()
         val myFollowers = currentUser?.followersList?.toSet() ?: emptySet()
@@ -198,7 +193,6 @@ fun ChatListScreen(
         }.toSet()
     }
 
-    // Notes Row: Your Note slot + ONLY Mutual Followers who have posted an active note
     val notesList = remember(liveNoteDocs, currentUser, currentUid, mutualFollowSet, usersById) {
         val list = ArrayList<RealChatNoteUi>()
 
@@ -222,7 +216,6 @@ fun ChatListScreen(
             )
         )
 
-        // Only Mutual Followers' active notes (NO non-mutuals, NO dummy notes)
         val seenUids = HashSet<String>()
         for (doc in liveNoteDocs) {
             val uid = (doc["userId"]?.toString() ?: doc["uid"]?.toString()).orEmpty()
@@ -233,7 +226,6 @@ fun ChatListScreen(
             val songTitle = doc["songTitle"]?.toString()?.trim().orEmpty()
             val songUrl = doc["songPreviewUrl"]?.toString()?.trim().orEmpty()
 
-            // Skip empty notes that have neither text nor a song
             if (noteText.isBlank() && songTitle.isBlank() && songUrl.isBlank()) continue
 
             seenUids.add(uid)
@@ -258,14 +250,10 @@ fun ChatListScreen(
         list
     }
 
-    // Strict Chat Threads List:
-    // ONLY users with an existing real chat OR mutual follow-back.
-    // Newly created accounts with no follow-back & no chat will NEVER appear here.
     val threadsList = remember(liveChatDocs, mutualFollowSet, usersById, currentUid) {
         val result = ArrayList<RealChatThreadUi>()
         val includedPeerUids = HashSet<String>()
 
-        // 1. Existing real chats from Firestore
         for (doc in liveChatDocs) {
             val participants = (doc["participants"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
             val peerUid = participants.firstOrNull { it != currentUid }.orEmpty()
@@ -276,7 +264,6 @@ fun ChatListScreen(
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
             val explicitBucket = doc["bucket"]?.toString().orEmpty()
 
-            // If someone who is NOT a mutual follower messaged first, route to "Requests"
             val resolvedBucket = when {
                 explicitBucket.isNotBlank() -> explicitBucket
                 !isMutual && lastSenderId.isNotBlank() && lastSenderId != currentUid -> "Requests"
@@ -310,7 +297,6 @@ fun ChatListScreen(
             )
         }
 
-        // 2. Mutual Followers (Follow-Back) who don't have a chat doc yet so you can message them
         for (mutualUid in mutualFollowSet) {
             if (includedPeerUids.contains(mutualUid)) continue
             val peer = usersById[mutualUid] ?: continue
@@ -382,7 +368,6 @@ fun ChatListScreen(
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header
             item(key = "chats_header", contentType = "header") {
                 Row(
                     modifier = Modifier
@@ -432,7 +417,6 @@ fun ChatListScreen(
                 }
             }
 
-            // Search Bar
             item(key = "search_bar", contentType = "search") {
                 OutlinedTextField(
                     value = searchQuery,
@@ -470,7 +454,6 @@ fun ChatListScreen(
                 )
             }
 
-            // Notes Row (Only Your Note + Mutual Followers' Active Notes)
             item(key = "notes_row", contentType = "notes") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -492,7 +475,6 @@ fun ChatListScreen(
                                     mySongUrlDraft = note.songPreviewUrl
                                     showNoteDialog = true
                                 } else if (hasSong) {
-                                    // Play/Stop song ONLY when mutual follower attached a song
                                     try {
                                         if (isCurrentlyPlaying) {
                                             if (mediaPlayer.isPlaying) mediaPlayer.stop()
@@ -528,7 +510,6 @@ fun ChatListScreen(
                 }
             }
 
-            // Filter Chips Row
             item(key = "filter_tabs", contentType = "tabs") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -577,7 +558,6 @@ fun ChatListScreen(
                 }
             }
 
-            // Chat Threads List (Zero dummy entries)
             if (filteredThreads.isEmpty()) {
                 item(key = "empty_chats", contentType = "empty") {
                     Box(
@@ -618,7 +598,6 @@ fun ChatListScreen(
             }
         }
 
-        // Dialog to post or clear your real note & optional song
         if (showNoteDialog) {
             AlertDialog(
                 onDismissRequest = { showNoteDialog = false },
