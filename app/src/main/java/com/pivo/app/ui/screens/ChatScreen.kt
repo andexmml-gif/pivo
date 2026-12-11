@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +80,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -104,6 +106,7 @@ import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.ArrayList
@@ -197,7 +200,19 @@ fun ChatScreen(
 
     // Voice Playback State
     var playingMsgId by remember { mutableStateOf<String?>(null) }
-    val voicePlayer = remember { MediaPlayer() }
+    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun stopCurrentVoicePlayback() {
+        try {
+            voicePlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        } catch (_: Exception) {
+        }
+        voicePlayer = null
+        playingMsgId = null
+    }
 
     // Voice Recording State
     var isRecordingVoice by remember { mutableStateOf(false) }
@@ -217,11 +232,7 @@ fun ChatScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            try {
-                if (voicePlayer.isPlaying) voicePlayer.stop()
-                voicePlayer.release()
-            } catch (_: Exception) {
-            }
+            stopCurrentVoicePlayback()
             try {
                 activeRecorder?.stop()
                 activeRecorder?.release()
@@ -306,7 +317,6 @@ fun ChatScreen(
         }
     }
 
-    // Compress & Send Photo (Gallery Uri or Camera Bitmap) directly via Firestore payload
     fun sendCompressedPhoto(sourceUri: Uri?, sourceBitmap: Bitmap?, displayFileName: String) {
         if (currentUid.isBlank() || chatId.isBlank()) return
         isUploadingMedia = true
@@ -337,8 +347,8 @@ fun ChatScreen(
         }
     }
 
-    // Start / Cancel / Send Voice Recording
     fun startVoiceRecording() {
+        stopCurrentVoicePlayback()
         try {
             val outDir = File(context.cacheDir, "pivo_voice")
             if (!outDir.exists()) outDir.mkdirs()
@@ -428,7 +438,7 @@ fun ChatScreen(
         if (granted) {
             startVoiceRecording()
         } else {
-            Toast.makeText(context, "Microphone permission required for voice message", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Microphone permission required", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -453,7 +463,7 @@ fun ChatScreen(
         }
     }
 
-    // Gallery Picker (Opens Photo Gallery only)
+    // Gallery Picker
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -463,13 +473,43 @@ fun ChatScreen(
         }
     }
 
-    // Camera Launcher (Opens Device Camera directly)
+    // Crash-Safe Camera Launcher + Runtime Permission Launcher
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
         if (bitmap != null) {
             val photoName = "CAM_${System.currentTimeMillis()}.JPG"
             sendCompressedPhoto(sourceUri = null, sourceBitmap = bitmap, displayFileName = photoName)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            try {
+                cameraLauncher.launch(null)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Camera unavailable", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Camera permission required", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchCameraSafely() {
+        val hasCameraPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCameraPerm) {
+            try {
+                cameraLauncher.launch(null)
+            } catch (_: Exception) {
+                Toast.makeText(context, "Camera unavailable on this device", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -696,32 +736,49 @@ fun ChatScreen(
                                             Toast.makeText(context, "Audio not available", Toast.LENGTH_SHORT).show()
                                             return@ChatBubbleRow
                                         }
-                                        try {
-                                            if (playingMsgId == msgId) {
-                                                if (voicePlayer.isPlaying) voicePlayer.stop()
-                                                playingMsgId = null
-                                            } else {
-                                                voicePlayer.reset()
-                                                voicePlayer.setAudioAttributes(
+                                        if (playingMsgId == msgId) {
+                                            stopCurrentVoicePlayback()
+                                            return@ChatBubbleRow
+                                        }
+                                        stopCurrentVoicePlayback()
+                                        scope.launch {
+                                            try {
+                                                val audioFile = withContext(Dispatchers.IO) {
+                                                    decodeAudioDataUriToFile(context, mediaUrl, msgId)
+                                                }
+                                                val mp = MediaPlayer()
+                                                mp.setAudioAttributes(
                                                     AudioAttributes.Builder()
-                                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                                         .setUsage(AudioAttributes.USAGE_MEDIA)
                                                         .build()
                                                 )
-                                                val playableSource = preparePlayableAudioPath(context, mediaUrl, msgId)
-                                                voicePlayer.setDataSource(playableSource)
-                                                voicePlayer.setOnPreparedListener { mp ->
-                                                    mp.start()
-                                                    playingMsgId = msgId
+                                                if (audioFile != null && audioFile.exists()) {
+                                                    FileInputStream(audioFile).use { fis ->
+                                                        mp.setDataSource(fis.fd)
+                                                    }
+                                                } else {
+                                                    mp.setDataSource(mediaUrl)
                                                 }
-                                                voicePlayer.setOnCompletionListener {
-                                                    playingMsgId = null
+                                                mp.setOnCompletionListener {
+                                                    stopCurrentVoicePlayback()
                                                 }
-                                                voicePlayer.prepareAsync()
+                                                mp.setOnErrorListener { _, _, _ ->
+                                                    stopCurrentVoicePlayback()
+                                                    true
+                                                }
+                                                mp.prepare()
+                                                mp.start()
+                                                voicePlayer = mp
+                                                playingMsgId = msgId
+                                            } catch (e: Exception) {
+                                                stopCurrentVoicePlayback()
+                                                Toast.makeText(
+                                                    context,
+                                                    "Could not play audio",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
-                                        } catch (_: Exception) {
-                                            playingMsgId = null
-                                            Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 )
@@ -752,14 +809,15 @@ fun ChatScreen(
                 onPlusClick = { galleryPicker.launch("image/*") },
                 onStickersClick = { showStickersDialog = true },
                 onGalleryClick = { galleryPicker.launch("image/*") },
-                onCameraClick = { cameraLauncher.launch(null) },
+                onCameraClick = { launchCameraSafely() },
                 onSendClick = { sendTextNow(messageInput) }
             )
         }
 
-        // Full-Screen Photo Viewer
+        // Full-Screen Photo Viewer (Decodes Base64 Bitmap directly)
         val previewPhoto = fullScreenPhotoUrl
         if (previewPhoto != null) {
+            val decodedPreviewBmp = remember(previewPhoto) { decodeBase64ToBitmap(previewPhoto) }
             Dialog(onDismissRequest = { fullScreenPhotoUrl = null }) {
                 Box(
                     modifier = Modifier
@@ -767,20 +825,34 @@ fun ChatScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF14101D))
                         .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-                        .padding(10.dp)
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(previewPhoto)
-                            .crossfade(false)
-                            .build(),
-                        contentDescription = "Full photo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(420.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                    )
+                    if (decodedPreviewBmp != null) {
+                        Image(
+                            bitmap = decodedPreviewBmp.asImageBitmap(),
+                            contentDescription = "Full photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                    } else {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(previewPhoto)
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = "Full photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -970,6 +1042,7 @@ private fun ChatTopCapsuleHeader(
 ) {
     val context = LocalContext.current
     val initial = peerName.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+    val avatarBmp = remember(avatarUrl) { decodeBase64ToBitmap(avatarUrl) }
 
     Row(
         modifier = Modifier
@@ -1029,7 +1102,14 @@ private fun ChatTopCapsuleHeader(
                         .background(Color(0xFF33284A)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (avatarUrl.startsWith("http") || avatarUrl.startsWith("data:image")) {
+                    if (avatarBmp != null) {
+                        Image(
+                            bitmap = avatarBmp.asImageBitmap(),
+                            contentDescription = peerName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (avatarUrl.startsWith("http")) {
                         SubcomposeAsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(avatarUrl)
@@ -1257,6 +1337,8 @@ private fun ChatBubbleRow(
             }
 
             "image" -> {
+                val decodedImageBitmap = remember(mediaUrl) { decodeBase64ToBitmap(mediaUrl) }
+
                 Column(
                     modifier = Modifier
                         .width(215.dp)
@@ -1292,7 +1374,14 @@ private fun ChatBubbleRow(
                             .background(Color(0xFF1A1524)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (mediaUrl.isNotBlank()) {
+                        if (decodedImageBitmap != null) {
+                            Image(
+                                bitmap = decodedImageBitmap.asImageBitmap(),
+                                contentDescription = fileName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (mediaUrl.startsWith("http")) {
                             SubcomposeAsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(mediaUrl)
@@ -1624,6 +1713,23 @@ private fun ChatBottomCapsuleInput(
     }
 }
 
+private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
+    if (dataUriOrBase64.isBlank()) return null
+    return try {
+        val pureBase64 = if (dataUriOrBase64.contains("base64,")) {
+            dataUriOrBase64.substringAfter("base64,")
+        } else if (!dataUriOrBase64.startsWith("http")) {
+            dataUriOrBase64
+        } else {
+            return null
+        }
+        val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun compressImageToJpegBytes(
     context: Context,
     uri: Uri?,
@@ -1664,17 +1770,21 @@ private fun compressImageToJpegBytes(
     }
 }
 
-private fun preparePlayableAudioPath(context: Context, mediaUrl: String, msgId: String): String {
-    if (!mediaUrl.startsWith("data:audio")) return mediaUrl
-    val base64Part = mediaUrl.substringAfter("base64,", "")
-    if (base64Part.isBlank()) return mediaUrl
-    val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
-    val playDir = File(context.cacheDir, "pivo_voice_play")
-    if (!playDir.exists()) playDir.mkdirs()
-    val safeName = msgId.replace(Regex("[^a-zA-Z0-9_]"), "_")
-    val tempAudio = File(playDir, "play_$safeName.m4a")
-    FileOutputStream(tempAudio).use { it.write(decodedBytes) }
-    return tempAudio.absolutePath
+private fun decodeAudioDataUriToFile(context: Context, mediaUrl: String, msgId: String): File? {
+    if (!mediaUrl.startsWith("data:audio")) return null
+    return try {
+        val base64Part = mediaUrl.substringAfter("base64,", "")
+        if (base64Part.isBlank()) return null
+        val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
+        val playDir = File(context.cacheDir, "pivo_voice_play")
+        if (!playDir.exists()) playDir.mkdirs()
+        val safeName = msgId.replace(Regex("[^a-zA-Z0-9_]"), "_")
+        val tempAudio = File(playDir, "play_$safeName.m4a")
+        FileOutputStream(tempAudio).use { it.write(decodedBytes) }
+        tempAudio
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun extractReactionsMap(msgMap: HashMap<String, Any>): Map<String, String> {
