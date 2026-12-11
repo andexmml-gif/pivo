@@ -1,12 +1,19 @@
 package com.pivo.app.ui.screens
 
-import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
-import android.widget.VideoView
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,12 +44,15 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,11 +74,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.model.PivoUser
+import com.pivo.app.data.remote.PivoMediaEngine
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.GoldCoin
@@ -79,11 +95,12 @@ import java.util.ArrayList
 import java.util.HashMap
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, UnstableApi::class)
 @Composable
 fun ReelsScreen(
     repository: PivoRepository,
@@ -106,6 +123,41 @@ fun ReelsScreen(
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentReelId by remember { mutableStateOf(null as String?) }
     var commentDraft by remember { mutableStateOf("") }
+    var showDoubleTapHeart by remember { mutableStateOf(false) }
+
+    // Shared Hardware-Accelerated ExoPlayer with Disk Cache
+    val exoPlayer = remember {
+        PivoMediaEngine.createFastExoPlayer(context).apply {
+            repeatMode = Player.REPEAT_MODE_ONE
+            playWhenReady = true
+        }
+    }
+
+    var isBuffering by remember { mutableStateOf(true) }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isMuted) {
+        exoPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(showDoubleTapHeart) {
+        if (showDoubleTapHeart) {
+            delay(650L)
+            showDoubleTapHeart = false
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -154,8 +206,44 @@ fun ReelsScreen(
         } else {
             val pagerState = rememberPagerState(pageCount = { reelsList.size })
 
+            // Play current reel & prefetch next 2 reels + thumbnails in background
+            LaunchedEffect(pagerState.currentPage, reelsList.size) {
+                val idx = pagerState.currentPage
+                if (idx in reelsList.indices) {
+                    val currentMap = reelsList[idx]
+                    val currentUrl = (currentMap["videoUrl"]?.toString()
+                        ?: currentMap["mediaUrl"]?.toString()
+                        .orEmpty()).trim()
+
+                    if (currentUrl.startsWith("http")) {
+                        isBuffering = true
+                        exoPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(currentUrl))
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    }
+
+                    for (ahead in 1..2) {
+                        val nextIdx = idx + ahead
+                        if (nextIdx in reelsList.indices) {
+                            val nextMap = reelsList[nextIdx]
+                            val nextUrl = (nextMap["videoUrl"]?.toString()
+                                ?: nextMap["mediaUrl"]?.toString()
+                                .orEmpty()).trim()
+                            if (nextUrl.startsWith("http")) {
+                                PivoMediaEngine.prefetchVideo(context, nextUrl)
+                            }
+                            val nextThumb = nextMap["thumbnailUrl"]?.toString().orEmpty()
+                            if (nextThumb.startsWith("http")) {
+                                PivoMediaEngine.prefetchImage(context, nextThumb)
+                            }
+                        }
+                    }
+                }
+            }
+
             VerticalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { pageIndex ->
                 val reelMap = reelsList[pageIndex]
@@ -182,15 +270,14 @@ fun ReelsScreen(
                     ?: reelMap["content"]?.toString()
                     ?: reelMap["text"]?.toString()
                     .orEmpty()
-                val videoUrl = (reelMap["videoUrl"]?.toString()
-                    ?: reelMap["mediaUrl"]?.toString()
-                    .orEmpty()).trim()
-                val thumbUrl = reelMap["thumbnailUrl"]?.toString().orEmpty()
+                val thumbUrl = PivoMediaEngine.optimizeUrl(
+                    reelMap["thumbnailUrl"]?.toString().orEmpty(),
+                    isVideo = false
+                )
 
                 val songTitle = reelMap["songTitle"]?.toString().orEmpty().ifBlank { "Original Sound" }
                 val songArtist = reelMap["songArtist"]?.toString().orEmpty().ifBlank { authorUsername }
 
-                // Movable On-Screen Text from Studio Editor
                 val overlayText = reelMap["overlayText"]?.toString().orEmpty()
                 val overlayOffsetX = (reelMap["overlayOffsetX"] as? Number)?.toFloat() ?: 0f
                 val overlayOffsetY = (reelMap["overlayOffsetY"] as? Number)?.toFloat() ?: 0f
@@ -209,48 +296,71 @@ fun ReelsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(VoidBlack)
-                        .clickable { isMuted = !isMuted }
-                ) {
-                    // 1. Full-Screen Video Player
-                    if (videoUrl.startsWith("http")) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    setVideoURI(Uri.parse(videoUrl))
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = true
-                                        val vol = if (isMuted) 0f else 1f
-                                        mp.setVolume(vol, vol)
-                                        if (isCurrentPage) start()
-                                    }
-                                    setOnErrorListener { _, _, _ -> true }
-                                }
-                            },
-                            update = { view ->
-                                if (isCurrentPage) {
-                                    if (!view.isPlaying) {
-                                        try {
-                                            view.start()
-                                        } catch (_: Exception) {
+                        .pointerInput(reelId, isLiked) {
+                            detectTapGestures(
+                                onTap = { isMuted = !isMuted },
+                                onDoubleTap = {
+                                    showDoubleTapHeart = true
+                                    if (reelId.isNotBlank() && currentUid.isNotBlank() && !isLiked) {
+                                        scope.launch {
+                                            try {
+                                                firestore.collection("pivo_reels")
+                                                    .document(reelId)
+                                                    .update(
+                                                        "likes", FieldValue.arrayUnion(currentUid),
+                                                        "likesCount", FieldValue.increment(1L)
+                                                    ).await()
+                                            } catch (_: Exception) {
+                                            }
                                         }
                                     }
-                                } else if (view.isPlaying) {
-                                    try {
-                                        view.pause()
-                                    } catch (_: Exception) {
-                                    }
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (thumbUrl.startsWith("http")) {
+                            )
+                        }
+                ) {
+                    // Instant Thumbnail Backdrop while first frame decodes
+                    if (thumbUrl.startsWith("http")) {
                         SubcomposeAsyncImage(
                             model = thumbUrl,
+                            imageLoader = PivoMediaEngine.getFastImageLoader(context),
                             contentDescription = caption,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
+                    }
+
+                    // Hardware-Accelerated ExoPlayer Surface
+                    if (isCurrentPage) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    useController = false
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    player = exoPlayer
+                                }
+                            },
+                            update = { pv ->
+                                if (pv.player !== exoPlayer) {
+                                    pv.player = exoPlayer
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color(0xFFEC4899),
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(34.dp)
+                            )
+                        }
+                    } else if (!thumbUrl.startsWith("http")) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -277,7 +387,7 @@ fun ReelsScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.25f),
+                                        Color.Black.copy(alpha = 0.22f),
                                         Color.Transparent,
                                         Color.Black.copy(alpha = 0.78f)
                                     )
@@ -285,7 +395,27 @@ fun ReelsScreen(
                             )
                     )
 
-                    // 2. Movable On-Screen Text Overlay
+                    // Double-Tap Heart Pop Animation
+                    AnimatedVisibility(
+                        visible = isCurrentPage && showDoubleTapHeart,
+                        enter = scaleIn(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessLow
+                            )
+                        ),
+                        exit = scaleOut() + fadeOut(),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = "Liked",
+                            tint = Color(0xFFEC4899),
+                            modifier = Modifier.size(92.dp)
+                        )
+                    }
+
+                    // Movable On-Screen Text Overlay
                     if (overlayText.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -311,7 +441,7 @@ fun ReelsScreen(
                         }
                     }
 
-                    // 3. Right Side Action Buttons (Like, Comment, Share, Mute, Coins)
+                    // Right Side Action Buttons
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -434,7 +564,7 @@ fun ReelsScreen(
                         }
                     }
 
-                    // 4. Bottom-Left Creator Info, Caption & Song
+                    // Bottom-Left Creator Info
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -452,7 +582,8 @@ fun ReelsScreen(
                             ) {
                                 if (authorAvatar.startsWith("http")) {
                                     SubcomposeAsyncImage(
-                                        model = authorAvatar,
+                                        model = PivoMediaEngine.optimizeUrl(authorAvatar),
+                                        imageLoader = PivoMediaEngine.getFastImageLoader(context),
                                         contentDescription = authorUsername,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -527,7 +658,7 @@ fun ReelsScreen(
                         }
                     }
 
-                    // 5. Inline Comment Drawer for Active Reel
+                    // Inline Comment Drawer
                     if (activeCommentReelId == reelId && reelId.isNotBlank()) {
                         Column(
                             modifier = Modifier
