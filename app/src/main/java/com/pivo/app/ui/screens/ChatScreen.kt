@@ -136,7 +136,7 @@ fun ChatScreen(
     peerUsername: String = "pivo_user",
     backgroundConfig: ChatBackgroundConfig = ChatBackgroundConfig(),
     onBackClick: () -> Unit = {},
-    onOpenPeerProfile: (peerUid: String) -> Unit = {}
+    onOpenPeerProfile: ((peerUid: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,6 +148,14 @@ fun ChatScreen(
         repository.getChatMessagesFlow(chatId).catch { emit(ArrayList()) }
     }
     val rawMessages: ArrayList<HashMap<String, Any>> by messagesFlow.collectAsState(initial = ArrayList())
+
+    // Filter out messages deleted for current user ("Delete for Me")
+    val visibleMessages = remember(rawMessages, currentUid) {
+        rawMessages.filter { msgMap ->
+            val deletedForList = msgMap["deletedFor"] as? List<*>
+            deletedForList == null || !deletedForList.contains(currentUid)
+        }
+    }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -166,12 +174,15 @@ fun ChatScreen(
     val displayPeerName = peerUser?.fullName?.ifBlank { peerUser.username }
         ?: peerUser?.username?.ifBlank { peerUsername }
         ?: peerUsername.ifBlank { "pivo_user" }
+    val displayPeerHandle = peerUser?.username?.ifBlank { peerUsername } ?: peerUsername
     val peerAvatarUrl = peerUser?.avatarUrl.orEmpty()
+    val peerBio = peerUser?.bio.orEmpty()
 
     var activeBgConfig by remember(backgroundConfig) { mutableStateOf(backgroundConfig) }
     var showBgCustomizerDialog by remember { mutableStateOf(false) }
     var showStickersDialog by remember { mutableStateOf(false) }
-    var reactingMessageId by remember { mutableStateOf<String?>(null) }
+    var showPeerProfileCard by remember { mutableStateOf(false) }
+    var actionMenuMessageId by remember { mutableStateOf<String?>(null) }
     var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
     var isUploadingMedia by remember { mutableStateOf(false) }
 
@@ -244,9 +255,9 @@ fun ChatScreen(
     var messageInput by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
-    LaunchedEffect(rawMessages.size) {
-        if (rawMessages.isNotEmpty()) {
-            listState.animateScrollToItem(rawMessages.size - 1)
+    LaunchedEffect(visibleMessages.size) {
+        if (visibleMessages.isNotEmpty()) {
+            listState.animateScrollToItem(visibleMessages.size - 1)
         }
     }
 
@@ -444,7 +455,7 @@ fun ChatScreen(
 
     fun toggleMessageReaction(messageDocId: String, currentReactions: Map<String, String>, emoji: String) {
         if (currentUid.isBlank() || chatId.isBlank() || messageDocId.isBlank()) return
-        reactingMessageId = null
+        actionMenuMessageId = null
         scope.launch {
             try {
                 val msgRef = firestore.collection("pivo_chats")
@@ -463,7 +474,43 @@ fun ChatScreen(
         }
     }
 
-    // Gallery Picker
+    // Delete message: forEveryone = true (my messages) OR false (Delete for Me)
+    fun deleteChatMessage(messageDocId: String, msgTimestamp: Long, forEveryone: Boolean) {
+        if (currentUid.isBlank() || chatId.isBlank()) return
+        actionMenuMessageId = null
+        if (playingMsgId == messageDocId) {
+            stopCurrentVoicePlayback()
+        }
+        scope.launch {
+            try {
+                val messagesCol = firestore.collection("pivo_chats")
+                    .document(chatId)
+                    .collection("messages")
+
+                var targetDocId = messageDocId
+                val directSnap = messagesCol.document(messageDocId).get().await()
+                if (!directSnap.exists() && msgTimestamp > 0L) {
+                    val querySnap = messagesCol.whereEqualTo("timestamp", msgTimestamp).get().await()
+                    targetDocId = querySnap.documents.firstOrNull()?.id.orEmpty()
+                }
+
+                if (targetDocId.isNotBlank()) {
+                    if (forEveryone) {
+                        messagesCol.document(targetDocId).delete().await()
+                        Toast.makeText(context, "Message deleted", Toast.LENGTH_SHORT).show()
+                    } else {
+                        messagesCol.document(targetDocId)
+                            .update("deletedFor", FieldValue.arrayUnion(currentUid))
+                            .await()
+                        Toast.makeText(context, "Deleted for you", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Could not delete message", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -473,7 +520,6 @@ fun ChatScreen(
         }
     }
 
-    // Crash-Safe Camera Launcher + Runtime Permission Launcher
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
@@ -489,7 +535,7 @@ fun ChatScreen(
         if (granted) {
             try {
                 cameraLauncher.launch(null)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 Toast.makeText(context, "Camera unavailable", Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -531,10 +577,10 @@ fun ChatScreen(
                 isActiveNow = true,
                 onBackClick = onBackClick,
                 onProfileClick = {
-                    if (resolvedPeerUid.isNotBlank()) {
+                    if (onOpenPeerProfile != null && resolvedPeerUid.isNotBlank()) {
                         onOpenPeerProfile(resolvedPeerUid)
                     } else {
-                        Toast.makeText(context, "Opening @$displayPeerName", Toast.LENGTH_SHORT).show()
+                        showPeerProfileCard = true
                     }
                 },
                 onInfoClick = { showBgCustomizerDialog = true }
@@ -571,7 +617,7 @@ fun ChatScreen(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
                     ) {
-                        if (reactingMessageId != null) reactingMessageId = null
+                        if (actionMenuMessageId != null) actionMenuMessageId = null
                     },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -628,7 +674,7 @@ fun ChatScreen(
                     }
                 }
 
-                if (rawMessages.isEmpty()) {
+                if (visibleMessages.isEmpty()) {
                     item(key = "empty_msg_state") {
                         Box(
                             modifier = Modifier
@@ -645,7 +691,7 @@ fun ChatScreen(
                     }
                 } else {
                     itemsIndexed(
-                        items = rawMessages,
+                        items = visibleMessages,
                         key = { index, msgMap ->
                             msgMap["messageId"]?.toString()
                                 ?: msgMap["id"]?.toString()
@@ -674,7 +720,7 @@ fun ChatScreen(
                         val reactionsMap = extractReactionsMap(msgMap)
 
                         val currentDayKey = getDayIdentifier(timestamp)
-                        val prevTimestamp = if (index > 0) extractMessageTimestamp(rawMessages[index - 1]) else 0L
+                        val prevTimestamp = if (index > 0) extractMessageTimestamp(visibleMessages[index - 1]) else 0L
                         val prevDayKey = getDayIdentifier(prevTimestamp)
                         val showDateHeader = timestamp > 0L && currentDayKey != prevDayKey
 
@@ -720,12 +766,18 @@ fun ChatScreen(
                                     timestamp = timestamp,
                                     isMine = isMine,
                                     reactions = reactionsMap,
-                                    showReactionPicker = reactingMessageId == msgId,
-                                    onOpenReactionPicker = {
-                                        reactingMessageId = if (reactingMessageId == msgId) null else msgId
+                                    showActionMenu = actionMenuMessageId == msgId,
+                                    onOpenActionMenu = {
+                                        actionMenuMessageId = if (actionMenuMessageId == msgId) null else msgId
                                     },
                                     onSelectReaction = { selectedEmoji ->
                                         toggleMessageReaction(msgId, reactionsMap, selectedEmoji)
+                                    },
+                                    onDeleteForEveryone = {
+                                        deleteChatMessage(msgId, timestamp, forEveryone = true)
+                                    },
+                                    onDeleteForMe = {
+                                        deleteChatMessage(msgId, timestamp, forEveryone = false)
                                     },
                                     onOpenImageFullScreen = { url ->
                                         fullScreenPhotoUrl = url
@@ -771,7 +823,7 @@ fun ChatScreen(
                                                 mp.start()
                                                 voicePlayer = mp
                                                 playingMsgId = msgId
-                                            } catch (e: Exception) {
+                                            } catch (_: Exception) {
                                                 stopCurrentVoicePlayback()
                                                 Toast.makeText(
                                                     context,
@@ -814,7 +866,136 @@ fun ChatScreen(
             )
         }
 
-        // Full-Screen Photo Viewer (Decodes Base64 Bitmap directly)
+        // Built-in Peer Profile Sheet / Dialog when tapping top header name or avatar
+        if (showPeerProfileCard) {
+            val profileBmp = remember(peerAvatarUrl) { decodeBase64ToBitmap(peerAvatarUrl) }
+            val initial = displayPeerName.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+
+            Dialog(onDismissRequest = { showPeerProfileCard = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF281F3B), Color(0xFF161122))
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { showPeerProfileCard = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close profile",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(88.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, Color(0xFFA855F7), CircleShape)
+                            .background(Color(0xFF33284A)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (profileBmp != null) {
+                            Image(
+                                bitmap = profileBmp.asImageBitmap(),
+                                contentDescription = displayPeerName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (peerAvatarUrl.startsWith("http")) {
+                            SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(peerAvatarUrl)
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = displayPeerName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = initial,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 32.sp
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = displayPeerName,
+                        color = TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (displayPeerHandle.isNotBlank()) {
+                        Text(
+                            text = "@${displayPeerHandle.removePrefix("@")}",
+                            color = Color(0xFFC084FC),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    if (peerBio.isNotBlank()) {
+                        Text(
+                            text = peerBio,
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF22C55E).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
+                        Text(
+                            text = "Active on PIVO",
+                            color = Color(0xFF86EFAC),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full-Screen Photo Viewer
         val previewPhoto = fullScreenPhotoUrl
         if (previewPhoto != null) {
             val decodedPreviewBmp = remember(previewPhoto) { decodeBase64ToBitmap(previewPhoto) }
@@ -1203,9 +1384,11 @@ private fun ChatBubbleRow(
     timestamp: Long,
     isMine: Boolean,
     reactions: Map<String, String>,
-    showReactionPicker: Boolean,
-    onOpenReactionPicker: () -> Unit,
+    showActionMenu: Boolean,
+    onOpenActionMenu: () -> Unit,
     onSelectReaction: (String) -> Unit,
+    onDeleteForEveryone: () -> Unit,
+    onDeleteForMe: () -> Unit,
     onOpenImageFullScreen: (String) -> Unit,
     isPlayingVoice: Boolean,
     onToggleVoice: () -> Unit
@@ -1219,27 +1402,89 @@ private fun ChatBubbleRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
     ) {
-        if (showReactionPicker) {
-            Row(
+        if (showActionMenu) {
+            Column(
                 modifier = Modifier
                     .padding(bottom = 6.dp)
-                    .shadow(8.dp, RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
+                    .shadow(10.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xFF2A213B))
-                    .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalAlignment = alignment,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                reactionChoices.forEach { emoji ->
-                    Text(
-                        text = emoji,
-                        fontSize = 20.sp,
+                // Reaction emojis
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    reactionChoices.forEach { emoji ->
+                        Text(
+                            text = emoji,
+                            fontSize = 20.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onSelectReaction(emoji) }
+                                .padding(2.dp)
+                        )
+                    }
+                }
+
+                // Delete options: My messages -> Delete + Delete for Me | Peer messages -> Delete for Me only
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isMine) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.20f))
+                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .clickable(onClick = onDeleteForEveryone)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete",
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Delete",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onSelectReaction(emoji) }
-                            .padding(2.dp)
-                    )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onDeleteForMe)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete for me",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Delete for Me",
+                            color = TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
@@ -1279,7 +1524,7 @@ private fun ChatBubbleRow(
                             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
                             .combinedClickable(
                                 onClick = onToggleVoice,
-                                onLongClick = onOpenReactionPicker
+                                onLongClick = onOpenActionMenu
                             )
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1361,7 +1606,7 @@ private fun ChatBubbleRow(
                                 if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl)
                             },
                             onDoubleClick = { onSelectReaction("❤️") },
-                            onLongClick = onOpenReactionPicker
+                            onLongClick = onOpenActionMenu
                         )
                         .padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1462,7 +1707,7 @@ private fun ChatBubbleRow(
                         .combinedClickable(
                             onClick = {},
                             onDoubleClick = { onSelectReaction("❤️") },
-                            onLongClick = onOpenReactionPicker
+                            onLongClick = onOpenActionMenu
                         )
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalAlignment = alignment
@@ -1506,7 +1751,7 @@ private fun ChatBubbleRow(
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF261E36))
                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenReactionPicker)
+                    .clickable(onClick = onOpenActionMenu)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
