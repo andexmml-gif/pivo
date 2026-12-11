@@ -146,7 +146,7 @@ fun ChatListScreen(
     var mySongTitleDraft by remember { mutableStateOf("") }
     var mySongUrlDraft by remember { mutableStateOf("") }
 
-    var liveChatDocs by remember { mutableStateOf(emptyList>()) }
+    var liveChatDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
     DisposableEffect(currentUid) {
         if (currentUid.isBlank()) return@DisposableEffect onDispose {}
         val sub = firestore.collection("pivo_chats")
@@ -154,15 +154,21 @@ fun ChatListScreen(
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .limit(60)
             .addSnapshotListener { snap, _ ->
-                val rows = snap?.documents?.mapNotNull { d ->
-                    d.data?.let { HashMap<String, Any>(it).apply { put("chatId", d.id) } }
-                } ?: emptyList()
+                val rows = ArrayList<HashMap<String, Any>>()
+                snap?.documents?.forEach { d ->
+                    val data = d.data
+                    if (data != null) {
+                        val copy = HashMap<String, Any>(data)
+                        copy["chatId"] = d.id
+                        rows.add(copy)
+                    }
+                }
                 liveChatDocs = rows
             }
         onDispose { sub.remove() }
     }
 
-    var liveNoteDocs by remember { mutableStateOf(emptyList>()) }
+    var liveNoteDocs by remember { mutableStateOf(ArrayList<HashMap<String, Any>>()) }
     DisposableEffect(Unit) {
         val cutoff24h = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
         val sub = firestore.collection("pivo_notes")
@@ -170,9 +176,15 @@ fun ChatListScreen(
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(50)
             .addSnapshotListener { snap, _ ->
-                val rows = snap?.documents?.mapNotNull { d ->
-                    d.data?.let { HashMap<String, Any>(it).apply { put("noteId", d.id) } }
-                } ?: emptyList()
+                val rows = ArrayList<HashMap<String, Any>>()
+                snap?.documents?.forEach { d ->
+                    val data = d.data
+                    if (data != null) {
+                        val copy = HashMap<String, Any>(data)
+                        copy["noteId"] = d.id
+                        rows.add(copy)
+                    }
+                }
                 liveNoteDocs = rows
             }
         onDispose { sub.remove() }
