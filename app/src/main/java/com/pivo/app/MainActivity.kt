@@ -32,10 +32,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.screens.AuthScreen
+import com.pivo.app.ui.screens.ChatListScreen
 import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
-import com.pivo.app.ui.screens.MessageScreen
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
 import com.pivo.app.ui.screens.ProfileScreen
@@ -243,12 +243,14 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenSpinAndSettings = { showSpinAndSettings = true }
                 )
 
-                MainTab.CHATS -> MessageScreen(
+                MainTab.CHATS -> ChatListScreen(
                     repository = repository,
-                    onOpenChat = { chatId: String ->
+                    onBack = { currentTab = MainTab.HOME },
+                    onOpenChatThread = { chatId: String, _: String, peerName: String ->
                         activeChatId = chatId
-                        activeChatPeer = "pivo_creator"
-                    }
+                        activeChatPeer = peerName
+                    },
+                    onOpenCoins = { showSpinAndSettings = true }
                 )
 
                 MainTab.PROFILE -> ProfileScreen(
