@@ -162,7 +162,9 @@ fun ProfileScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
 
     // Map<collectionName, List<ProfileMediaItem>>
-    var mediaByCollection by remember { mutableStateOf>>(emptyMap()) }
+    var mediaByCollection by remember {
+        mutableStateOf>>(emptyMap())
+    }
     var savedItems by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
     var permanentHighlights by remember { mutableStateOf<List<SavedHighlightItem>>(emptyList()) }
 
