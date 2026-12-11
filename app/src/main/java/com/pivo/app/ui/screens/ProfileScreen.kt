@@ -1261,7 +1261,7 @@ fun ProfileScreen(
                                                         Text(
                                                             text = "@${targetUser.username.ifBlank { targetUser.uid.take(8) }}",
                                                             color = if (hasBlueTick) TwitterBlueTick.copy(alpha = 0.9f) else TextSecondary,
-                                                            fontSize = 11sp,
+                                                            fontSize = 11.sp,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
