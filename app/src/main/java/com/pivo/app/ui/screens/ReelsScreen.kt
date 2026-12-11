@@ -104,6 +104,8 @@ import kotlinx.coroutines.tasks.await
 @Composable
 fun ReelsScreen(
     repository: PivoRepository,
+    initialReelTarget: String? = null,
+    onConsumeReelTarget: () -> Unit = {},
     onOpenSpinAndSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -205,6 +207,22 @@ fun ReelsScreen(
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { reelsList.size })
+
+            // Jump to specific reel when opened from Profile or another screen
+            LaunchedEffect(initialReelTarget, reelsList.size) {
+                val target = initialReelTarget?.trim().orEmpty()
+                if (target.isNotBlank() && reelsList.isNotEmpty()) {
+                    val matchedIndex = reelsList.indexOfFirst { reel ->
+                        val rId = (reel["reelId"]?.toString() ?: reel["id"]?.toString()).orEmpty().trim()
+                        val vUrl = (reel["videoUrl"]?.toString() ?: reel["mediaUrl"]?.toString()).orEmpty().trim()
+                        rId == target || vUrl == target
+                    }
+                    if (matchedIndex in reelsList.indices) {
+                        pagerState.scrollToPage(matchedIndex)
+                        onConsumeReelTarget()
+                    }
+                }
+            }
 
             // Play current reel & prefetch next 2 reels + thumbnails in background
             LaunchedEffect(pagerState.currentPage, reelsList.size) {
