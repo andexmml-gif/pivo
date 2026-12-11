@@ -1,6 +1,14 @@
 package com.pivo.app.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,21 +23,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -38,9 +56,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,11 +68,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -62,9 +91,28 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
+import java.io.ByteArrayOutputStream
 import java.util.ArrayList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+private data class ProfileMediaItem(
+    val id: String,
+    val collection: String, // "posts" or "reels"
+    val isReel: Boolean,
+    val titleOrCaption: String,
+    val mediaUrl: String,
+    val viewsCount: Long = 0L
+)
+
+private data class SavedHighlightItem(
+    val id: String,
+    val title: String,
+    val coverUrl: String
+)
 
 @Composable
 fun ProfileScreen(
@@ -73,9 +121,17 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val firestore = remember { FirebaseFirestore.getInstance() }
+    val currentUid = remember {
+        FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+    }
 
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val user: PivoUser? by userFlow.collectAsState(initial = null)
+    val resolvedUid = remember(currentUid, user) {
+        currentUid.ifBlank { user?.uid.orEmpty() }
+    }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -85,10 +141,22 @@ fun ProfileScreen(
     var bioInput by remember { mutableStateOf("") }
     var websiteInput by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
+    var isUpdatingDp by remember { mutableStateOf(false) }
 
-    // Followers / Following लिस्ट दिखाने के लिए स्टेट
+    // Tabs: 0 = Posts, 1 = Reels, 2 = Saved
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    // Live Posts, Reels, Saved & Permanent Highlights from Firestore
+    var userPosts by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
+    var userReels by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
+    var savedItems by remember { mutableStateOf<List<ProfileMediaItem>>(emptyList()) }
+    var permanentHighlights by remember { mutableStateOf<List<SavedHighlightItem>>(emptyList()) }
+
+    // Active modals
     var activeListTitle by remember { mutableStateOf<String?>(null) }
     var activeUidList by remember { mutableStateOf<List<String>>(emptyList()) }
+    var inspectedMedia by remember { mutableStateOf<ProfileMediaItem?>(null) }
+    var inspectedHighlight by remember { mutableStateOf<SavedHighlightItem?>(null) }
 
     LaunchedEffect(user) {
         if (!isEditing) {
@@ -98,21 +166,216 @@ fun ProfileScreen(
         }
     }
 
+    DisposableEffect(resolvedUid) {
+        if (resolvedUid.isBlank()) {
+            userPosts = emptyList()
+            userReels = emptyList()
+            savedItems = emptyList()
+            permanentHighlights = emptyList()
+            return@DisposableEffect onDispose {}
+        }
+
+        val postsSub = firestore.collection("posts")
+            .whereEqualTo("authorId", resolvedUid)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val list = snap.documents.map { doc ->
+                    val data = doc.data.orEmpty()
+                    ProfileMediaItem(
+                        id = doc.id,
+                        collection = "posts",
+                        isReel = false,
+                        titleOrCaption = firstNonBlank(
+                            data["caption"], data["text"], data["description"], data["title"]
+                        ),
+                        mediaUrl = firstNonBlank(
+                            data["mediaUrl"], data["imageUrl"], data["photoUrl"], data["url"]
+                        ),
+                        viewsCount = ((data["likesCount"] ?: data["likes"]) as? Number)?.toLong() ?: 0L
+                    )
+                }
+                userPosts = list
+            }
+
+        val reelsSub = firestore.collection("reels")
+            .whereEqualTo("authorId", resolvedUid)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val list = snap.documents.map { doc ->
+                    val data = doc.data.orEmpty()
+                    ProfileMediaItem(
+                        id = doc.id,
+                        collection = "reels",
+                        isReel = true,
+                        titleOrCaption = firstNonBlank(
+                            data["caption"], data["title"], data["description"], data["text"]
+                        ),
+                        mediaUrl = firstNonBlank(
+                            data["videoUrl"], data["mediaUrl"], data["thumbnailUrl"], data["thumbUrl"], data["url"]
+                        ),
+                        viewsCount = ((data["viewsCount"] ?: data["views"] ?: data["likesCount"]) as? Number)?.toLong() ?: 0L
+                    )
+                }
+                userReels = list
+            }
+
+        val savedSub = firestore.collection("users").document(resolvedUid)
+            .collection("saved")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val list = snap.documents.map { doc ->
+                    val data = doc.data.orEmpty()
+                    val isReelFlag = (data["isReel"] as? Boolean) == true ||
+                        data["type"]?.toString()?.equals("reel", ignoreCase = true) == true
+                    ProfileMediaItem(
+                        id = doc.id,
+                        collection = if (isReelFlag) "reels" else "posts",
+                        isReel = isReelFlag,
+                        titleOrCaption = firstNonBlank(data["caption"], data["title"], data["text"]),
+                        mediaUrl = firstNonBlank(
+                            data["mediaUrl"], data["imageUrl"], data["videoUrl"], data["thumbnailUrl"], data["url"]
+                        ),
+                        viewsCount = ((data["viewsCount"] ?: data["likesCount"]) as? Number)?.toLong() ?: 0L
+                    )
+                }
+                savedItems = list
+            }
+
+        // Permanent Highlights added from Story (never auto-expire; only removed when user deletes)
+        val highlightsSub = firestore.collection("users").document(resolvedUid)
+            .collection("highlights")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val list = snap.documents.map { doc ->
+                    val data = doc.data.orEmpty()
+                    SavedHighlightItem(
+                        id = doc.id,
+                        title = firstNonBlank(data["title"], data["name"]).ifBlank { "Highlight" },
+                        coverUrl = firstNonBlank(data["coverUrl"], data["mediaUrl"], data["imageUrl"])
+                    )
+                }
+                permanentHighlights = list
+            }
+
+        onDispose {
+            postsSub.remove()
+            reelsSub.remove()
+            savedSub.remove()
+            highlightsSub.remove()
+        }
+    }
+
+    // Update DP across user profile + existing posts/reels so it reflects across the app
+    fun syncDpAcrossApp(newAvatarValue: String) {
+        if (resolvedUid.isBlank()) return
+        isUpdatingDp = true
+        scope.launch {
+            try {
+                firestore.collection("users").document(resolvedUid)
+                    .set(mapOf("avatarUrl" to newAvatarValue), com.google.firebase.firestore.SetOptions.merge())
+                    .await()
+
+                val myPosts = firestore.collection("posts").whereEqualTo("authorId", resolvedUid).get().await()
+                for (doc in myPosts.documents) {
+                    doc.reference.update("authorAvatar", newAvatarValue)
+                }
+
+                val myReels = firestore.collection("reels").whereEqualTo("authorId", resolvedUid).get().await()
+                for (doc in myReels.documents) {
+                    doc.reference.update("authorAvatar", newAvatarValue)
+                }
+
+                Toast.makeText(context, "Profile photo updated across PIVO", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Failed to update DP", Toast.LENGTH_SHORT).show()
+            } finally {
+                isUpdatingDp = false
+            }
+        }
+    }
+
+    val dpPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isUpdatingDp = true
+            scope.launch {
+                val compressed = withContext(Dispatchers.IO) {
+                    compressAvatarToBase64(context, uri)
+                }
+                if (compressed != null) {
+                    syncDpAcrossApp(compressed)
+                } else {
+                    isUpdatingDp = false
+                    Toast.makeText(context, "Could not load selected image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun deleteMediaItem(item: ProfileMediaItem) {
+        inspectedMedia = null
+        scope.launch {
+            try {
+                if (item.collection == "posts" || item.collection == "reels") {
+                    firestore.collection(item.collection).document(item.id).delete().await()
+                }
+                if (resolvedUid.isNotBlank()) {
+                    firestore.collection("users").document(resolvedUid)
+                        .collection("saved").document(item.id).delete().await()
+                }
+                Toast.makeText(
+                    context,
+                    if (item.isReel) "Reel deleted" else "Post deleted",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Delete failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun deletePermanentHighlight(highlight: SavedHighlightItem) {
+        inspectedHighlight = null
+        if (resolvedUid.isBlank()) return
+        scope.launch {
+            try {
+                firestore.collection("users").document(resolvedUid)
+                    .collection("highlights").document(highlight.id).delete().await()
+                Toast.makeText(context, "Highlight removed", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Could not remove highlight", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val followersIds: List<String> = user?.followersList?.filter { it.isNotBlank() } ?: emptyList()
     val followingIds: List<String> = user?.followingList?.filter { it.isNotBlank() } ?: emptyList()
+    val combinedPostsAndReelsCount: Int = userPosts.size + userReels.size
     val bioText: String = user?.bio?.trim().orEmpty()
+    val avatarUrl: String = user?.avatarUrl.orEmpty()
+    val coinsCount: Long = user?.coins ?: 0L
+
+    val activeGridItems: List<ProfileMediaItem> = when (selectedTab) {
+        0 -> userPosts
+        1 -> userReels
+        else -> savedItems
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
+            .statusBarsPadding()
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            // Top Bar
+            item(key = "profile_top_bar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -120,7 +383,7 @@ fun ProfileScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = user?.username?.ifBlank { "राहुल" } ?: "राहुल",
+                            text = user?.username?.ifBlank { "rahul" } ?: "rahul",
                             color = TextPrimary,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -146,41 +409,93 @@ fun ProfileScreen(
                 }
             }
 
-            item {
+            // Main Profile Card (Combined Posts+Reels, Followers, Following)
+            item(key = "profile_summary_card") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF291F3D),
+                                    CosmicSurface
+                                )
+                            )
+                        )
+                        .border(1.dp, DividerSoft, RoundedCornerShape(20.dp))
                         .padding(16.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Tappable Avatar with Camera Badge to change DP
                         Box(
                             modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(PivoViolet.copy(alpha = 0.25f))
-                                .border(1.5.dp, PivoViolet, CircleShape),
-                            contentAlignment = Alignment.Center
+                                .size(70.dp)
+                                .clickable(enabled = !isUpdatingDp) {
+                                    dpPickerLauncher.launch("image/*")
+                                },
+                            contentAlignment = Alignment.BottomEnd
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = "Avatar",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(PivoViolet.copy(alpha = 0.25f))
+                                    .border(2.dp, PivoViolet, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isUpdatingDp) {
+                                    CircularProgressIndicator(
+                                        color = TextPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                } else {
+                                    ProfileAvatarContent(
+                                        imageUrl = avatarUrl,
+                                        fallbackLabel = user?.fullName?.ifBlank { user?.username } ?: "R",
+                                        iconSize = 34.dp
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(PivoViolet)
+                                    .border(1.5.dp, CosmicSurface, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CameraAlt,
+                                    contentDescription = "Change profile photo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
+                        // Combined Posts + Reels count right beside Followers & Following
                         Row(
                             modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
+                            StatBlock(
+                                label = "Posts",
+                                value = "$combinedPostsAndReelsCount",
+                                onClick = {
+                                    selectedTab = 0
+                                    scope.launch {
+                                        listState.animateScrollToItem(index = 4)
+                                    }
+                                }
+                            )
                             StatBlock(
                                 label = "Followers",
                                 value = "${followersIds.size}",
@@ -197,21 +512,16 @@ fun ProfileScreen(
                                     activeUidList = followingIds
                                 }
                             )
-                            StatBlock(
-                                label = "Coins",
-                                value = "${user?.coins ?: 0L}",
-                                onClick = onOpenSettings
-                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = user?.fullName?.ifBlank { "राहुल" } ?: "राहुल",
+                        text = user?.fullName?.ifBlank { "rahul" } ?: "rahul",
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.5.sp
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -240,7 +550,7 @@ fun ProfileScreen(
                         OutlinedButton(
                             onClick = { isEditing = !isEditing },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Edit,
@@ -257,20 +567,20 @@ fun ProfileScreen(
                         }
 
                         OutlinedButton(
-                            onClick = onOpenSettings,
+                            onClick = { dpPickerLauncher.launch("image/*") },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Coins",
-                                tint = GoldCoin,
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = "Change DP",
+                                tint = PivoViolet,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Spin & Coins",
-                                color = GoldCoin,
+                                text = "Change DP",
+                                color = TextPrimary,
                                 fontSize = 13.sp
                             )
                         }
@@ -278,8 +588,86 @@ fun ProfileScreen(
                 }
             }
 
+            // Compact & Attractive Coins Strip (Separate Section)
+            item(key = "compact_coins_strip") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF2D2214),
+                                    Color(0xFF221A33)
+                                )
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            GoldCoin.copy(alpha = 0.40f),
+                            RoundedCornerShape(16.dp)
+                        )
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(GoldCoin.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MonetizationOn,
+                                contentDescription = "Coins",
+                                tint = GoldCoin,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "$coinsCount Coins",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "PIVO Rewards",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(GoldCoin, Color(0xFFF59E0B))
+                                )
+                            )
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Spin & Win",
+                            color = VoidBlack,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            // Edit Profile Form when toggled
             if (isEditing) {
-                item {
+                item(key = "edit_profile_form") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -373,9 +761,140 @@ fun ProfileScreen(
                     }
                 }
             }
+
+            // Permanent Highlights Row — ONLY shown when user has added highlights from Story
+            if (permanentHighlights.isNotEmpty()) {
+                item(key = "permanent_highlights_row") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Highlights",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(permanentHighlights, key = { it.id }) { hl ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .clickable { inspectedHighlight = hl }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(CircleShape)
+                                            .background(CosmicSurface)
+                                            .border(1.5.dp, PivoViolet.copy(alpha = 0.7f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ProfileAvatarContent(
+                                            imageUrl = hl.coverUrl,
+                                            fallbackLabel = hl.title,
+                                            iconSize = 24.dp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = hl.title,
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Media Tab Switcher (Posts / Reels / Saved)
+            item(key = "media_tabs_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, DividerSoft, RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProfileTabPill(
+                        label = "Posts (${userPosts.size})",
+                        selected = selectedTab == 0,
+                        icon = Icons.Default.GridView,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedTab = 0 }
+                    )
+                    ProfileTabPill(
+                        label = "Reels (${userReels.size})",
+                        selected = selectedTab == 1,
+                        icon = Icons.Default.VideoLibrary,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedTab = 1 }
+                    )
+                    ProfileTabPill(
+                        label = "Saved (${savedItems.size})",
+                        selected = selectedTab == 2,
+                        icon = Icons.Default.Bookmark,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedTab = 2 }
+                    )
+                }
+            }
+
+            // 3-Column Clickable Posts & Reels Grid
+            if (activeGridItems.isEmpty()) {
+                item(key = "empty_media_grid") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CosmicSurface.copy(alpha = 0.65f))
+                            .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when (selectedTab) {
+                                1 -> "No reels posted yet."
+                                2 -> "No saved items yet."
+                                else -> "No posts yet."
+                            },
+                            color = TextSecondary,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+            } else {
+                val rows = activeGridItems.chunked(3)
+                items(
+                    items = rows,
+                    key = { rowItems -> rowItems.joinToString("_") { it.id } }
+                ) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { item ->
+                            MediaGridTile(
+                                item = item,
+                                modifier = Modifier.weight(1f),
+                                onClick = { inspectedMedia = item }
+                            )
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
         }
 
-        // दोस्तों की असली प्रोफ़ाइल लिस्ट दिखाने वाला Dialog
+        // Followers / Following List Dialog
         if (activeListTitle != null) {
             val matchedUsers = activeUidList.map { targetId ->
                 allUsers.find { it.uid == targetId } ?: PivoUser(
@@ -437,11 +956,10 @@ fun ProfileScreen(
                                             .background(PivoViolet.copy(alpha = 0.25f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = TextPrimary,
-                                            modifier = Modifier.size(20.dp)
+                                        ProfileAvatarContent(
+                                            imageUrl = friend.avatarUrl,
+                                            fallbackLabel = friend.fullName.ifBlank { friend.username },
+                                            iconSize = 20.dp
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(10.dp))
@@ -481,6 +999,353 @@ fun ProfileScreen(
                 }
             )
         }
+
+        // Full Post / Reel Detail Viewer Dialog when clicking any grid item
+        val currentMedia = inspectedMedia
+        if (currentMedia != null) {
+            Dialog(onDismissRequest = { inspectedMedia = null }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, PivoViolet.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (currentMedia.isReel) "Reel Preview" else "Post Preview",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        IconButton(
+                            onClick = { inspectedMedia = null },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(VoidBlack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val bmp = remember(currentMedia.mediaUrl) {
+                            decodeBase64Bitmap(currentMedia.mediaUrl)
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = currentMedia.titleOrCaption,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (currentMedia.mediaUrl.startsWith("http")) {
+                            SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(currentMedia.mediaUrl)
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = currentMedia.titleOrCaption,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (currentMedia.isReel) Icons.Default.PlayArrow else Icons.Default.GridView,
+                                contentDescription = null,
+                                tint = PivoViolet,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+
+                    if (currentMedia.titleOrCaption.isNotBlank()) {
+                        Text(
+                            text = currentMedia.titleOrCaption,
+                            color = TextPrimary,
+                            fontSize = 13.5.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (currentMedia.isReel) {
+                                "${currentMedia.viewsCount} views"
+                            } else {
+                                "${currentMedia.viewsCount} likes"
+                            },
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+
+                        TextButton(onClick = { deleteMediaItem(currentMedia) }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete",
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Delete",
+                                color = Color(0xFFF87171),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Permanent Highlight Viewer Dialog
+        val currentHighlight = inspectedHighlight
+        if (currentHighlight != null) {
+            Dialog(onDismissRequest = { inspectedHighlight = null }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, PivoViolet.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentHighlight.title,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        IconButton(
+                            onClick = { inspectedHighlight = null },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(250.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(VoidBlack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ProfileAvatarContent(
+                            imageUrl = currentHighlight.coverUrl,
+                            fallbackLabel = currentHighlight.title,
+                            iconSize = 42.dp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Permanent Highlight",
+                            color = Color(0xFFC084FC),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(onClick = { deletePermanentHighlight(currentHighlight) }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Remove Highlight",
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Remove",
+                                color = Color(0xFFF87171),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileTabPill(
+    label: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) PivoViolet.copy(alpha = 0.28f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) TextPrimary else TextSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            color = if (selected) TextPrimary else TextSecondary,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MediaGridTile(
+    item: ProfileMediaItem,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val decodedBmp = remember(item.mediaUrl) { decodeBase64Bitmap(item.mediaUrl) }
+
+    Box(
+        modifier = modifier
+            .height(124.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(CosmicSurface)
+            .border(1.dp, DividerSoft, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (decodedBmp != null) {
+            Image(
+                bitmap = decodedBmp.asImageBitmap(),
+                contentDescription = item.titleOrCaption,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (item.mediaUrl.startsWith("http")) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.mediaUrl)
+                    .crossfade(false)
+                    .build(),
+                contentDescription = item.titleOrCaption,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (item.isReel) Icons.Default.PlayArrow else Icons.Default.GridView,
+                    contentDescription = null,
+                    tint = PivoViolet,
+                    modifier = Modifier.size(22.dp)
+                )
+                if (item.titleOrCaption.isNotBlank()) {
+                    Text(
+                        text = item.titleOrCaption,
+                        color = TextSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (item.isReel) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Reel",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAvatarContent(
+    imageUrl: String,
+    fallbackLabel: String,
+    iconSize: androidx.compose.ui.unit.Dp
+) {
+    val context = LocalContext.current
+    val bmp = remember(imageUrl) { decodeBase64Bitmap(imageUrl) }
+
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = fallbackLabel,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else if (imageUrl.startsWith("http")) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(imageUrl)
+                .crossfade(false)
+                .build(),
+            contentDescription = fallbackLabel,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Default.Person,
+            contentDescription = fallbackLabel,
+            tint = TextPrimary,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 
@@ -508,5 +1373,62 @@ private fun StatBlock(
             color = TextSecondary,
             fontSize = 12.sp
         )
+    }
+}
+
+private fun firstNonBlank(vararg values: Any?): String {
+    for (v in values) {
+        val str = v?.toString()?.trim().orEmpty()
+        if (str.isNotBlank()) return str
+    }
+    return ""
+}
+
+private fun decodeBase64Bitmap(raw: String): Bitmap? {
+    if (raw.isBlank()) return null
+    return try {
+        val pureBase64 = if (raw.contains("base64,")) {
+            raw.substringAfter("base64,")
+        } else if (!raw.startsWith("http")) {
+            raw
+        } else {
+            return null
+        }
+        val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun compressAvatarToBase64(context: Context, uri: Uri): String? {
+    return try {
+        val rawBmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: return null
+
+        val maxDim = 420
+        val ratio = minOf(
+            maxDim.toFloat() / rawBmp.width.coerceAtLeast(1),
+            maxDim.toFloat() / rawBmp.height.coerceAtLeast(1),
+            1f
+        )
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(
+                rawBmp,
+                (rawBmp.width * ratio).toInt().coerceAtLeast(1),
+                (rawBmp.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            rawBmp
+        }
+
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        "data:image/jpeg;base64,$b64"
+    } catch (_: Exception) {
+        null
     }
 }
