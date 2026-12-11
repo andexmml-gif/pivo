@@ -2,6 +2,7 @@ package com.pivo.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,15 +83,48 @@ private fun PivoRootApp(repository: PivoRepository) {
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
+    // Track tab stack so back returns where user came from and settles on HOME
+    val tabHistory = remember { mutableStateListOf<MainTab>() }
+
     // Post & Reel Studio Editor State ("post" or "reel")
     var showStudioEditor by remember { mutableStateOf(false) }
     var studioInitialMode by remember { mutableStateOf("post") }
+    var studioOriginTab by remember { mutableStateOf(MainTab.HOME) }
 
     // Dedicated Customizable Story Page State
     var showStoryStudio by remember { mutableStateOf(false) }
+    var storyOriginTab by remember { mutableStateOf(MainTab.HOME) }
 
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
+
+    fun switchTab(target: MainTab) {
+        if (target == MainTab.CREATE) {
+            studioOriginTab = if (currentTab == MainTab.CREATE) MainTab.HOME else currentTab
+            studioInitialMode = "post"
+            showStudioEditor = true
+            return
+        }
+        if (target != currentTab) {
+            if (currentTab != MainTab.CREATE) {
+                tabHistory.add(currentTab)
+            }
+            currentTab = target
+        }
+    }
+
+    fun stepBackInTabs() {
+        while (tabHistory.isNotEmpty()) {
+            val prev = tabHistory.removeAt(tabHistory.lastIndex)
+            if (prev != currentTab && prev != MainTab.CREATE) {
+                currentTab = prev
+                return
+            }
+        }
+        if (currentTab != MainTab.HOME) {
+            currentTab = MainTab.HOME
+        }
+    }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -101,11 +136,46 @@ private fun PivoRootApp(repository: PivoRepository) {
         }
     }
 
+    // System Back Handling for overlays & nested screens (never closes app unintentionally)
+    BackHandler(enabled = !showAuth && showSpinAndSettings) {
+        showSpinAndSettings = false
+    }
+
+    BackHandler(enabled = !showAuth && !showSpinAndSettings && activeChatId != null) {
+        activeChatId = null
+    }
+
+    BackHandler(
+        enabled = !showAuth && !showSpinAndSettings && activeChatId == null && showStoryStudio
+    ) {
+        showStoryStudio = false
+        currentTab = storyOriginTab
+    }
+
+    BackHandler(
+        enabled = !showAuth && !showSpinAndSettings && activeChatId == null && !showStoryStudio && showStudioEditor
+    ) {
+        showStudioEditor = false
+        currentTab = studioOriginTab
+    }
+
+    BackHandler(
+        enabled = !showAuth &&
+            !showSpinAndSettings &&
+            activeChatId == null &&
+            !showStoryStudio &&
+            !showStudioEditor &&
+            (tabHistory.isNotEmpty() || currentTab != MainTab.HOME)
+    ) {
+        stepBackInTabs()
+    }
+
     if (showAuth) {
         AuthScreen(
             repository = repository,
             onAuthenticated = {
                 showAuth = false
+                tabHistory.clear()
                 currentTab = MainTab.HOME
             }
         )
@@ -119,6 +189,10 @@ private fun PivoRootApp(repository: PivoRepository) {
             onSignedOut = {
                 auth.signOut()
                 showSpinAndSettings = false
+                activeChatId = null
+                showStoryStudio = false
+                showStudioEditor = false
+                tabHistory.clear()
                 showAuth = true
             }
         )
@@ -140,9 +214,13 @@ private fun PivoRootApp(repository: PivoRepository) {
         PivoStoryStudioScreen(
             username = currentUser?.username.orEmpty(),
             avatarUrl = currentUser?.avatarUrl.orEmpty(),
-            onClose = { showStoryStudio = false },
+            onClose = {
+                showStoryStudio = false
+                currentTab = storyOriginTab
+            },
             onStoryPublished = {
                 showStoryStudio = false
+                tabHistory.clear()
                 currentTab = MainTab.HOME
             }
         )
@@ -156,12 +234,11 @@ private fun PivoRootApp(repository: PivoRepository) {
             avatarUrl = currentUser?.avatarUrl.orEmpty(),
             onClose = {
                 showStudioEditor = false
-                if (currentTab == MainTab.CREATE) {
-                    currentTab = MainTab.HOME
-                }
+                currentTab = studioOriginTab
             },
             onPublished = {
                 showStudioEditor = false
+                tabHistory.clear()
                 currentTab = if (studioInitialMode == "reel") MainTab.REELS else MainTab.HOME
             }
         )
@@ -179,14 +256,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                     val selected: Boolean = currentTab == tab
                     NavigationBarItem(
                         selected = selected,
-                        onClick = {
-                            if (tab == MainTab.CREATE) {
-                                studioInitialMode = "post"
-                                showStudioEditor = true
-                            } else {
-                                currentTab = tab
-                            }
-                        },
+                        onClick = { switchTab(tab) },
                         icon = {
                             Icon(
                                 imageVector = tab.icon,
@@ -217,23 +287,25 @@ private fun PivoRootApp(repository: PivoRepository) {
             when (currentTab) {
                 MainTab.HOME -> HomeFeedScreen(
                     repository = repository,
-                    onOpenReels = { currentTab = MainTab.REELS },
-                    onOpenMessages = { currentTab = MainTab.CHATS },
+                    onOpenReels = { switchTab(MainTab.REELS) },
+                    onOpenMessages = { switchTab(MainTab.CHATS) },
                     onOpenCreateStory = {
+                        storyOriginTab = MainTab.HOME
                         showStoryStudio = true
                     }
                 )
 
                 MainTab.EXPLORE -> ExploreSearchScreen(
                     repository = repository,
-                    onOpenUserProfile = { _ -> currentTab = MainTab.PROFILE }
+                    onOpenUserProfile = { _ -> switchTab(MainTab.PROFILE) }
                 )
 
                 MainTab.CREATE -> HomeFeedScreen(
                     repository = repository,
-                    onOpenReels = { currentTab = MainTab.REELS },
-                    onOpenMessages = { currentTab = MainTab.CHATS },
+                    onOpenReels = { switchTab(MainTab.REELS) },
+                    onOpenMessages = { switchTab(MainTab.CHATS) },
                     onOpenCreateStory = {
+                        storyOriginTab = MainTab.HOME
                         showStoryStudio = true
                     }
                 )
@@ -245,7 +317,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.CHATS -> ChatListScreen(
                     repository = repository,
-                    onBack = { currentTab = MainTab.HOME },
+                    onBack = { stepBackInTabs() },
                     onOpenChatThread = { chatId: String, _: String, peerName: String ->
                         activeChatId = chatId
                         activeChatPeer = peerName
