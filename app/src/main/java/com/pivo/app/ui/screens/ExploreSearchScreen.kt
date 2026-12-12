@@ -1,6 +1,13 @@
 package com.pivo.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +84,7 @@ import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.util.ArrayList
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -85,6 +94,82 @@ private val GlowPlumBg = Color(0xFF17052C)
 private val GlowCardBg = Color(0xFF1B092E)
 private val GlowViolet = Color(0xFFA855F7)
 private val GlowMagenta = Color(0xFFD946EF)
+
+private data class RotatingHeadlineStyle(
+    val text: String,
+    val fontFamily: FontFamily,
+    val fontStyle: FontStyle,
+    val fontWeight: FontWeight,
+    val letterSpacingSp: Float,
+    val color: Color
+)
+
+private val RotatingExploreHeadlines = listOf(
+    RotatingHeadlineStyle(
+        text = "Explore World",
+        fontFamily = FontFamily.SansSerif,
+        fontStyle = FontStyle.Normal,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacingSp = 0.5f,
+        color = Color.White
+    ),
+    RotatingHeadlineStyle(
+        text = "Explore New Gen World",
+        fontFamily = FontFamily.SansSerif,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Black,
+        letterSpacingSp = 1.1f,
+        color = GlowMagenta
+    ),
+    RotatingHeadlineStyle(
+        text = "Enter Cosmic Vibes",
+        fontFamily = FontFamily.Serif,
+        fontStyle = FontStyle.Normal,
+        fontWeight = FontWeight.Bold,
+        letterSpacingSp = 0.4f,
+        color = Color(0xFFE9D5FF)
+    ),
+    RotatingHeadlineStyle(
+        text = "Discover Trend Makers",
+        fontFamily = FontFamily.Monospace,
+        fontStyle = FontStyle.Normal,
+        fontWeight = FontWeight.Bold,
+        letterSpacingSp = 0.2f,
+        color = Color(0xFFF5D0FE)
+    ),
+    RotatingHeadlineStyle(
+        text = "Next-Gen Reels Hub",
+        fontFamily = FontFamily.SansSerif,
+        fontStyle = FontStyle.Normal,
+        fontWeight = FontWeight.Black,
+        letterSpacingSp = 1.4f,
+        color = Color(0xFFC084FC)
+    ),
+    RotatingHeadlineStyle(
+        text = "Pulse Of PIVO",
+        fontFamily = FontFamily.Serif,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacingSp = 0.8f,
+        color = Color(0xFFF472B6)
+    ),
+    RotatingHeadlineStyle(
+        text = "Unleash Viral Drops",
+        fontFamily = FontFamily.Monospace,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Bold,
+        letterSpacingSp = 0.3f,
+        color = Color(0xFFDDD6FE)
+    ),
+    RotatingHeadlineStyle(
+        text = "Creator Cosmos Live",
+        fontFamily = FontFamily.SansSerif,
+        fontStyle = FontStyle.Normal,
+        fontWeight = FontWeight.Bold,
+        letterSpacingSp = 0.9f,
+        color = Color(0xFFE879F9)
+    )
+)
 
 private data class UploadedVideoEntry(
     val id: String = "",
@@ -135,8 +220,18 @@ fun ExploreSearchScreen(
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
     val followingList: List<String> = currentUser?.followingList ?: emptyList()
 
+    var headlineIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2400L)
+            headlineIndex = (headlineIndex + 1) % RotatingExploreHeadlines.size
+        }
+    }
+    val activeHeadline = RotatingExploreHeadlines[headlineIndex]
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") } // "All", "Creators", "Videos", "Hashtags"
+    var activeVideoPreview by remember { mutableStateOf(null as UploadedVideoEntry?) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var uploadedVideos by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
 
@@ -176,7 +271,6 @@ fun ExploreSearchScreen(
                 )
             }.sortedByDescending { it.createdAt }
         } catch (_: Exception) {
-            // Keep existing list on transient error
         }
     }
 
@@ -184,7 +278,6 @@ fun ExploreSearchScreen(
         allUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
     }
 
-    // Har creator ka latest DP map (taaki search & videos mein DP har jagah dikhe)
     val dpByUid: Map<String, String> = remember(allUsers) {
         allUsers.associate { it.uid to it.avatarUrl }
     }
@@ -231,6 +324,10 @@ fun ExploreSearchScreen(
                 if (selectedFilterTab == "Hashtags") matchesHashtag else (matchesNameOrUser || matchesHashtag)
             }
         }
+    }
+
+    val videoRows: List<List<UploadedVideoEntry>> = remember(filteredVideos) {
+        filteredVideos.chunked(3)
     }
 
     val trendingHashtags: List<String> = remember(hydratedVideos) {
@@ -295,7 +392,6 @@ fun ExploreSearchScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // Cosmic Violet & Magenta ambient backdrop
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -312,7 +408,7 @@ fun ExploreSearchScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowMagenta.copy(alpha = 0.24f),
+                            GlowMagenta.copy(alpha = 0.25f),
                             GlowViolet.copy(alpha = 0.14f),
                             Color.Transparent
                         ),
@@ -327,35 +423,49 @@ fun ExploreSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
+            // Top Animated Multi-Style Headline (Shifted Up)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "Explore Creators",
-                            color = TextPrimary,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = activeHeadline,
+                            transitionSpec = {
+                                (fadeIn(tween(320)) + slideInVertically(tween(320)) { -it / 2 }) togetherWith
+                                    (fadeOut(tween(240)) + slideOutVertically(tween(240)) { it / 2 })
+                            },
+                            label = "explore_headline_anim"
+                        ) { itemStyle ->
+                            Text(
+                                text = itemStyle.text,
+                                color = itemStyle.color,
+                                fontFamily = itemStyle.fontFamily,
+                                fontStyle = itemStyle.fontStyle,
+                                fontWeight = itemStyle.fontWeight,
+                                letterSpacing = itemStyle.letterSpacingSp.sp,
+                                fontSize = 22.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
                             text = "${filteredCreators.size} creators • ${hydratedVideos.size} uploaded videos",
                             color = TextSecondary,
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp
+                            fontSize = 11.5.sp
                         )
                     }
 
                     IconButton(
                         onClick = { refreshTrigger += 1 },
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(GlowCardBg)
                             .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
@@ -364,12 +474,13 @@ fun ExploreSearchScreen(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh",
                             tint = GlowMagenta,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
 
+            // Search Bar (Accounts, Video Names, #Hashtags)
             item {
                 OutlinedTextField(
                     value = searchQuery,
@@ -501,7 +612,6 @@ fun ExploreSearchScreen(
                     items(filteredCreators, key = { item: PivoUser -> "u_${item.uid}" }) { creator: PivoUser ->
                         val creatorId: String = creator.uid
                         val isFollowed: Boolean = followingList.contains(creatorId)
-                        // Creator ne agar humein follow kiya hua hai tabhi "Follow Back" dikhega
                         val followsMe: Boolean = currentUid.isNotBlank() &&
                             creator.followingList.contains(currentUid)
                         val displayUsername = creator.username.ifBlank { creatorId.take(8) }
@@ -633,7 +743,7 @@ fun ExploreSearchScreen(
                 }
             }
 
-            // All Uploaded Videos + Video Name & Hashtag Search Results
+            // Profile-Style 3-Column Video Grid (All Uploaded Videos + Title/Hashtag Search)
             if (selectedFilterTab == "All" || selectedFilterTab == "Videos" || selectedFilterTab == "Hashtags") {
                 item {
                     Row(
@@ -665,6 +775,65 @@ fun ExploreSearchScreen(
                     }
                 }
 
+                // Selected video caption + creator quick strip (like profile view)
+                val preview = activeVideoPreview
+                if (preview != null) {
+                    item(key = "selected_video_bar") {
+                        val owner = creators.firstOrNull { it.uid == preview.ownerUid }
+                            ?: PivoUser(
+                                uid = preview.ownerUid,
+                                username = preview.username,
+                                fullName = preview.username,
+                                avatarUrl = preview.avatarUrl
+                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(GlowCardBg)
+                                .border(1.dp, GlowMagenta.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { openFullProfileWithRefresh(owner) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CreatorDpAvatar(
+                                    avatarUrl = preview.avatarUrl,
+                                    fallbackInitial = preview.username.take(1).uppercase(Locale.ROOT).ifBlank { "V" },
+                                    sizeDp = 30
+                                )
+                                Column {
+                                    Text(
+                                        text = "@${preview.username.removePrefix("@")}",
+                                        color = GlowMagenta,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = preview.titleOrCaption,
+                                        color = TextPrimary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { activeVideoPreview = null },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close info", tint = TextSecondary)
+                            }
+                        }
+                    }
+                }
+
                 if (filteredVideos.isEmpty()) {
                     item {
                         Box(
@@ -684,141 +853,109 @@ fun ExploreSearchScreen(
                         }
                     }
                 } else {
-                    items(filteredVideos, key = { vid -> "v_${vid.id}" }) { video ->
-                        val ownerUser = remember(video.ownerUid, creators) {
-                            creators.firstOrNull { it.uid == video.ownerUid }
-                                ?: PivoUser(
-                                    uid = video.ownerUid,
-                                    username = video.username,
-                                    fullName = video.username,
-                                    avatarUrl = video.avatarUrl
-                                )
-                        }
-                        val ownerInitial = video.username
-                            .take(1)
-                            .uppercase(Locale.ROOT)
-                            .ifBlank { "V" }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(GlowCardBg)
-                                .border(1.dp, GlowViolet.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                    items(videoRows, key = { row -> row.joinToString("_") { it.id } }) { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { openFullProfileWithRefresh(ownerUser) },
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CreatorDpAvatar(
-                                        avatarUrl = video.avatarUrl,
-                                        fallbackInitial = ownerInitial,
-                                        sizeDp = 34
-                                    )
-                                    Text(
-                                        text = "@${video.username.removePrefix("@")}",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-
-                                Text(
-                                    text = "${video.likesCount} likes",
-                                    color = TextSecondary,
-                                    fontSize = 11.5.sp
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 10f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(VoidBlack)
-                                    .clickable {
-                                        onOpenVideo(video.id, video.mediaUrl, video.titleOrCaption)
-                                    }
-                            ) {
-                                if (video.thumbnailUrl.isNotBlank()) {
-                                    SubcomposeAsyncImage(
-                                        model = video.thumbnailUrl,
-                                        contentDescription = video.titleOrCaption,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(Color.Transparent, VoidBlack.copy(alpha = 0.72f))
-                                            )
-                                        )
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(GlowMagenta.copy(alpha = 0.9f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = video.titleOrCaption,
-                                color = TextPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable {
-                                    onOpenVideo(video.id, video.mediaUrl, video.titleOrCaption)
-                                }
-                            )
-
-                            if (video.hashtags.isNotEmpty()) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(video.hashtags) { tag ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(GlowViolet.copy(alpha = 0.2f))
-                                                .border(1.dp, GlowMagenta.copy(alpha = 0.35f), CircleShape)
-                                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                                        ) {
-                                            Text(
-                                                text = tag,
-                                                color = GlowMagenta,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                            for (colIndex in 0 until 3) {
+                                val vid = rowItems.getOrNull(colIndex)
+                                if (vid != null) {
+                                    ProfileStyleVideoTile(
+                                        video = vid,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            activeVideoPreview = vid
+                                            onOpenVideo(vid.id, vid.mediaUrl, vid.titleOrCaption)
                                         }
-                                    }
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileStyleVideoTile(
+    video: UploadedVideoEntry,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(GlowCardBg)
+            .border(1.dp, GlowViolet.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+    ) {
+        if (video.thumbnailUrl.isNotBlank()) {
+            SubcomposeAsyncImage(
+                model = video.thumbnailUrl,
+                contentDescription = video.titleOrCaption,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            VoidBlack.copy(alpha = 0.65f)
+                        )
+                    )
+                )
+        )
+
+        // Top-right play badge (matching profile video tiles)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(VoidBlack.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Play",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+
+        // Bottom-left creator DP + handle
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            CreatorDpAvatar(
+                avatarUrl = video.avatarUrl,
+                fallbackInitial = video.username.take(1).uppercase(Locale.ROOT).ifBlank { "V" },
+                sizeDp = 18
+            )
+            Text(
+                text = video.username.removePrefix("@"),
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -835,7 +972,7 @@ private fun CreatorDpAvatar(
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(Brush.linearGradient(listOf(GlowMagenta, GlowViolet)))
-            .padding(2.dp),
+            .padding(if (sizeDp <= 22) 1.dp else 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
