@@ -36,13 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -61,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,9 +94,7 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import java.text.SimpleDateFormat
 import java.util.ArrayList
-import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -134,7 +128,7 @@ private val RotatingExploreHeadlines = listOf(
     RotatingHeadlineStyle("Creator Cosmos Live", "LIVE", FontFamily.SansSerif, FontStyle.Normal, FontWeight.Bold, 0.9f, Color(0xFFE879F9))
 )
 
-private data class UploadedVideoEntry(
+internal data class UploadedVideoEntry(
     val id: String = "",
     val ownerUid: String = "",
     val username: String = "",
@@ -147,7 +141,7 @@ private data class UploadedVideoEntry(
     val createdAt: Long = 0L
 )
 
-private fun normalizeImageModel(raw: String): Any? {
+internal fun normalizeExploreImageModel(raw: String): Any? {
     val clean = raw.trim()
     if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
     if (clean.startsWith("data:image", ignoreCase = true)) {
@@ -158,6 +152,17 @@ private fun normalizeImageModel(raw: String): Any? {
             } catch (_: Exception) {
                 clean
             }
+        }
+    }
+    if (!clean.startsWith("http", ignoreCase = true) &&
+        !clean.startsWith("content://", ignoreCase = true) &&
+        !clean.startsWith("file://", ignoreCase = true) &&
+        clean.length > 80
+    ) {
+        return try {
+            android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+        } catch (_: Exception) {
+            clean
         }
     }
     return clean
@@ -188,24 +193,6 @@ private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): Stri
     return fallback.trim()
 }
 
-private fun extractCreatedAtMonth(doc: DocumentSnapshot): String {
-    val rawLong = doc.getLong("createdAt")
-        ?: doc.getLong("joinedAt")
-        ?: doc.getLong("timestamp")
-        ?: 0L
-    if (rawLong > 0L) {
-        val millis = if (rawLong < 10_000_000_000L) rawLong * 1000L else rawLong
-        val fmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
-        return fmt.format(Date(millis))
-    }
-    val ts = doc.getTimestamp("createdAt") ?: doc.getTimestamp("joinedAt")
-    if (ts != null) {
-        val fmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
-        return fmt.format(ts.toDate())
-    }
-    return "PIVO Early Member"
-}
-
 private fun parseHashtags(text: String): List<String> {
     if (text.isBlank()) return emptyList()
     return Regex("#([A-Za-z0-9_]+)")
@@ -215,14 +202,99 @@ private fun parseHashtags(text: String): List<String> {
         .toList()
 }
 
-private fun makeThumbUrl(videoUrl: String, explicitThumb: String): String {
-    if (explicitThumb.isNotBlank()) return explicitThumb
-    if (videoUrl.contains("/video/upload/")) {
-        return videoUrl
+private fun makeExploreThumbUrl(videoUrl: String, explicitThumb: String): String {
+    val cleanThumb = explicitThumb.trim()
+    if (cleanThumb.isNotBlank() && !cleanThumb.equals("null", ignoreCase = true)) {
+        return cleanThumb
+    }
+    val cleanVid = videoUrl.trim()
+    if (cleanVid.contains("/video/upload/")) {
+        return cleanVid
             .replace("/video/upload/", "/video/upload/so_1/")
             .substringBeforeLast(".") + ".jpg"
     }
-    return videoUrl
+    return cleanVid
+}
+
+private fun parseReelDocs(
+    colName: String,
+    docs: List<DocumentSnapshot>,
+    dpByUid: Map<String, String>,
+    dpByUsername: Map<String, String>
+): List<UploadedVideoEntry> {
+    return docs.mapNotNull { doc ->
+        val data = doc.data ?: return@mapNotNull null
+        val rawMedia = (data["videoUrl"]?.toString()
+            ?: data["mediaUrl"]?.toString()
+            ?: data["url"]?.toString()
+            ?: "").trim()
+
+        val mediaTypeStr = data["mediaType"]?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val isReelFlag = (data["isReelVideo"] as? Boolean == true) ||
+            colName == "pivo_reels" ||
+            colName == "reels" ||
+            mediaTypeStr == "video" ||
+            mediaTypeStr == "reel" ||
+            rawMedia.contains("/video/upload/", ignoreCase = true) ||
+            rawMedia.endsWith(".mp4", ignoreCase = true) ||
+            rawMedia.endsWith(".mov", ignoreCase = true) ||
+            rawMedia.endsWith(".webm", ignoreCase = true)
+
+        if (!isReelFlag || rawMedia.isBlank() || rawMedia.equals("null", ignoreCase = true)) {
+            return@mapNotNull null
+        }
+
+        val caption = (data["caption"]?.toString()
+            ?: data["title"]?.toString()
+            ?: data["description"]?.toString()
+            ?: "").trim()
+
+        val extraTags = (data["hashtags"] as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.lowercase(Locale.ROOT) }
+            ?.map { if (it.startsWith("#")) it else "#$it" }
+            .orEmpty()
+
+        val likesList = data["likes"] as? List<*>
+        val likesNum = (data["likesCount"] as? Number)?.toInt() ?: likesList?.size ?: 0
+
+        val owner = (data["userId"]?.toString()
+            ?: data["uid"]?.toString()
+            ?: data["ownerId"]?.toString()
+            ?: "").trim()
+
+        val uname = (data["username"]?.toString()
+            ?: data["userHandle"]?.toString()
+            ?: "pivo_user").trim().removePrefix("@")
+
+        val explicitThumb = (data["thumbnailUrl"]?.toString()
+            ?: data["thumbUrl"]?.toString()
+            ?: data["coverUrl"]?.toString()
+            ?: data["imageUrl"]?.toString()
+            ?: "").trim()
+
+        val vidDp = extractDpFromDoc(doc).ifBlank {
+            dpByUid[owner].orEmpty().ifBlank {
+                dpByUsername[uname.lowercase(Locale.ROOT)].orEmpty()
+            }
+        }
+
+        val createdTs = (data["createdAt"] as? Number)?.toLong()
+            ?: (data["timestamp"] as? Number)?.toLong()
+            ?: 0L
+
+        UploadedVideoEntry(
+            id = (data["reelId"]?.toString() ?: data["postId"]?.toString() ?: data["id"]?.toString() ?: doc.id).ifBlank { doc.id },
+            ownerUid = owner,
+            username = uname.ifBlank { "pivo_user" },
+            avatarUrl = vidDp,
+            titleOrCaption = caption.ifBlank { "Uploaded Reel" },
+            mediaUrl = rawMedia,
+            thumbnailUrl = makeExploreThumbUrl(rawMedia, explicitThumb),
+            hashtags = (parseHashtags(caption) + extraTags).distinct(),
+            likesCount = likesNum,
+            createdAt = createdTs
+        )
+    }
 }
 
 @Composable
@@ -258,122 +330,83 @@ fun ExploreSearchScreen(
     var selectedFilterTab by remember { mutableStateOf("All") }
     var reelFeedList by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
     var reelStartIndex by remember { mutableStateOf(null as Int?) }
+
+    // Selected creator -> opens separate UserProfileScreen.kt
     var selectedCreator by remember { mutableStateOf(null as PivoUser?) }
-    var selectedCreatorJoinedMonth by remember { mutableStateOf("PIVO Early Member") }
-    var showAboutSection by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
-    var blockedUserIds by remember { mutableStateOf(setOf<String>()) }
-    var mutedUserIds by remember { mutableStateOf(setOf<String>()) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var firestoreUsers by remember { mutableStateOf(emptyList<PivoUser>()) }
-    var joinedMonthByUid by remember { mutableStateOf(emptyMap<String, String>()) }
     var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
     var dpByUsername by remember { mutableStateOf(emptyMap<String, String>()) }
-    var uploadedVideos by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
+    var reelsByCol by remember { mutableStateOf>>(emptyMap()) }
 
-    LaunchedEffect(refreshTrigger) {
-        try {
-            val usersSnap = firestore.collection("pivo_users").get().await()
-            val uidMap = mutableMapOf<String, String>()
-            val unameMap = mutableMapOf<String, String>()
-            val monthMap = mutableMapOf<String, String>()
-            val parsedUsers = mutableListOf<PivoUser>()
+    DisposableEffect(refreshTrigger, currentUid) {
+        val regs = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
 
-            for (doc in usersSnap.documents) {
-                val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
-                val docUid = obj.uid.ifBlank { doc.id }
-                val dp = extractDpFromDoc(doc, obj.avatarUrl)
-                monthMap[docUid] = extractCreatedAtMonth(doc)
+        regs += firestore.collection("pivo_users").limit(250)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val uidMap = mutableMapOf<String, String>()
+                val unameMap = mutableMapOf<String, String>()
+                val parsedUsers = mutableListOf<PivoUser>()
 
-                if (docUid == currentUid) {
-                    val bList = (doc.get("blockedUsers") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty().toSet()
-                    val mList = (doc.get("mutedUsers") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty().toSet()
-                    blockedUserIds = bList
-                    mutedUserIds = mList
-                }
+                for (doc in snap.documents) {
+                    val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
+                    val docUid = obj.uid.ifBlank { doc.id }
+                    val dp = extractDpFromDoc(doc, obj.avatarUrl)
 
-                val finalUser = obj.copy(
-                    uid = docUid,
-                    avatarUrl = dp
-                )
-                parsedUsers.add(finalUser)
-                if (docUid.isNotBlank() && dp.isNotBlank()) {
-                    uidMap[docUid] = dp
-                }
-                val uKey = finalUser.username.trim().lowercase(Locale.ROOT)
-                if (uKey.isNotBlank() && dp.isNotBlank()) {
-                    unameMap[uKey] = dp
-                }
-            }
-
-            firestoreUsers = parsedUsers
-            joinedMonthByUid = monthMap
-            dpByUid = uidMap
-            dpByUsername = unameMap
-        } catch (_: Exception) {
-        }
-
-        try {
-            val snap = firestore.collection("pivo_reels").get().await()
-            uploadedVideos = snap.documents.mapNotNull { doc ->
-                val mediaUrl = doc.getString("videoUrl")
-                    ?: doc.getString("mediaUrl")
-                    ?: return@mapNotNull null
-                val caption = doc.getString("caption")
-                    ?: doc.getString("title")
-                    ?: ""
-                val extraTags = (doc.get("hashtags") as? List<*>)
-                    ?.mapNotNull { it?.toString()?.trim()?.lowercase(Locale.ROOT) }
-                    ?.map { if (it.startsWith("#")) it else "#$it" }
-                    .orEmpty()
-
-                val likesList = doc.get("likes") as? List<*>
-                val likesNum = (doc.getLong("likesCount")?.toInt()) ?: likesList?.size ?: 0
-                val owner = doc.getString("userId")
-                    ?: doc.getString("uid")
-                    ?: doc.getString("ownerId").orEmpty()
-                val uname = doc.getString("username") ?: "pivo_user"
-                val vidDp = extractDpFromDoc(doc).ifBlank {
-                    dpByUid[owner].orEmpty().ifBlank {
-                        dpByUsername[uname.lowercase(Locale.ROOT)].orEmpty()
+                    val finalUser = obj.copy(
+                        uid = docUid,
+                        avatarUrl = dp
+                    )
+                    parsedUsers.add(finalUser)
+                    if (docUid.isNotBlank() && dp.isNotBlank()) {
+                        uidMap[docUid] = dp
+                    }
+                    val uKey = finalUser.username.trim().removePrefix("@").lowercase(Locale.ROOT)
+                    if (uKey.isNotBlank() && dp.isNotBlank()) {
+                        unameMap[uKey] = dp
                     }
                 }
 
-                UploadedVideoEntry(
-                    id = doc.getString("reelId") ?: doc.getString("id") ?: doc.id,
-                    ownerUid = owner,
-                    username = uname,
-                    avatarUrl = vidDp,
-                    titleOrCaption = caption.ifBlank { "Uploaded Video" },
-                    mediaUrl = mediaUrl,
-                    thumbnailUrl = makeThumbUrl(mediaUrl, doc.getString("thumbnailUrl").orEmpty()),
-                    hashtags = (parseHashtags(caption) + extraTags).distinct(),
-                    likesCount = likesNum,
-                    createdAt = doc.getLong("createdAt") ?: 0L
-                )
-            }.sortedByDescending { it.createdAt }
-        } catch (_: Exception) {
+                firestoreUsers = parsedUsers
+                dpByUid = uidMap
+                dpByUsername = unameMap
+            }
+
+        val reelCols = listOf("pivo_reels", "reels", "pivo_posts", "posts")
+        for (colName in reelCols) {
+            regs += firestore.collection(colName).limit(100)
+                .addSnapshotListener { snap, _ ->
+                    if (snap == null) return@addSnapshotListener
+                    val parsed = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
+                    reelsByCol = reelsByCol + (colName to parsed)
+                }
+        }
+
+        onDispose {
+            regs.forEach { it.remove() }
         }
     }
 
     val mergedAllUsers: List<PivoUser> = remember(allUsers, firestoreUsers, dpByUid, dpByUsername) {
         val byId = LinkedHashMap<String, PivoUser>()
         (allUsers + firestoreUsers).forEach { u ->
-            if (u.uid.isNotBlank()) {
-                val existing = byId[u.uid]
-                val resolvedDp = u.avatarUrl.ifBlank {
-                    existing?.avatarUrl.orEmpty()
-                }.ifBlank {
-                    dpByUid[u.uid].orEmpty()
-                }.ifBlank {
-                    dpByUsername[u.username.lowercase(Locale.ROOT)].orEmpty()
-                }
-                byId[u.uid] = (existing ?: u).copy(
-                    uid = u.uid,
-                    username = u.username.ifBlank { existing?.username.orEmpty() },
-                    fullName = u.fullName.ifBlank { existing?.fullName.orEmpty() },
-                    bio = u.bio.ifBlank { existing?.bio.orEmpty() },
+            val cleanUid = u.uid.trim()
+            if (cleanUid.isNotBlank()) {
+                val existing = byId[cleanUid]
+                val cleanUname = u.username.trim().removePrefix("@")
+                    .ifBlank { existing?.username.orEmpty().removePrefix("@") }
+                val resolvedDp = u.avatarUrl.trim()
+                    .ifBlank { existing?.avatarUrl.orEmpty().trim() }
+                    .ifBlank { dpByUid[cleanUid].orEmpty().trim() }
+                    .ifBlank { dpByUsername[cleanUname.lowercase(Locale.ROOT)].orEmpty().trim() }
+
+                byId[cleanUid] = (existing ?: u).copy(
+                    uid = cleanUid,
+                    username = cleanUname,
+                    fullName = u.fullName.trim().ifBlank { existing?.fullName.orEmpty() },
+                    bio = u.bio.trim().ifBlank { existing?.bio.orEmpty() },
                     avatarUrl = resolvedDp,
                     isVerified = u.isVerified || (existing?.isVerified == true),
                     followingList = if (u.followingList.isNotEmpty()) u.followingList else existing?.followingList.orEmpty(),
@@ -388,25 +421,35 @@ fun ExploreSearchScreen(
         mergedAllUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
     }
 
-    val hydratedVideos: List<UploadedVideoEntry> = remember(uploadedVideos, dpByUid, dpByUsername, mergedAllUsers) {
+    val hydratedVideos: List<UploadedVideoEntry> = remember(reelsByCol, dpByUid, dpByUsername, mergedAllUsers) {
         val userMap = mergedAllUsers.associateBy { it.uid }
-        uploadedVideos.map { video ->
-            val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
-                it.username.isNotBlank() && it.username.equals(video.username.removePrefix("@"), ignoreCase = true)
+        val deduped = LinkedHashMap<String, UploadedVideoEntry>()
+
+        reelsByCol.values.flatten()
+            .sortedByDescending { it.createdAt }
+            .forEach { video ->
+                val cleanHandle = video.username.removePrefix("@").trim()
+                val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
+                    it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
+                }
+                val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
+                val liveDp = video.avatarUrl.trim()
+                    .ifBlank { matchedUser?.avatarUrl.orEmpty().trim() }
+                    .ifBlank { dpByUid[resolvedOwnerUid].orEmpty().trim() }
+                    .ifBlank { dpByUsername[cleanHandle.lowercase(Locale.ROOT)].orEmpty().trim() }
+
+                val hydrated = video.copy(
+                    ownerUid = resolvedOwnerUid,
+                    username = cleanHandle.ifBlank { matchedUser?.username ?: "pivo_user" },
+                    avatarUrl = liveDp
+                )
+                val key = "${hydrated.mediaUrl.take(70)}_${hydrated.createdAt}"
+                if (!deduped.containsKey(key)) {
+                    deduped[key] = hydrated
+                }
             }
-            val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
-            val liveDp = video.avatarUrl.ifBlank {
-                matchedUser?.avatarUrl.orEmpty()
-            }.ifBlank {
-                dpByUid[resolvedOwnerUid].orEmpty()
-            }.ifBlank {
-                dpByUsername[video.username.removePrefix("@").lowercase(Locale.ROOT)].orEmpty()
-            }
-            video.copy(
-                ownerUid = resolvedOwnerUid,
-                avatarUrl = liveDp
-            )
-        }
+
+        deduped.values.toList()
     }
 
     val rawLower = searchQuery.trim().lowercase(Locale.ROOT)
@@ -467,36 +510,26 @@ fun ExploreSearchScreen(
         }
         if (resolvedTarget.uid.isBlank() || resolvedTarget.uid == currentUid) return
 
-        showAboutSection = false
-        showMoreMenu = false
-        selectedCreatorJoinedMonth = joinedMonthByUid[resolvedTarget.uid] ?: "PIVO Early Member"
         selectedCreator = resolvedTarget
+        onOpenUserProfile(resolvedTarget)
         onOpenUserProfileById(resolvedTarget.uid)
+    }
 
-        scope.launch {
-            try {
-                val freshSnap = firestore.collection("pivo_users").document(resolvedTarget.uid).get().await()
-                val freshObj = freshSnap.toObject(PivoUser::class.java)
-                val freshDp = extractDpFromDoc(freshSnap, freshObj?.avatarUrl ?: resolvedTarget.avatarUrl)
-                selectedCreatorJoinedMonth = extractCreatedAtMonth(freshSnap)
-                val freshFollowing = (freshSnap.get("followingList") as? List<*>)?.mapNotNull { it?.toString() }
-                    ?: freshObj?.followingList.orEmpty()
-                val freshFollowers = (freshSnap.get("followersList") as? List<*>)?.mapNotNull { it?.toString() }
-                    ?: freshObj?.followersList.orEmpty()
-
-                val freshUser = (freshObj ?: resolvedTarget).copy(
-                    uid = resolvedTarget.uid,
-                    username = freshObj?.username?.ifBlank { resolvedTarget.username } ?: resolvedTarget.username,
-                    fullName = freshObj?.fullName?.ifBlank { resolvedTarget.fullName } ?: resolvedTarget.fullName,
-                    bio = freshObj?.bio?.ifBlank { resolvedTarget.bio } ?: resolvedTarget.bio,
-                    avatarUrl = freshDp,
-                    followingList = freshFollowing,
-                    followersList = freshFollowers
-                )
-                selectedCreator = freshUser
-            } catch (_: Exception) {
+    fun openCreatorByHandleOrId(userId: String, username: String) {
+        val cleanHandle = username.removePrefix("@").trim()
+        val matched = mergedAllUsers.firstOrNull { it.uid == userId && userId.isNotBlank() }
+            ?: mergedAllUsers.firstOrNull {
+                cleanHandle.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
             }
-        }
+            ?: PivoUser(
+                uid = userId,
+                username = cleanHandle.ifBlank { userId.take(8) },
+                fullName = cleanHandle.ifBlank { userId.take(8) },
+                avatarUrl = dpByUid[userId].orEmpty().ifBlank {
+                    dpByUsername[cleanHandle.lowercase(Locale.ROOT)].orEmpty()
+                }
+            )
+        openCreatorProfile(matched)
     }
 
     fun openScrollableReelsFeed(videoList: List<UploadedVideoEntry>, clickedVideo: UploadedVideoEntry) {
@@ -510,15 +543,6 @@ fun ExploreSearchScreen(
     fun toggleFollow(targetUser: PivoUser, isFollowed: Boolean) {
         if (currentUid.isBlank() || targetUser.uid.isBlank()) return
         val displayUsername = targetUser.username.ifBlank { targetUser.uid.take(8) }
-
-        if (selectedCreator?.uid == targetUser.uid) {
-            val updatedFollowers = if (isFollowed) {
-                targetUser.followersList.filterNot { it == currentUid }
-            } else {
-                (targetUser.followersList + currentUid).distinct()
-            }
-            selectedCreator = targetUser.copy(followersList = updatedFollowers)
-        }
 
         scope.launch {
             try {
@@ -535,46 +559,6 @@ fun ExploreSearchScreen(
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Action failed", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    fun toggleBlockUser(targetUser: PivoUser) {
-        if (currentUid.isBlank()) return
-        val isBlocked = blockedUserIds.contains(targetUser.uid)
-        val uname = targetUser.username.ifBlank { targetUser.uid.take(8) }
-        blockedUserIds = if (isBlocked) blockedUserIds - targetUser.uid else blockedUserIds + targetUser.uid
-        scope.launch {
-            try {
-                val myRef = firestore.collection("pivo_users").document(currentUid)
-                if (isBlocked) {
-                    myRef.update("blockedUsers", FieldValue.arrayRemove(targetUser.uid)).await()
-                    Toast.makeText(context, "Unblocked @$uname", Toast.LENGTH_SHORT).show()
-                } else {
-                    myRef.update("blockedUsers", FieldValue.arrayUnion(targetUser.uid)).await()
-                    Toast.makeText(context, "Blocked @$uname", Toast.LENGTH_SHORT).show()
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    fun toggleMuteMessages(targetUser: PivoUser) {
-        if (currentUid.isBlank()) return
-        val isMuted = mutedUserIds.contains(targetUser.uid)
-        val uname = targetUser.username.ifBlank { targetUser.uid.take(8) }
-        mutedUserIds = if (isMuted) mutedUserIds - targetUser.uid else mutedUserIds + targetUser.uid
-        scope.launch {
-            try {
-                val myRef = firestore.collection("pivo_users").document(currentUid)
-                if (isMuted) {
-                    myRef.update("mutedUsers", FieldValue.arrayRemove(targetUser.uid)).await()
-                    Toast.makeText(context, "Unmuted messages from @$uname", Toast.LENGTH_SHORT).show()
-                } else {
-                    myRef.update("mutedUsers", FieldValue.arrayUnion(targetUser.uid)).await()
-                    Toast.makeText(context, "Muted messages from @$uname", Toast.LENGTH_SHORT).show()
-                }
-            } catch (_: Exception) {
             }
         }
     }
@@ -833,7 +817,7 @@ fun ExploreSearchScreen(
                             val isFollowed: Boolean = followingList.contains(creatorId)
                             val followsMe: Boolean = currentUid.isNotBlank() &&
                                 (creator.followingList.contains(currentUid) || creator.followersList.contains(currentUid))
-                            val displayUsername = creator.username.ifBlank { creatorId.take(8) }
+                            val displayUsername = creator.username.removePrefix("@").ifBlank { creatorId.take(8) }
                             val initialLetter: String = displayUsername
                                 .take(1)
                                 .uppercase(Locale.ROOT)
@@ -893,7 +877,8 @@ fun ExploreSearchScreen(
                                         color = GlowMagenta.copy(alpha = 0.9f),
                                         fontSize = 12.sp,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable { openCreatorProfile(creator) }
                                     )
                                     if (creator.bio.isNotBlank()) {
                                         Text(
@@ -1021,292 +1006,8 @@ fun ExploreSearchScreen(
                                         ProfileStyleVideoTile(
                                             video = vid,
                                             modifier = Modifier.weight(1f),
-                                            onClick = { openScrollableReelsFeed(filteredVideos, vid) }
-                                        )
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Creator Profile View (Bada DP + Clear Stats + 3-Dot Menu)
-        val targetProfileUser = selectedCreator
-        if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
-            val isFollowed = followingList.contains(targetProfileUser.uid)
-            val followsMe = currentUid.isNotBlank() &&
-                (targetProfileUser.followingList.contains(currentUid) || targetProfileUser.followersList.contains(currentUid))
-            val isBlocked = blockedUserIds.contains(targetProfileUser.uid)
-            val isMuted = mutedUserIds.contains(targetProfileUser.uid)
-            val cleanHandle = targetProfileUser.username.removePrefix("@").trim()
-            val userReels = remember(hydratedVideos, targetProfileUser.uid, cleanHandle) {
-                hydratedVideos.filter {
-                    it.ownerUid == targetProfileUser.uid ||
-                        (cleanHandle.isNotBlank() && it.username.removePrefix("@").equals(cleanHandle, ignoreCase = true))
-                }
-            }
-            val handleText = cleanHandle.ifBlank { targetProfileUser.uid.take(8) }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(GlowPlumBg, GlowVoidBg, VoidBlack)))
-                    .navigationBarsPadding()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                showMoreMenu = false
-                                selectedCreator = null
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(GlowCardBg)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = TextPrimary
-                            )
-                        }
-                        Text(
-                            text = "@$handleText",
-                            color = TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { showMoreMenu = true },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(GlowCardBg)
-                                .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More options",
-                                tint = TextPrimary
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                            containerColor = GlowCardBg
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("About Account", color = TextPrimary, fontSize = 13.sp) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Info, contentDescription = null, tint = GlowMagenta, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showAboutSection = !showAboutSection
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isMuted) "Unmute Messages" else "Mute Messages",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                                        contentDescription = null,
-                                        tint = GlowMagenta,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    toggleMuteMessages(targetProfileUser)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isBlocked) "Unblock" else "Block",
-                                        color = Color(0xFFF87171),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Block, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    toggleBlockUser(targetProfileUser)
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(GlowCardBg)
-                        .border(1.dp, GlowViolet.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    CreatorDpAvatar(
-                        avatarUrl = targetProfileUser.avatarUrl,
-                        fallbackInitial = handleText.take(1).uppercase(Locale.ROOT).ifBlank { "U" },
-                        sizeDp = 72
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = targetProfileUser.fullName.ifBlank { handleText },
-                                color = TextPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (targetProfileUser.isVerified) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Verified",
-                                    tint = GlowMagenta,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Column {
-                                Text("${userReels.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Text("Reels", color = TextSecondary, fontSize = 12.sp)
-                            }
-                            Column {
-                                Text("${targetProfileUser.followersList.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Text("Followers", color = TextSecondary, fontSize = 12.sp)
-                            }
-                            Column {
-                                Text("${targetProfileUser.followingList.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Text("Following", color = TextSecondary, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-
-                if (showAboutSection) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(GlowCardBg)
-                            .border(1.dp, GlowMagenta.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = GlowMagenta, modifier = Modifier.size(15.dp))
-                            Text("Account Created: $selectedCreatorJoinedMonth", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text("Username: @$handleText", color = TextSecondary, fontSize = 12.5.sp)
-                        Text(
-                            text = "Status: ${if (isBlocked) "Blocked" else "Active"}${if (isMuted) " • Messages Muted" else ""}",
-                            color = TextSecondary,
-                            fontSize = 12.5.sp
-                        )
-                    }
-                }
-
-                if (targetProfileUser.bio.isNotBlank()) {
-                    Text(text = targetProfileUser.bio, color = TextSecondary, fontSize = 13.sp)
-                }
-
-                val profileFollowLabel = when {
-                    isFollowed -> "Following"
-                    followsMe -> "Follow Back"
-                    else -> "Follow"
-                }
-                val profileFollowColor = when {
-                    isFollowed -> CosmicSurface
-                    followsMe -> GlowMagenta
-                    else -> PivoViolet
-                }
-
-                Button(
-                    onClick = { toggleFollow(targetProfileUser, isFollowed) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = profileFollowColor)
-                ) {
-                    Text(
-                        text = profileFollowLabel,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Text(
-                    text = "Uploaded Videos (${userReels.size})",
-                    color = TextPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                if (userReels.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(GlowCardBg)
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("No videos uploaded yet.", color = TextSecondary, fontSize = 13.sp)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(userReels.chunked(3)) { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                for (i in 0 until 3) {
-                                    val v = row.getOrNull(i)
-                                    if (v != null) {
-                                        ProfileStyleVideoTile(
-                                            video = v,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { openScrollableReelsFeed(userReels, v) }
+                                            onClick = { openScrollableReelsFeed(filteredVideos, vid) },
+                                            onUsernameClick = { openCreatorByHandleOrId(vid.ownerUid, vid.username) }
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f))
@@ -1422,7 +1123,12 @@ fun ExploreSearchScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.clickable {
+                                    val itemToOpen = reelItem
+                                    reelStartIndex = null
+                                    openCreatorByHandleOrId(itemToOpen.ownerUid, itemToOpen.username)
+                                }
                             ) {
                                 CreatorDpAvatar(
                                     avatarUrl = reelItem.avatarUrl,
@@ -1487,6 +1193,30 @@ fun ExploreSearchScreen(
                 }
             }
         }
+
+        // Separate UserProfileScreen.kt rendered when a creator or username is tapped
+        val activeCreator = selectedCreator
+        if (activeCreator != null && activeCreator.uid != currentUid) {
+            UserProfileScreen(
+                repository = repository,
+                targetUser = activeCreator,
+                userReels = hydratedVideos.filter { video ->
+                    video.ownerUid == activeCreator.uid ||
+                        (activeCreator.username.isNotBlank() &&
+                            video.username.equals(activeCreator.username.removePrefix("@"), ignoreCase = true))
+                },
+                onBack = { selectedCreator = null },
+                onOpenReel = { clickedReel ->
+                    val creatorReels = hydratedVideos.filter { video ->
+                        video.ownerUid == activeCreator.uid ||
+                            (activeCreator.username.isNotBlank() &&
+                                video.username.equals(activeCreator.username.removePrefix("@"), ignoreCase = true))
+                    }
+                    selectedCreator = null
+                    openScrollableReelsFeed(creatorReels.ifEmpty { filteredVideos }, clickedReel)
+                }
+            )
+        }
     }
 }
 
@@ -1494,8 +1224,11 @@ fun ExploreSearchScreen(
 private fun ProfileStyleVideoTile(
     video: UploadedVideoEntry,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onUsernameClick: () -> Unit
 ) {
+    val thumbModel = remember(video.thumbnailUrl) { normalizeExploreImageModel(video.thumbnailUrl) }
+
     Box(
         modifier = modifier
             .aspectRatio(1f)
@@ -1504,9 +1237,9 @@ private fun ProfileStyleVideoTile(
             .border(1.dp, GlowViolet.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
             .clickable { onClick() }
     ) {
-        if (video.thumbnailUrl.isNotBlank()) {
+        if (thumbModel != null) {
             SubcomposeAsyncImage(
-                model = video.thumbnailUrl,
+                model = thumbModel,
                 contentDescription = video.titleOrCaption,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1543,7 +1276,10 @@ private fun ProfileStyleVideoTile(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(6.dp),
+                .clip(RoundedCornerShape(8.dp))
+                .background(VoidBlack.copy(alpha = 0.45f))
+                .clickable { onUsernameClick() }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1553,7 +1289,7 @@ private fun ProfileStyleVideoTile(
                 sizeDp = 18
             )
             Text(
-                text = video.username.removePrefix("@"),
+                text = "@${video.username.removePrefix("@")}",
                 color = Color.White,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1565,14 +1301,14 @@ private fun ProfileStyleVideoTile(
 }
 
 @Composable
-private fun CreatorDpAvatar(
+internal fun CreatorDpAvatar(
     avatarUrl: String,
     fallbackInitial: String,
     sizeDp: Int,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val imageModel = remember(avatarUrl) { normalizeImageModel(avatarUrl) }
+    val imageModel = remember(avatarUrl) { normalizeExploreImageModel(avatarUrl) }
     var imageFailed by remember(avatarUrl) { mutableStateOf(false) }
 
     Box(
