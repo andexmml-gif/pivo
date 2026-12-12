@@ -3,7 +3,11 @@ package com.pivo.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,25 +24,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -50,30 +62,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pivo.app.core.Constants
 import com.pivo.app.data.repository.PivoRepository
-import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.DividerSoft
-import com.pivo.app.ui.theme.ElectricBlue
-import com.pivo.app.ui.theme.GoldCoin
-import com.pivo.app.ui.theme.PivoViolet
-import com.pivo.app.ui.theme.TextPrimary
-import com.pivo.app.ui.theme.TextSecondary
-import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+
+private const val SUPPORT_EMAIL = "pivo.apps.suppport@gmail.com"
+private const val SUPPORT_HELPLINE = "7464963392"
+
+private val VoidBg = Color(0xFF0B0314)
+private val DeepPlumBg = Color(0xFF160529)
+private val CardSurface = Color(0xFF1B092E)
+private val CardSurfaceElevated = Color(0xFF240B3D)
+private val NeonViolet = Color(0xFFA855F7)
+private val MagentaGlow = Color(0xFFD946EF)
+private val CoinGold = Color(0xFFFACC15)
+private val ElectricCyan = Color(0xFF38BDF8)
+private val PrimaryInk = Color(0xFFF8FAFC)
+private val SecondaryInk = Color(0xFFC4B5FD)
+private val MutedInk = Color(0xFF94A3B8)
+
+private enum class SettingsSubPage {
+    MAIN,
+    PRIVACY_SECURITY,
+    NOTIFICATIONS,
+    DARK_MODE,
+    HELP_CONTACT,
+    RELEASE_STATUS,
+    ADMIN_CONTROLS
+}
 
 @Composable
 fun SpinAndSettingsView(
     repository: PivoRepository,
     onBackClick: () -> Unit,
-    onSignedOut: () -> Unit
+    onSignedOut: () -> Unit,
+    isAppDarkMode: Boolean = true,
+    onAppDarkModeChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -81,13 +115,11 @@ fun SpinAndSettingsView(
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser by userFlow.collectAsState(initial = null)
 
-    var isSpinning by remember { mutableStateOf(false) }
+    var activePage by remember { mutableStateOf(SettingsSubPage.MAIN) }
+    var darkModeEnabled by remember(isAppDarkMode) { mutableStateOf(isAppDarkMode) }
     var notificationsEnabled by remember { mutableStateOf(true) }
     var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
-
-    var redeemCoinsInput by remember { mutableStateOf("100") }
-    var redeemTargetInput by remember { mutableStateOf("") }
-    var isRedeeming by remember { mutableStateOf(false) }
+    var isCheckingRelease by remember { mutableStateOf(false) }
 
     var adminHandleInput by remember { mutableStateOf("") }
     var adminTargetUidInput by remember { mutableStateOf("") }
@@ -95,483 +127,775 @@ fun SpinAndSettingsView(
 
     val isAdmin = remember(currentUser) {
         currentUser?.isAdmin == true ||
-            currentUser?.username.equals("rahul", ignoreCase = true)
+            currentUser?.username.equals("rahul", ignoreCase = true) ||
+            currentUser?.username.equals("pivo", ignoreCase = true)
+    }
+
+    val displayName = currentUser?.fullName?.takeIf { it.isNotBlank() } ?: "PIVO User"
+    val handleText = currentUser?.username?.takeIf { it.isNotBlank() }
+        ?.let { if (it.startsWith("@")) it else "@$it" }
+        ?: "@pivo"
+    val coinsCount = currentUser?.coins ?: 0L
+    val isPrivateAccount = currentUser?.isPrivate == true
+
+    fun toggleAppDarkMode(enabled: Boolean) {
+        darkModeEnabled = enabled
+        onAppDarkModeChange(enabled)
+        Toast.makeText(
+            context,
+            if (enabled) "App Dark Mode enabled" else "App Dark Mode disabled",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    fun copyToClipboard(label: String, value: String, toastMsg: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(DeepPlumBg, VoidBg, VoidBg)
+                )
+            )
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Spin & Settings",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(230.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            MagentaGlow.copy(alpha = 0.28f),
+                            NeonViolet.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = Offset(x = 900f, y = 40f),
+                        radius = 680f
                     )
-                }
-            }
+                )
+        )
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, PivoViolet.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        AnimatedContent(targetState = activePage, label = "settings_pages") { page ->
+            when (page) {
+                SettingsSubPage.MAIN -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Text(
-                            text = "Daily Spin & Rewards",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Coins",
-                                tint = GoldCoin,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${currentUser?.coins ?: 0L}",
-                                color = GoldCoin,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
+                        item {
+                            CosmicTopBar(
+                                title = "Settings",
+                                subtitle = "Manage your account and preferences",
+                                onBackClick = onBackClick
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Daily Spin Limit: ${Constants.DAILY_SPINS} spins/day",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
+                        // Profile + Coins Count Only
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                CardSurfaceElevated.copy(alpha = 0.95f),
+                                                CardSurface.copy(alpha = 0.92f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                NeonViolet.copy(alpha = 0.65f),
+                                                MagentaGlow.copy(alpha = 0.45f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(20.dp)
+                                    )
+                                    .padding(16.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(modifier = Modifier.size(62.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        colors = listOf(MagentaGlow, NeonViolet)
+                                                    )
+                                                )
+                                                .padding(2.dp)
+                                                .clip(CircleShape)
+                                                .background(DeepPlumBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = displayName.firstOrNull()?.uppercase() ?: "P",
+                                                color = PrimaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 24.sp
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(CardSurfaceElevated)
+                                                .border(1.dp, NeonViolet.copy(alpha = 0.7f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CameraAlt,
+                                                contentDescription = "Profile badge",
+                                                tint = PrimaryInk,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
 
-                    Button(
-                        onClick = {
-                            isSpinning = true
-                            scope.launch {
-                                val result = repository.spinDailyWheel()
-                                isSpinning = false
-                                result.onSuccess { wonCoins ->
-                                    Toast.makeText(
-                                        context,
-                                        "You won $wonCoins PIVO Coins!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Spin failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = displayName,
+                                                color = PrimaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 17.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (currentUser?.isVerified == true || isAdmin) {
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Icon(
+                                                    imageVector = Icons.Default.Verified,
+                                                    contentDescription = "Verified",
+                                                    tint = MagentaGlow,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = handleText,
+                                            color = SecondaryInk,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(VoidBg.copy(alpha = 0.75f))
+                                            .border(1.dp, CoinGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MonetizationOn,
+                                            contentDescription = "Coins balance",
+                                            tint = CoinGold,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "$coinsCount",
+                                            color = CoinGold,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
                                 }
                             }
-                        },
-                        enabled = !isSpinning,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                    ) {
-                        Text(
-                            text = if (isSpinning) "SPINNING..." else "SPIN NOW",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+                        }
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, GoldCoin.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "Redeem PIVO Coins",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Available balance: ${currentUser?.coins ?: 0L} coins",
-                        color = GoldCoin,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                        item {
+                            SectionHeading(title = "Account & App")
+                        }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = redeemCoinsInput,
-                        onValueChange = { redeemCoinsInput = it },
-                        label = { Text("Coins Amount", color = TextSecondary) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = redeemTargetInput,
-                        onValueChange = { redeemTargetInput = it },
-                        label = { Text("UPI ID / Reward Handle", color = TextSecondary) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PivoViolet,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(
-                        onClick = {
-                            val amount = redeemCoinsInput.trim().toLongOrNull() ?: 0L
-                            val target = redeemTargetInput.trim()
-                            isRedeeming = true
-                            scope.launch {
-                                val result = repository.requestCoinRedemption(amount, target)
-                                isRedeeming = false
-                                result.onSuccess {
-                                    redeemTargetInput = ""
-                                    Toast.makeText(
-                                        context,
-                                        "Redemption request submitted!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Redemption failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        },
-                        enabled = !isRedeeming,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                    ) {
-                        Text(
-                            text = if (isRedeeming) "SUBMITTING..." else "Redeem Coins",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                ) {
-                    SettingsRow(
-                        icon = Icons.Default.Lock,
-                        title = "Privacy & Security",
-                        subtitle = if (currentUser?.isPrivate == true) {
-                            "Private Account (Tap to switch)"
-                        } else {
-                            "Public Account (Tap to switch)"
-                        },
-                        onClick = {
-                            val user = currentUser
-                            if (user == null) {
-                                Toast.makeText(context, "User not signed in", Toast.LENGTH_SHORT).show()
-                                return@SettingsRow
-                            }
-                            val nextPrivate = !user.isPrivate
-                            scope.launch {
-                                val result = repository.updateProfile(
-                                    fullName = user.fullName,
-                                    bio = user.bio,
-                                    website = user.website,
-                                    isPrivate = nextPrivate
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(CardSurface.copy(alpha = 0.9f))
+                                    .border(1.dp, NeonViolet.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                            ) {
+                                SettingsRow(
+                                    icon = Icons.Default.Lock,
+                                    accentTint = MagentaGlow,
+                                    title = "Privacy & Security",
+                                    subtitle = if (isPrivateAccount) "Private account" else "Public account",
+                                    onClick = { activePage = SettingsSubPage.PRIVACY_SECURITY }
                                 )
-                                result.onSuccess {
-                                    Toast.makeText(
-                                        context,
-                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Update failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                RowDivider()
+                                SettingsRow(
+                                    icon = Icons.Default.Notifications,
+                                    accentTint = NeonViolet,
+                                    title = "Notifications",
+                                    subtitle = if (notificationsEnabled) "Enabled" else "Muted",
+                                    onClick = { activePage = SettingsSubPage.NOTIFICATIONS }
+                                )
+                                RowDivider()
+                                SettingsRow(
+                                    icon = Icons.Default.DarkMode,
+                                    accentTint = MagentaGlow,
+                                    title = "Dark Mode",
+                                    subtitle = if (darkModeEnabled) "Full App Dark Mode ON" else "Full App Dark Mode OFF",
+                                    onClick = { activePage = SettingsSubPage.DARK_MODE }
+                                )
+                                RowDivider()
+                                SettingsRow(
+                                    icon = Icons.Default.SupportAgent,
+                                    accentTint = NeonViolet,
+                                    title = "Help & Support",
+                                    subtitle = "Contact • $SUPPORT_EMAIL",
+                                    onClick = { activePage = SettingsSubPage.HELP_CONTACT }
+                                )
+                                RowDivider()
+                                SettingsRow(
+                                    icon = Icons.Default.SystemUpdate,
+                                    accentTint = MagentaGlow,
+                                    title = "App Release Status",
+                                    subtitle = "Check latest release config",
+                                    onClick = { activePage = SettingsSubPage.RELEASE_STATUS }
+                                )
+                                if (isAdmin) {
+                                    RowDivider()
+                                    SettingsRow(
+                                        icon = Icons.Default.Security,
+                                        accentTint = ElectricCyan,
+                                        title = "Admin Controls",
+                                        subtitle = "Handles, coins & user verification",
+                                        onClick = { activePage = SettingsSubPage.ADMIN_CONTROLS }
+                                    )
                                 }
                             }
                         }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
-                        icon = Icons.Default.Notifications,
-                        title = "Notifications",
-                        subtitle = if (notificationsEnabled) "Enabled (Tap to mute)" else "Muted (Tap to enable)",
-                        onClick = {
-                            notificationsEnabled = !notificationsEnabled
-                            Toast.makeText(
-                                context,
-                                if (notificationsEnabled) "Notifications enabled" else "Notifications muted",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
-                        icon = Icons.Default.DarkMode,
-                        title = "Theme",
-                        subtitle = "Cosmic Dark active",
-                        onClick = {
-                            Toast.makeText(context, "Cosmic Dark theme is active", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                    HorizontalDivider(color = DividerSoft.copy(alpha = 0.5f))
-                    SettingsRow(
-                        icon = Icons.Default.SupportAgent,
-                        title = "Support Helpline",
-                        subtitle = "7464963392 (Tap to copy)",
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("Support Helpline", "7464963392"))
-                            Toast.makeText(context, "Helpline number copied", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-            }
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CosmicSurface)
-                        .border(1.dp, DividerSoft, RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "App Release Status",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = releaseStatusText,
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    releaseStatusText = repository.getLatestReleaseConfig()
-                                } catch (_: Exception) {
-                                    releaseStatusText = "Could not fetch release config right now."
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Check Update",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Release Config", color = TextPrimary, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            if (isAdmin) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CosmicSurface)
-                            .border(1.dp, PivoViolet, RoundedCornerShape(16.dp))
-                            .padding(16.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Security,
-                                contentDescription = "Admin",
-                                tint = PivoViolet,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Admin Controls",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = adminHandleInput,
-                            onValueChange = { adminHandleInput = it },
-                            label = { Text("Reserve Handle", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Button(
-                            onClick = {
-                                val h = adminHandleInput.trim()
-                                if (h.isBlank()) return@Button
-                                adminHandleInput = ""
-                                Toast.makeText(context, "Handle '$h' noted", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                        ) {
-                            Text("Reserve Handle", color = Color.White, fontSize = 12.sp)
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = adminTargetUidInput,
-                            onValueChange = { adminTargetUidInput = it },
-                            label = { Text("Target User UID", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = adminCoinsInput,
-                            onValueChange = { adminCoinsInput = it },
-                            label = { Text("Grant Coins Amount", color = TextSecondary) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PivoViolet,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
                             Button(
-                                onClick = {
-                                    val uid = adminTargetUidInput.trim()
-                                    val amount = adminCoinsInput.trim().toLongOrNull() ?: 0L
-                                    if (uid.isBlank() || amount <= 0L) return@Button
-                                    Toast.makeText(context, "Granted $amount coins to $uid", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                                shape = RoundedCornerShape(10.dp)
+                                onClick = onSignedOut,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D).copy(alpha = 0.85f))
                             ) {
-                                Text("Grant Coins", color = VoidBlack, fontSize = 12.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    val uid = adminTargetUidInput.trim()
-                                    if (uid.isBlank()) return@OutlinedButton
-                                    Toast.makeText(context, "Verified $uid", Toast.LENGTH_SHORT).show()
-                                },
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Verify User", color = TextPrimary, fontSize = 12.sp)
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "Sign Out",
+                                    tint = PrimaryInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Sign Out",
+                                    color = PrimaryInk,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
                             }
                         }
                     }
                 }
-            }
 
-            item {
-                Button(
-                    onClick = onSignedOut,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B))
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = "Sign Out",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
+                SettingsSubPage.PRIVACY_SECURITY -> {
+                    SubPageScaffold(
+                        title = "Privacy & Security",
+                        subtitle = "Account visibility and security controls",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            CosmicCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Private Account",
+                                            color = PrimaryInk,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = if (isPrivateAccount) {
+                                                "Only approved followers can view your activity"
+                                            } else {
+                                                "Your account is currently public"
+                                            },
+                                            color = SecondaryInk.copy(alpha = 0.8f),
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isPrivateAccount,
+                                        onCheckedChange = { nextPrivate ->
+                                            val user = currentUser
+                                            if (user == null) {
+                                                Toast.makeText(context, "User not signed in", Toast.LENGTH_SHORT).show()
+                                                return@Switch
+                                            }
+                                            scope.launch {
+                                                val result = repository.updateProfile(
+                                                    fullName = user.fullName,
+                                                    bio = user.bio,
+                                                    website = user.website,
+                                                    isPrivate = nextPrivate
+                                                )
+                                                result.onSuccess {
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (nextPrivate) "Private account enabled" else "Public account enabled",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Update failed",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = PrimaryInk,
+                                            checkedTrackColor = MagentaGlow,
+                                            uncheckedThumbColor = SecondaryInk,
+                                            uncheckedTrackColor = VoidBg
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            SubPagePlaceholderCard(
+                                title = "Additional Security Options",
+                                description = "More security controls will be added here in upcoming updates."
+                            )
+                        }
+                    }
+                }
+
+                SettingsSubPage.NOTIFICATIONS -> {
+                    SubPageScaffold(
+                        title = "Notifications",
+                        subtitle = "Manage alert preferences",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            CosmicCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Push Notifications",
+                                            color = PrimaryInk,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = if (notificationsEnabled) "Notifications are active" else "Notifications are muted",
+                                            color = SecondaryInk.copy(alpha = 0.8f),
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = notificationsEnabled,
+                                        onCheckedChange = { enabled ->
+                                            notificationsEnabled = enabled
+                                            Toast.makeText(
+                                                context,
+                                                if (enabled) "Notifications enabled" else "Notifications muted",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = PrimaryInk,
+                                            checkedTrackColor = NeonViolet,
+                                            uncheckedThumbColor = SecondaryInk,
+                                            uncheckedTrackColor = VoidBg
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            SubPagePlaceholderCard(
+                                title = "Notification Categories",
+                                description = "Detailed notification filters will be available here soon."
+                            )
+                        }
+                    }
+                }
+
+                SettingsSubPage.DARK_MODE -> {
+                    SubPageScaffold(
+                        title = "Dark Mode",
+                        subtitle = "Apply dark mode across the entire PIVO app",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            CosmicCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Full App Dark Mode",
+                                            color = PrimaryInk,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = if (darkModeEnabled) {
+                                                "Entire app is set to Dark Mode"
+                                            } else {
+                                                "App Dark Mode is currently off"
+                                            },
+                                            color = SecondaryInk.copy(alpha = 0.8f),
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = darkModeEnabled,
+                                        onCheckedChange = { toggleAppDarkMode(it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = PrimaryInk,
+                                            checkedTrackColor = MagentaGlow,
+                                            uncheckedThumbColor = SecondaryInk,
+                                            uncheckedTrackColor = VoidBg
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            SubPagePlaceholderCard(
+                                title = "Theme Modes",
+                                description = "Full-app dark mode switch is active; additional theme presets can be added later."
+                            )
+                        }
+                    }
+                }
+
+                SettingsSubPage.HELP_CONTACT -> {
+                    SubPageScaffold(
+                        title = "Help & Support",
+                        subtitle = "Contact PIVO support team",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            SectionHeading(title = "Contact")
+                        }
+                        item {
+                            CosmicCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(VoidBg.copy(alpha = 0.65f))
+                                            .clickable {
+                                                copyToClipboard(
+                                                    label = "Support Email",
+                                                    value = SUPPORT_EMAIL,
+                                                    toastMsg = "Support email copied"
+                                                )
+                                            }
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Email,
+                                            contentDescription = "Email",
+                                            tint = MagentaGlow,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Support Email",
+                                                color = PrimaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = SUPPORT_EMAIL,
+                                                color = SecondaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(VoidBg.copy(alpha = 0.65f))
+                                            .clickable {
+                                                copyToClipboard(
+                                                    label = "Support Helpline",
+                                                    value = SUPPORT_HELPLINE,
+                                                    toastMsg = "Helpline number copied"
+                                                )
+                                            }
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = "Helpline",
+                                            tint = NeonViolet,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Helpline Number",
+                                                color = PrimaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = SUPPORT_HELPLINE,
+                                                color = SecondaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                                                data = Uri.parse("mailto:$SUPPORT_EMAIL")
+                                                putExtra(Intent.EXTRA_SUBJECT, "PIVO App Support")
+                                            }
+                                            runCatching { context.startActivity(intent) }
+                                                .onFailure {
+                                                    copyToClipboard(
+                                                        label = "Support Email",
+                                                        value = SUPPORT_EMAIL,
+                                                        toastMsg = "Copied $SUPPORT_EMAIL"
+                                                    )
+                                                }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonViolet)
+                                    ) {
+                                        Text(
+                                            text = "Contact via Email",
+                                            color = PrimaryInk,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            SubPagePlaceholderCard(
+                                title = "Help Center",
+                                description = "FAQs and guided help topics will be added here soon."
+                            )
+                        }
+                    }
+                }
+
+                SettingsSubPage.RELEASE_STATUS -> {
+                    SubPageScaffold(
+                        title = "App Release Status",
+                        subtitle = "Check current build and release configuration",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            CosmicCard {
+                                Text(
+                                    text = "Release Config",
+                                    color = PrimaryInk,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = releaseStatusText,
+                                    color = SecondaryInk,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 13.sp
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isCheckingRelease) return@OutlinedButton
+                                        isCheckingRelease = true
+                                        scope.launch {
+                                            try {
+                                                releaseStatusText = repository.getLatestReleaseConfig()
+                                            } catch (_: Exception) {
+                                                releaseStatusText = "Could not fetch release config right now."
+                                            } finally {
+                                                isCheckingRelease = false
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.55f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Check Update",
+                                        tint = PrimaryInk,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isCheckingRelease) "Checking..." else "Check Release Config",
+                                        color = PrimaryInk,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSubPage.ADMIN_CONTROLS -> {
+                    SubPageScaffold(
+                        title = "Admin Controls",
+                        subtitle = "Administrative actions for authorized handles",
+                        onBack = { activePage = SettingsSubPage.MAIN }
+                    ) {
+                        item {
+                            CosmicCard {
+                                OutlinedTextField(
+                                    value = adminHandleInput,
+                                    onValueChange = { adminHandleInput = it },
+                                    label = { Text("Reserve Handle", color = SecondaryInk) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = MagentaGlow,
+                                        unfocusedBorderColor = NeonViolet.copy(alpha = 0.4f),
+                                        focusedTextColor = PrimaryInk,
+                                        unfocusedTextColor = PrimaryInk
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        val h = adminHandleInput.trim()
+                                        if (h.isBlank()) return@Button
+                                        adminHandleInput = ""
+                                        Toast.makeText(context, "Handle '$h' noted", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonViolet)
+                                ) {
+                                    Text("Reserve Handle", color = PrimaryInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                OutlinedTextField(
+                                    value = adminTargetUidInput,
+                                    onValueChange = { adminTargetUidInput = it },
+                                    label = { Text("Target User UID", color = SecondaryInk) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = MagentaGlow,
+                                        unfocusedBorderColor = NeonViolet.copy(alpha = 0.4f),
+                                        focusedTextColor = PrimaryInk,
+                                        unfocusedTextColor = PrimaryInk
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = adminCoinsInput,
+                                    onValueChange = { adminCoinsInput = it },
+                                    label = { Text("Grant Coins Amount", color = SecondaryInk) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = MagentaGlow,
+                                        unfocusedBorderColor = NeonViolet.copy(alpha = 0.4f),
+                                        focusedTextColor = PrimaryInk,
+                                        unfocusedTextColor = PrimaryInk
+                                    )
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val uid = adminTargetUidInput.trim()
+                                            val amount = adminCoinsInput.trim().toLongOrNull() ?: 0L
+                                            if (uid.isBlank() || amount <= 0L) return@Button
+                                            Toast.makeText(context, "Granted $amount coins to $uid", Toast.LENGTH_SHORT).show()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Grant Coins", color = VoidBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val uid = adminTargetUidInput.trim()
+                                            if (uid.isBlank()) return@OutlinedButton
+                                            Toast.makeText(context, "Verified $uid", Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.55f))
+                                    ) {
+                                        Text("Verify User", color = PrimaryInk, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -579,8 +903,152 @@ fun SpinAndSettingsView(
 }
 
 @Composable
+private fun SubPageScaffold(
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            CosmicTopBar(
+                title = title,
+                subtitle = subtitle,
+                onBackClick = onBack
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun CosmicTopBar(
+    title: String,
+    subtitle: String,
+    onBackClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(CardSurface.copy(alpha = 0.85f))
+                .border(1.dp, NeonViolet.copy(alpha = 0.35f), CircleShape)
+                .clickable(onClick = onBackClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = PrimaryInk,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                color = PrimaryInk,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp
+            )
+            Text(
+                text = subtitle,
+                color = SecondaryInk.copy(alpha = 0.8f),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun CosmicCard(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardSurface.copy(alpha = 0.92f))
+            .border(1.dp, NeonViolet.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+            .padding(16.dp)
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SubPagePlaceholderCard(
+    title: String,
+    description: String
+) {
+    CosmicCard {
+        Text(
+            text = title,
+            color = PrimaryInk,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = description,
+            color = MutedInk,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(MagentaGlow, NeonViolet)
+                    )
+                )
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            color = PrimaryInk,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp
+        )
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = NeonViolet.copy(alpha = 0.18f)
+    )
+}
+
+@Composable
 private fun SettingsRow(
     icon: ImageVector,
+    accentTint: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -592,25 +1060,41 @@ private fun SettingsRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = TextPrimary,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentTint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = accentTint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = TextPrimary,
+                color = PrimaryInk,
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp
             )
             Text(
                 text = subtitle,
-                color = TextSecondary,
+                color = SecondaryInk.copy(alpha = 0.78f),
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 12.sp
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MutedInk
+        )
     }
 }
