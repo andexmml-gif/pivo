@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.pivo.app.data.model.PivoUser
@@ -105,70 +106,14 @@ private data class RotatingHeadlineStyle(
 )
 
 private val RotatingExploreHeadlines = listOf(
-    RotatingHeadlineStyle(
-        text = "Explore World",
-        fontFamily = FontFamily.SansSerif,
-        fontStyle = FontStyle.Normal,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacingSp = 0.5f,
-        color = Color.White
-    ),
-    RotatingHeadlineStyle(
-        text = "Explore New Gen World",
-        fontFamily = FontFamily.SansSerif,
-        fontStyle = FontStyle.Italic,
-        fontWeight = FontWeight.Black,
-        letterSpacingSp = 1.1f,
-        color = GlowMagenta
-    ),
-    RotatingHeadlineStyle(
-        text = "Enter Cosmic Vibes",
-        fontFamily = FontFamily.Serif,
-        fontStyle = FontStyle.Normal,
-        fontWeight = FontWeight.Bold,
-        letterSpacingSp = 0.4f,
-        color = Color(0xFFE9D5FF)
-    ),
-    RotatingHeadlineStyle(
-        text = "Discover Trend Makers",
-        fontFamily = FontFamily.Monospace,
-        fontStyle = FontStyle.Normal,
-        fontWeight = FontWeight.Bold,
-        letterSpacingSp = 0.2f,
-        color = Color(0xFFF5D0FE)
-    ),
-    RotatingHeadlineStyle(
-        text = "Next-Gen Reels Hub",
-        fontFamily = FontFamily.SansSerif,
-        fontStyle = FontStyle.Normal,
-        fontWeight = FontWeight.Black,
-        letterSpacingSp = 1.4f,
-        color = Color(0xFFC084FC)
-    ),
-    RotatingHeadlineStyle(
-        text = "Pulse Of PIVO",
-        fontFamily = FontFamily.Serif,
-        fontStyle = FontStyle.Italic,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacingSp = 0.8f,
-        color = Color(0xFFF472B6)
-    ),
-    RotatingHeadlineStyle(
-        text = "Unleash Viral Drops",
-        fontFamily = FontFamily.Monospace,
-        fontStyle = FontStyle.Italic,
-        fontWeight = FontWeight.Bold,
-        letterSpacingSp = 0.3f,
-        color = Color(0xFFDDD6FE)
-    ),
-    RotatingHeadlineStyle(
-        text = "Creator Cosmos Live",
-        fontFamily = FontFamily.SansSerif,
-        fontStyle = FontStyle.Normal,
-        fontWeight = FontWeight.Bold,
-        letterSpacingSp = 0.9f,
-        color = Color(0xFFE879F9)
-    )
+    RotatingHeadlineStyle("Explore World", FontFamily.SansSerif, FontStyle.Normal, FontWeight.ExtraBold, 0.5f, Color.White),
+    RotatingHeadlineStyle("Explore New Gen World", FontFamily.SansSerif, FontStyle.Italic, FontWeight.Black, 1.1f, GlowMagenta),
+    RotatingHeadlineStyle("Enter Cosmic Vibes", FontFamily.Serif, FontStyle.Normal, FontWeight.Bold, 0.4f, Color(0xFFE9D5FF)),
+    RotatingHeadlineStyle("Discover Trend Makers", FontFamily.Monospace, FontStyle.Normal, FontWeight.Bold, 0.2f, Color(0xFFF5D0FE)),
+    RotatingHeadlineStyle("Next-Gen Reels Hub", FontFamily.SansSerif, FontStyle.Normal, FontWeight.Black, 1.4f, Color(0xFFC084FC)),
+    RotatingHeadlineStyle("Pulse Of PIVO", FontFamily.Serif, FontStyle.Italic, FontWeight.ExtraBold, 0.8f, Color(0xFFF472B6)),
+    RotatingHeadlineStyle("Unleash Viral Drops", FontFamily.Monospace, FontStyle.Italic, FontWeight.Bold, 0.3f, Color(0xFFDDD6FE)),
+    RotatingHeadlineStyle("Creator Cosmos Live", FontFamily.SansSerif, FontStyle.Normal, FontWeight.Bold, 0.9f, Color(0xFFE879F9))
 )
 
 private data class UploadedVideoEntry(
@@ -183,6 +128,15 @@ private data class UploadedVideoEntry(
     val likesCount: Int = 0,
     val createdAt: Long = 0L
 )
+
+private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): String {
+    val keys = listOf("avatarUrl", "photoUrl", "profileUrl", "profileImage", "dpUrl", "imageUrl", "avatar")
+    for (k in keys) {
+        val v = doc.getString(k).orEmpty().trim()
+        if (v.isNotBlank()) return v
+    }
+    return fallback.trim()
+}
 
 private fun parseHashtags(text: String): List<String> {
     if (text.isBlank()) return emptyList()
@@ -211,6 +165,7 @@ fun ExploreSearchScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
@@ -230,18 +185,49 @@ fun ExploreSearchScreen(
     val activeHeadline = RotatingExploreHeadlines[headlineIndex]
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilterTab by remember { mutableStateOf("All") } // "All", "Creators", "Videos", "Hashtags"
+    var selectedFilterTab by remember { mutableStateOf("All") }
     var activeVideoPreview by remember { mutableStateOf(null as UploadedVideoEntry?) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    // Direct Firestore users + DPs map (so DP works even if repository model omits avatarUrl)
+    var firestoreUsers by remember { mutableStateOf(emptyList<PivoUser>()) }
+    var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
+    var dpByUsername by remember { mutableStateOf(emptyMap<String, String>()) }
     var uploadedVideos by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
 
     LaunchedEffect(refreshTrigger) {
         try {
-            val snap = FirebaseFirestore.getInstance()
-                .collection("pivo_reels")
-                .get()
-                .await()
+            val usersSnap = firestore.collection("pivo_users").get().await()
+            val uidMap = mutableMapOf<String, String>()
+            val unameMap = mutableMapOf<String, String>()
+            val parsedUsers = mutableListOf<PivoUser>()
 
+            for (doc in usersSnap.documents) {
+                val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
+                val docUid = obj.uid.ifBlank { doc.id }
+                val dp = extractDpFromDoc(doc, obj.avatarUrl)
+                val finalUser = obj.copy(
+                    uid = docUid,
+                    avatarUrl = dp
+                )
+                parsedUsers.add(finalUser)
+                if (docUid.isNotBlank() && dp.isNotBlank()) {
+                    uidMap[docUid] = dp
+                }
+                val uKey = finalUser.username.trim().lowercase(Locale.ROOT)
+                if (uKey.isNotBlank() && dp.isNotBlank()) {
+                    unameMap[uKey] = dp
+                }
+            }
+
+            firestoreUsers = parsedUsers
+            dpByUid = uidMap
+            dpByUsername = unameMap
+        } catch (_: Exception) {
+        }
+
+        try {
+            val snap = firestore.collection("pivo_reels").get().await()
             uploadedVideos = snap.documents.mapNotNull { doc ->
                 val mediaUrl = doc.getString("videoUrl")
                     ?: doc.getString("mediaUrl")
@@ -256,12 +242,19 @@ fun ExploreSearchScreen(
 
                 val likesList = doc.get("likes") as? List<*>
                 val likesNum = (doc.getLong("likesCount")?.toInt()) ?: likesList?.size ?: 0
+                val owner = doc.getString("userId") ?: doc.getString("uid").orEmpty()
+                val uname = doc.getString("username") ?: "pivo_user"
+                val vidDp = extractDpFromDoc(doc).ifBlank {
+                    dpByUid[owner].orEmpty().ifBlank {
+                        dpByUsername[uname.lowercase(Locale.ROOT)].orEmpty()
+                    }
+                }
 
                 UploadedVideoEntry(
                     id = doc.getString("reelId") ?: doc.getString("id") ?: doc.id,
-                    ownerUid = doc.getString("userId") ?: doc.getString("uid").orEmpty(),
-                    username = doc.getString("username") ?: "pivo_user",
-                    avatarUrl = doc.getString("avatarUrl") ?: doc.getString("authorAvatar").orEmpty(),
+                    ownerUid = owner,
+                    username = uname,
+                    avatarUrl = vidDp,
                     titleOrCaption = caption.ifBlank { "Uploaded Video" },
                     mediaUrl = mediaUrl,
                     thumbnailUrl = makeThumbUrl(mediaUrl, doc.getString("thumbnailUrl").orEmpty()),
@@ -274,23 +267,46 @@ fun ExploreSearchScreen(
         }
     }
 
-    val creators: List<PivoUser> = remember(allUsers, currentUid) {
-        allUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
+    // Merge repository users + direct Firestore users so no creator is missed and every DP is fresh
+    val mergedAllUsers: List<PivoUser> = remember(allUsers, firestoreUsers, dpByUid, dpByUsername) {
+        val byId = LinkedHashMap<String, PivoUser>()
+        (allUsers + firestoreUsers).forEach { u ->
+            if (u.uid.isNotBlank()) {
+                val existing = byId[u.uid]
+                val resolvedDp = u.avatarUrl.ifBlank {
+                    existing?.avatarUrl.orEmpty()
+                }.ifBlank {
+                    dpByUid[u.uid].orEmpty()
+                }.ifBlank {
+                    dpByUsername[u.username.lowercase(Locale.ROOT)].orEmpty()
+                }
+                byId[u.uid] = (existing ?: u).copy(
+                    uid = u.uid,
+                    username = u.username.ifBlank { existing?.username.orEmpty() },
+                    fullName = u.fullName.ifBlank { existing?.fullName.orEmpty() },
+                    bio = u.bio.ifBlank { existing?.bio.orEmpty() },
+                    avatarUrl = resolvedDp,
+                    isVerified = u.isVerified || (existing?.isVerified == true),
+                    followingList = if (u.followingList.isNotEmpty()) u.followingList else existing?.followingList.orEmpty()
+                )
+            }
+        }
+        byId.values.toList()
     }
 
-    val dpByUid: Map<String, String> = remember(allUsers) {
-        allUsers.associate { it.uid to it.avatarUrl }
-    }
-    val dpByUsername: Map<String, String> = remember(allUsers) {
-        allUsers.associate { it.username.lowercase(Locale.ROOT) to it.avatarUrl }
+    val creators: List<PivoUser> = remember(mergedAllUsers, currentUid) {
+        mergedAllUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
     }
 
-    val hydratedVideos: List<UploadedVideoEntry> = remember(uploadedVideos, dpByUid, dpByUsername) {
+    val hydratedVideos: List<UploadedVideoEntry> = remember(uploadedVideos, dpByUid, dpByUsername, mergedAllUsers) {
+        val userMap = mergedAllUsers.associateBy { it.uid }
         uploadedVideos.map { video ->
             val liveDp = video.avatarUrl.ifBlank {
-                dpByUid[video.ownerUid].orEmpty().ifBlank {
-                    dpByUsername[video.username.lowercase(Locale.ROOT)].orEmpty()
-                }
+                userMap[video.ownerUid]?.avatarUrl.orEmpty()
+            }.ifBlank {
+                dpByUid[video.ownerUid].orEmpty()
+            }.ifBlank {
+                dpByUsername[video.username.lowercase(Locale.ROOT)].orEmpty()
             }
             video.copy(avatarUrl = liveDp)
         }
@@ -345,18 +361,20 @@ fun ExploreSearchScreen(
     }
 
     fun openFullProfileWithRefresh(targetUser: PivoUser) {
-        if (targetUser.uid.isBlank()) return
+        if (targetUser.uid.isBlank() || targetUser.uid == currentUid) return
         refreshTrigger += 1
         scope.launch {
             try {
-                val freshSnap = FirebaseFirestore.getInstance()
-                    .collection("pivo_users")
-                    .document(targetUser.uid)
-                    .get()
-                    .await()
-                val freshUser = freshSnap.toObject(PivoUser::class.java)
-                    ?.copy(uid = freshSnap.id)
-                    ?: targetUser
+                val freshSnap = firestore.collection("pivo_users").document(targetUser.uid).get().await()
+                val freshObj = freshSnap.toObject(PivoUser::class.java)
+                val freshDp = extractDpFromDoc(freshSnap, freshObj?.avatarUrl ?: targetUser.avatarUrl)
+                val freshUser = (freshObj ?: targetUser).copy(
+                    uid = targetUser.uid,
+                    username = freshObj?.username?.ifBlank { targetUser.username } ?: targetUser.username,
+                    fullName = freshObj?.fullName?.ifBlank { targetUser.fullName } ?: targetUser.fullName,
+                    bio = freshObj?.bio?.ifBlank { targetUser.bio } ?: targetUser.bio,
+                    avatarUrl = freshDp
+                )
                 onOpenUserProfile(freshUser)
             } catch (_: Exception) {
                 onOpenUserProfile(targetUser)
@@ -369,9 +387,8 @@ fun ExploreSearchScreen(
         val displayUsername = targetUser.username.ifBlank { targetUser.uid.take(8) }
         scope.launch {
             try {
-                val db = FirebaseFirestore.getInstance()
-                val myRef = db.collection("pivo_users").document(currentUid)
-                val targetRef = db.collection("pivo_users").document(targetUser.uid)
+                val myRef = firestore.collection("pivo_users").document(currentUid)
+                val targetRef = firestore.collection("pivo_users").document(targetUser.uid)
                 if (isFollowed) {
                     myRef.update("followingList", FieldValue.arrayRemove(targetUser.uid)).await()
                     targetRef.update("followersList", FieldValue.arrayRemove(currentUid)).await()
@@ -426,7 +443,6 @@ fun ExploreSearchScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            // Top Animated Multi-Style Headline (Shifted Up)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -480,26 +496,17 @@ fun ExploreSearchScreen(
                 }
             }
 
-            // Search Bar (Accounts, Video Names, #Hashtags)
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = GlowMagenta
-                        )
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = GlowMagenta)
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear",
-                                    tint = TextSecondary
-                                )
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextSecondary)
                             }
                         }
                     },
@@ -526,7 +533,6 @@ fun ExploreSearchScreen(
                 )
             }
 
-            // Filter Pills
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val filterTabs = listOf("All", "Creators", "Videos", "Hashtags")
@@ -558,7 +564,6 @@ fun ExploreSearchScreen(
                 }
             }
 
-            // Trending Hashtags Strip
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(trendingHashtags) { tag ->
@@ -597,7 +602,6 @@ fun ExploreSearchScreen(
                 }
             }
 
-            // Creators / Accounts Section
             if (selectedFilterTab == "All" || selectedFilterTab == "Creators") {
                 if (filteredCreators.isNotEmpty()) {
                     item {
@@ -706,9 +710,7 @@ fun ExploreSearchScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.height(34.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = actionContainerColor
-                                    )
+                                    colors = ButtonDefaults.buttonColors(containerColor = actionContainerColor)
                                 ) {
                                     Text(
                                         text = actionLabel,
@@ -743,7 +745,6 @@ fun ExploreSearchScreen(
                 }
             }
 
-            // Profile-Style 3-Column Video Grid (All Uploaded Videos + Title/Hashtag Search)
             if (selectedFilterTab == "All" || selectedFilterTab == "Videos" || selectedFilterTab == "Hashtags") {
                 item {
                     Row(
@@ -775,7 +776,6 @@ fun ExploreSearchScreen(
                     }
                 }
 
-                // Selected video caption + creator quick strip (like profile view)
                 val preview = activeVideoPreview
                 if (preview != null) {
                     item(key = "selected_video_bar") {
@@ -909,15 +909,11 @@ private fun ProfileStyleVideoTile(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            VoidBlack.copy(alpha = 0.65f)
-                        )
+                        colors = listOf(Color.Transparent, VoidBlack.copy(alpha = 0.65f))
                     )
                 )
         )
 
-        // Top-right play badge (matching profile video tiles)
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -935,7 +931,6 @@ private fun ProfileStyleVideoTile(
             )
         }
 
-        // Bottom-left creator DP + handle
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
