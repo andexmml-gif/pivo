@@ -1,6 +1,9 @@
 package com.pivo.app.ui.screens
 
+import android.net.Uri
+import android.widget.MediaController
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -41,15 +45,12 @@ import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -161,7 +163,6 @@ private fun makeThumbUrl(videoUrl: String, explicitThumb: String): String {
     return videoUrl
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreSearchScreen(
     repository: PivoRepository,
@@ -192,7 +193,7 @@ fun ExploreSearchScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") }
-    var activeVideoPreview by remember { mutableStateOf(null as UploadedVideoEntry?) }
+    var playingVideo by remember { mutableStateOf(null as UploadedVideoEntry?) }
     var inspectedUser by remember { mutableStateOf(null as PivoUser?) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
@@ -377,9 +378,6 @@ fun ExploreSearchScreen(
         if (resolvedTarget.uid.isBlank() || resolvedTarget.uid == currentUid) return
 
         inspectedUser = resolvedTarget
-        onOpenUserProfileById(resolvedTarget.uid)
-        onOpenUserProfile(resolvedTarget)
-
         scope.launch {
             try {
                 val freshSnap = firestore.collection("pivo_users").document(resolvedTarget.uid).get().await()
@@ -396,6 +394,11 @@ fun ExploreSearchScreen(
             } catch (_: Exception) {
             }
         }
+    }
+
+    fun openVideoAndPlay(video: UploadedVideoEntry) {
+        playingVideo = video
+        onOpenVideo(video.id, video.mediaUrl, video.titleOrCaption)
     }
 
     fun toggleFollow(targetUser: PivoUser, isFollowed: Boolean) {
@@ -437,16 +440,16 @@ fun ExploreSearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
+                .height(140.dp)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowMagenta.copy(alpha = 0.26f),
+                            GlowMagenta.copy(alpha = 0.25f),
                             GlowViolet.copy(alpha = 0.14f),
                             Color.Transparent
                         ),
-                        center = Offset(x = 860f, y = 10f),
-                        radius = 650f
+                        center = Offset(x = 860f, y = 0f),
+                        radius = 600f
                     )
                 )
         )
@@ -456,24 +459,24 @@ fun ExploreSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 18.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top-Edge Compact Animated Headline + Single Refresh Button
+            // Flush Top-Edge Rotating Headline + Refresh Button (Zero Top Gap)
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(GlowCardBg.copy(alpha = 0.95f), GlowPlumBg.copy(alpha = 0.72f))
+                                listOf(GlowCardBg, GlowPlumBg.copy(alpha = 0.85f))
                             )
                         )
                         .border(
                             1.dp,
                             Brush.horizontalGradient(listOf(GlowViolet.copy(alpha = 0.35f), GlowMagenta.copy(alpha = 0.25f))),
-                            RoundedCornerShape(14.dp)
+                            RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
                         )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -825,64 +828,6 @@ fun ExploreSearchScreen(
                     }
                 }
 
-                val preview = activeVideoPreview
-                if (preview != null) {
-                    item(key = "selected_video_bar") {
-                        val owner = creators.firstOrNull { it.uid == preview.ownerUid }
-                            ?: PivoUser(
-                                uid = preview.ownerUid,
-                                username = preview.username,
-                                fullName = preview.username,
-                                avatarUrl = preview.avatarUrl
-                            )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(GlowCardBg)
-                                .border(1.dp, GlowMagenta.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { openTargetCreatorProfile(owner) },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CreatorDpAvatar(
-                                    avatarUrl = preview.avatarUrl,
-                                    fallbackInitial = preview.username.take(1).uppercase(Locale.ROOT).ifBlank { "V" },
-                                    sizeDp = 30
-                                )
-                                Column {
-                                    Text(
-                                        text = "@${preview.username.removePrefix("@")}",
-                                        color = GlowMagenta,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = preview.titleOrCaption,
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { activeVideoPreview = null },
-                                modifier = Modifier.size(26.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close info", tint = TextSecondary)
-                            }
-                        }
-                    }
-                }
-
                 if (filteredVideos.isEmpty()) {
                     item {
                         Box(
@@ -913,10 +858,7 @@ fun ExploreSearchScreen(
                                     ProfileStyleVideoTile(
                                         video = vid,
                                         modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            activeVideoPreview = vid
-                                            onOpenVideo(vid.id, vid.mediaUrl, vid.titleOrCaption)
-                                        }
+                                        onClick = { openVideoAndPlay(vid) }
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -928,10 +870,9 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Instagram-style Creator Profile Sheet (shows clicked user's details & reels)
+        // Fullscreen Other User Profile Screen (Never switches to currentUser Profile)
         val targetProfileUser = inspectedUser
         if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val isFollowed = followingList.contains(targetProfileUser.uid)
             val userReels = remember(hydratedVideos, targetProfileUser.uid, targetProfileUser.username) {
                 hydratedVideos.filter {
@@ -941,170 +882,248 @@ fun ExploreSearchScreen(
             }
             val handleText = targetProfileUser.username.ifBlank { targetProfileUser.uid.take(8) }
 
-            ModalBottomSheet(
-                onDismissRequest = { inspectedUser = null },
-                sheetState = sheetState,
-                containerColor = GlowPlumBg,
-                contentColor = TextPrimary
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(GlowPlumBg, GlowVoidBg, VoidBlack)))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    IconButton(
+                        onClick = { inspectedUser = null },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(GlowCardBg)
                     ) {
-                        CreatorDpAvatar(
-                            avatarUrl = targetProfileUser.avatarUrl,
-                            fallbackInitial = handleText.take(1).uppercase(Locale.ROOT).ifBlank { "U" },
-                            sizeDp = 58
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = targetProfileUser.fullName.ifBlank { handleText },
-                                    color = TextPrimary,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (targetProfileUser.isVerified) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Verified",
-                                        tint = GlowMagenta,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "@$handleText",
-                                color = GlowMagenta,
-                                fontSize = 12.5.sp
-                            )
-                            Row(
-                                modifier = Modifier.padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Text(
-                                    text = "${userReels.size} Reels",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${targetProfileUser.followersList.size} Followers",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${targetProfileUser.followingList.size} Following",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    if (targetProfileUser.bio.isNotBlank()) {
-                        Text(
-                            text = targetProfileUser.bio,
-                            color = TextSecondary,
-                            fontSize = 12.5.sp
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = TextPrimary
                         )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { toggleFollow(targetProfileUser, isFollowed) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFollowed) CosmicSurface else GlowMagenta
-                            )
-                        ) {
-                            Text(
-                                text = if (isFollowed) "Following" else "Follow",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { inspectedUser = null },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Close", color = TextPrimary)
-                        }
-                    }
-
                     Text(
-                        text = "@$handleText's Videos (${userReels.size})",
+                        text = "@$handleText",
                         color = TextPrimary,
-                        fontSize = 14.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
 
-                    if (userReels.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(GlowCardBg)
-                                .padding(18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(GlowCardBg)
+                        .border(1.dp, GlowViolet.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CreatorDpAvatar(
+                        avatarUrl = targetProfileUser.avatarUrl,
+                        fallbackInitial = handleText.take(1).uppercase(Locale.ROOT).ifBlank { "U" },
+                        sizeDp = 62
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Is user ne abhi koi video upload nahi kiya hai.",
-                                color = TextSecondary,
-                                fontSize = 12.5.sp
+                                text = targetProfileUser.fullName.ifBlank { handleText },
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (targetProfileUser.isVerified) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Verified",
+                                    tint = GlowMagenta,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Row(
+                            modifier = Modifier.padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            items(userReels.chunked(3)) { row ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    for (i in 0 until 3) {
-                                        val v = row.getOrNull(i)
-                                        if (v != null) {
-                                            ProfileStyleVideoTile(
-                                                video = v,
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    inspectedUser = null
-                                                    onOpenVideo(v.id, v.mediaUrl, v.titleOrCaption)
-                                                }
-                                            )
-                                        } else {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
+                            Text("${userReels.size} Reels", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${targetProfileUser.followersList.size} Followers", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${targetProfileUser.followingList.size} Following", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                if (targetProfileUser.bio.isNotBlank()) {
+                    Text(text = targetProfileUser.bio, color = TextSecondary, fontSize = 13.sp)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { toggleFollow(targetProfileUser, isFollowed) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isFollowed) CosmicSurface else GlowMagenta
+                        )
+                    ) {
+                        Text(
+                            text = if (isFollowed) "Following" else "Follow",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { inspectedUser = null },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Back to Explore", color = TextPrimary)
+                    }
+                }
+
+                Text(
+                    text = "Uploaded Videos (${userReels.size})",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (userReels.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GlowCardBg)
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Is account ka koi video abhi upload nahi hua.", color = TextSecondary, fontSize = 12.5.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(userReels.chunked(3)) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (i in 0 until 3) {
+                                    val v = row.getOrNull(i)
+                                    if (v != null) {
+                                        ProfileStyleVideoTile(
+                                            video = v,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { openVideoAndPlay(v) }
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+        // Actual Video Playback Screen (Plays video directly on tap instead of showing only caption)
+        val activeVid = playingVideo
+        if (activeVid != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(VoidBlack)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(GlowCardBg)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(
+                            onClick = { playingVideo = null },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close Video",
+                                tint = TextPrimary
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "@${activeVid.username.removePrefix("@")}",
+                                color = GlowMagenta,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = activeVid.titleOrCaption,
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { playingVideo = null },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(VoidBlack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setVideoURI(Uri.parse(activeVid.mediaUrl))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                            }
+                        },
+                        update = { view ->
+                            view.setVideoURI(Uri.parse(activeVid.mediaUrl))
+                            view.start()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }
