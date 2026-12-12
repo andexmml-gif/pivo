@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -62,7 +61,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -860,7 +858,7 @@ fun ExploreSearchScreen(
                                 CreatorDpAvatar(
                                     avatarUrl = creator.avatarUrl,
                                     fallbackInitial = initialLetter,
-                                    sizeDp = 46,
+                                    sizeDp = 50,
                                     modifier = Modifier.clickable { openCreatorProfile(creator) }
                                 )
 
@@ -1005,7 +1003,7 @@ fun ExploreSearchScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "Is naam ya hashtag se koi video nahi mila.",
+                                    text = "No videos uploaded yet.",
                                     color = TextSecondary,
                                     fontSize = 13.sp
                                 )
@@ -1036,7 +1034,7 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Fullscreen Selected Creator Profile (Instagram-like 3-Dot Menu + Follow/Follow Back + Reels)
+        // Creator Profile View (Bada DP + Clear Stats + 3-Dot Menu)
         val targetProfileUser = selectedCreator
         if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
             val isFollowed = followingList.contains(targetProfileUser.uid)
@@ -1059,7 +1057,7 @@ fun ExploreSearchScreen(
                     .background(Brush.verticalGradient(listOf(GlowPlumBg, GlowVoidBg, VoidBlack)))
                     .navigationBarsPadding()
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1076,7 +1074,7 @@ fun ExploreSearchScreen(
                                 selectedCreator = null
                             },
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(GlowCardBg)
                         ) {
@@ -1089,7 +1087,7 @@ fun ExploreSearchScreen(
                         Text(
                             text = "@$handleText",
                             color = TextPrimary,
-                            fontSize = 17.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1098,7 +1096,7 @@ fun ExploreSearchScreen(
                         IconButton(
                             onClick = { showMoreMenu = true },
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(GlowCardBg)
                                 .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
@@ -1116,20 +1114,9 @@ fun ExploreSearchScreen(
                             containerColor = GlowCardBg
                         ) {
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "About Account",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp
-                                    )
-                                },
+                                text = { Text("About Account", color = TextPrimary, fontSize = 13.sp) },
                                 leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = GlowMagenta,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Default.Info, contentDescription = null, tint = GlowMagenta, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showMoreMenu = false
@@ -1167,12 +1154,7 @@ fun ExploreSearchScreen(
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Block,
-                                        contentDescription = null,
-                                        tint = Color(0xFFF87171),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Default.Block, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showMoreMenu = false
@@ -1189,21 +1171,21 @@ fun ExploreSearchScreen(
                         .clip(RoundedCornerShape(18.dp))
                         .background(GlowCardBg)
                         .border(1.dp, GlowViolet.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                        .padding(12.dp),
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     CreatorDpAvatar(
                         avatarUrl = targetProfileUser.avatarUrl,
                         fallbackInitial = handleText.take(1).uppercase(Locale.ROOT).ifBlank { "U" },
-                        sizeDp = 58
+                        sizeDp = 72
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = targetProfileUser.fullName.ifBlank { handleText },
                                 color = TextPrimary,
-                                fontSize = 16.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1214,17 +1196,26 @@ fun ExploreSearchScreen(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Verified",
                                     tint = GlowMagenta,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                         Row(
-                            modifier = Modifier.padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            modifier = Modifier.padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Text("${userReels.size} Reels", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${targetProfileUser.followersList.size} Followers", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${targetProfileUser.followingList.size} Following", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Column {
+                                Text("${userReels.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Reels", color = TextSecondary, fontSize = 12.sp)
+                            }
+                            Column {
+                                Text("${targetProfileUser.followersList.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Followers", color = TextSecondary, fontSize = 12.sp)
+                            }
+                            Column {
+                                Text("${targetProfileUser.followingList.size}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Following", color = TextSecondary, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -1241,19 +1232,19 @@ fun ExploreSearchScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = GlowMagenta, modifier = Modifier.size(15.dp))
-                            Text("Account Created: $selectedCreatorJoinedMonth", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Account Created: $selectedCreatorJoinedMonth", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Text("Username: @$handleText", color = TextSecondary, fontSize = 12.sp)
+                        Text("Username: @$handleText", color = TextSecondary, fontSize = 12.5.sp)
                         Text(
                             text = "Status: ${if (isBlocked) "Blocked" else "Active"}${if (isMuted) " • Messages Muted" else ""}",
                             color = TextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.5.sp
                         )
                     }
                 }
 
                 if (targetProfileUser.bio.isNotBlank()) {
-                    Text(text = targetProfileUser.bio, color = TextSecondary, fontSize = 12.5.sp)
+                    Text(text = targetProfileUser.bio, color = TextSecondary, fontSize = 13.sp)
                 }
 
                 val profileFollowLabel = when {
@@ -1276,7 +1267,7 @@ fun ExploreSearchScreen(
                     Text(
                         text = profileFollowLabel,
                         color = Color.White,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1284,7 +1275,7 @@ fun ExploreSearchScreen(
                 Text(
                     text = "Uploaded Videos (${userReels.size})",
                     color = TextPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold
                 )
 
@@ -1297,7 +1288,7 @@ fun ExploreSearchScreen(
                             .padding(20.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Is account ka koi video abhi upload nahi hua.", color = TextSecondary, fontSize = 12.5.sp)
+                        Text("No videos uploaded yet.", color = TextSecondary, fontSize = 13.sp)
                     }
                 } else {
                     LazyColumn(
@@ -1328,7 +1319,7 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Smooth Vertical Reels Player (No overlapping MediaController, Buffering Spinner, Clean Swipe)
+        // Scrollable Vertical Reels Player
         val startIdx = reelStartIndex
         val activeFeed = if (reelFeedList.isNotEmpty()) reelFeedList else filteredVideos
         if (startIdx != null && activeFeed.isNotEmpty()) {
@@ -1393,10 +1384,6 @@ fun ExploreSearchScreen(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        DisposableEffect(reelItem.mediaUrl) {
-                            onDispose { }
-                        }
-
                         if (isBuffering && isCurrentPage) {
                             CircularProgressIndicator(
                                 color = GlowMagenta,
@@ -1441,12 +1428,12 @@ fun ExploreSearchScreen(
                                     avatarUrl = reelItem.avatarUrl,
                                     fallbackInitial = reelItem.username.removePrefix("@")
                                         .take(1).uppercase(Locale.ROOT).ifBlank { "V" },
-                                    sizeDp = 26
+                                    sizeDp = 28
                                 )
                                 Text(
                                     text = "@${reelItem.username.removePrefix("@")} • ${page + 1}/${activeFeed.size}",
                                     color = GlowMagenta,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
