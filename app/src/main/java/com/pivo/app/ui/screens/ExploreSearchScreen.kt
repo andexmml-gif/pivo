@@ -280,8 +280,8 @@ private fun parseReelDocs(
             ?: "").trim()
 
         val vidDp = extractDpFromDoc(doc).ifBlank {
-            dpByUid[owner].orEmpty().ifBlank {
-                dpByUsername[uname.lowercase(Locale.ROOT)].orEmpty()
+            dpByUid.get(owner).orEmpty().ifBlank {
+                dpByUsername.get(uname.lowercase(Locale.ROOT)).orEmpty()
             }
         }
 
@@ -345,16 +345,17 @@ fun ExploreSearchScreen(
     var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
     var dpByUid by remember { mutableStateOf>(emptyMap()) }
     var dpByUsername by remember { mutableStateOf>(emptyMap()) }
-    var reelsByCol by remember { mutableStateOf>>(emptyMap()) }
+    var rawVideosList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
 
     DisposableEffect(refreshTrigger, currentUid) {
         val regs = mutableListOf<ListenerRegistration>()
+        val perCollectionMap = HashMap<String, List<UploadedVideoEntry>>()
 
         regs += firestore.collection("pivo_users").limit(250)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
-                val uidMap = mutableMapOf<String, String>()
-                val unameMap = mutableMapOf<String, String>()
+                val uidMap = HashMap<String, String>()
+                val unameMap = HashMap<String, String>()
                 val parsedUsers = mutableListOf<PivoUser>()
 
                 for (doc in snap.documents) {
@@ -386,8 +387,13 @@ fun ExploreSearchScreen(
             regs += firestore.collection(colName).limit(100)
                 .addSnapshotListener { snap, _ ->
                     if (snap == null) return@addSnapshotListener
-                    val parsed: List<UploadedVideoEntry> = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
-                    reelsByCol = reelsByCol + (colName to parsed)
+                    val parsed = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
+                    perCollectionMap[colName] = parsed
+                    val combined = mutableListOf<UploadedVideoEntry>()
+                    for (list in perCollectionMap.values) {
+                        combined.addAll(list)
+                    }
+                    rawVideosList = combined
                 }
         }
 
@@ -398,7 +404,7 @@ fun ExploreSearchScreen(
 
     val mergedAllUsers: List<PivoUser> = remember(allUsers, firestoreUsers, dpByUid, dpByUsername) {
         val byId = LinkedHashMap<String, PivoUser>()
-        (allUsers + firestoreUsers).forEach { u ->
+        for (u in (allUsers + firestoreUsers)) {
             val cleanUid = u.uid.trim()
             if (cleanUid.isNotBlank()) {
                 val existing = byId[cleanUid]
@@ -406,8 +412,8 @@ fun ExploreSearchScreen(
                     .ifBlank { existing?.username.orEmpty().removePrefix("@") }
                 val resolvedDp = u.avatarUrl.trim()
                     .ifBlank { existing?.avatarUrl.orEmpty().trim() }
-                    .ifBlank { dpByUid[cleanUid].orEmpty().trim() }
-                    .ifBlank { dpByUsername[cleanUname.lowercase(Locale.ROOT)].orEmpty().trim() }
+                    .ifBlank { dpByUid.get(cleanUid).orEmpty().trim() }
+                    .ifBlank { dpByUsername.get(cleanUname.lowercase(Locale.ROOT)).orEmpty().trim() }
 
                 byId[cleanUid] = (existing ?: u).copy(
                     uid = cleanUid,
@@ -428,33 +434,32 @@ fun ExploreSearchScreen(
         mergedAllUsers.filter { it.uid != currentUid && it.uid.isNotBlank() }
     }
 
-    val hydratedVideos: List<UploadedVideoEntry> = remember(reelsByCol, dpByUid, dpByUsername, mergedAllUsers) {
+    val hydratedVideos: List<UploadedVideoEntry> = remember(rawVideosList, dpByUid, dpByUsername, mergedAllUsers) {
         val userMap = mergedAllUsers.associateBy { it.uid }
         val deduped = LinkedHashMap<String, UploadedVideoEntry>()
+        val sortedList: List<UploadedVideoEntry> = rawVideosList.sortedByDescending { item: UploadedVideoEntry -> item.createdAt }
 
-        reelsByCol.values.flatten()
-            .sortedByDescending { item -> item.createdAt }
-            .forEach { video ->
-                val cleanHandle = video.username.removePrefix("@").trim()
-                val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
-                    it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
-                }
-                val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
-                val liveDp = video.avatarUrl.trim()
-                    .ifBlank { matchedUser?.avatarUrl.orEmpty().trim() }
-                    .ifBlank { dpByUid[resolvedOwnerUid].orEmpty().trim() }
-                    .ifBlank { dpByUsername[cleanHandle.lowercase(Locale.ROOT)].orEmpty().trim() }
-
-                val hydrated = video.copy(
-                    ownerUid = resolvedOwnerUid,
-                    username = cleanHandle.ifBlank { matchedUser?.username ?: "pivo_user" },
-                    avatarUrl = liveDp
-                )
-                val key = "${hydrated.mediaUrl.take(70)}_${hydrated.createdAt}"
-                if (!deduped.containsKey(key)) {
-                    deduped[key] = hydrated
-                }
+        for (video: UploadedVideoEntry in sortedList) {
+            val cleanHandle = video.username.removePrefix("@").trim()
+            val matchedUser = userMap.get(video.ownerUid) ?: mergedAllUsers.firstOrNull {
+                it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
             }
+            val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
+            val liveDp = video.avatarUrl.trim()
+                .ifBlank { matchedUser?.avatarUrl.orEmpty().trim() }
+                .ifBlank { dpByUid.get(resolvedOwnerUid).orEmpty().trim() }
+                .ifBlank { dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)).orEmpty().trim() }
+
+            val hydrated = video.copy(
+                ownerUid = resolvedOwnerUid,
+                username = cleanHandle.ifBlank { matchedUser?.username ?: "pivo_user" },
+                avatarUrl = liveDp
+            )
+            val key = "${hydrated.mediaUrl.take(70)}_${hydrated.createdAt}"
+            if (!deduped.containsKey(key)) {
+                deduped[key] = hydrated
+            }
+        }
 
         deduped.values.toList()
     }
@@ -524,6 +529,9 @@ fun ExploreSearchScreen(
 
     fun openCreatorByHandleOrId(userId: String, username: String) {
         val cleanHandle = username.removePrefix("@").trim()
+        val fallbackDp = dpByUid.get(userId).orEmpty().ifBlank {
+            dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)).orEmpty()
+        }
         val matched = mergedAllUsers.firstOrNull { it.uid == userId && userId.isNotBlank() }
             ?: mergedAllUsers.firstOrNull {
                 cleanHandle.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
@@ -532,9 +540,7 @@ fun ExploreSearchScreen(
                 uid = userId,
                 username = cleanHandle.ifBlank { userId.take(8) },
                 fullName = cleanHandle.ifBlank { userId.take(8) },
-                avatarUrl = dpByUid[userId].orEmpty().ifBlank {
-                    dpByUsername[cleanHandle.lowercase(Locale.ROOT)].orEmpty()
-                }
+                avatarUrl = fallbackDp
             )
         openCreatorProfile(matched)
     }
