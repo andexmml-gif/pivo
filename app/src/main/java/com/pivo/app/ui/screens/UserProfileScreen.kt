@@ -192,8 +192,8 @@ fun UserProfileScreen(
 
     var targetDocSnapshot by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
     var isLoadingUser by remember(targetUserId) { mutableStateOf(initialUser == null) }
-    var reelsByCol by remember(targetUserId) {
-        mutableStateOf>>(emptyMap())
+    var userReels by remember(targetUserId, preloadedReels) {
+        mutableStateOf<List<ProfileReelItem>>(preloadedReels)
     }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -203,6 +203,19 @@ fun UserProfileScreen(
 
     DisposableEffect(targetUserId) {
         val regs = mutableListOf<ListenerRegistration>()
+        val collected = mutableListOf<ProfileReelItem>()
+        collected.addAll(preloadedReels)
+
+        fun syncReels() {
+            val unique = LinkedHashMap<String, ProfileReelItem>()
+            collected.sortedByDescending { item -> item.createdAt }.forEach { item ->
+                val key = "${item.videoUrl.take(60)}_${item.createdAt}"
+                if (!unique.containsKey(key)) {
+                    unique[key] = item
+                }
+            }
+            userReels = unique.values.toList()
+        }
 
         if (targetUserId.isNotBlank()) {
             regs += firestore.collection("pivo_users").document(targetUserId)
@@ -227,10 +240,12 @@ fun UserProfileScreen(
                     .whereEqualTo("userId", targetUserId)
                     .limit(40)
                     .addSnapshotListener { snap, _ ->
-                        val parsed: List<ProfileReelItem> = snap?.documents
-                            ?.mapNotNull { doc -> parseReelFromDoc(doc) }
-                            .orEmpty()
-                        reelsByCol = reelsByCol + (col to parsed)
+                        val parsed = snap?.documents?.mapNotNull { doc -> parseReelFromDoc(doc) }.orEmpty()
+                        collected.removeAll { existing ->
+                            parsed.any { p -> p.id == existing.id && p.videoUrl == existing.videoUrl }
+                        }
+                        collected.addAll(parsed)
+                        syncReels()
                     }
             }
         } else {
@@ -240,19 +255,6 @@ fun UserProfileScreen(
         onDispose {
             regs.forEach { it.remove() }
         }
-    }
-
-    val userReels: List<ProfileReelItem> = remember(reelsByCol, preloadedReels) {
-        val unique = LinkedHashMap<String, ProfileReelItem>()
-        val combined: List<ProfileReelItem> = reelsByCol.values.flatten() + preloadedReels
-        combined.sortedByDescending { item -> item.createdAt }
-            .forEach { item ->
-                val key = "${item.videoUrl.take(60)}_${item.createdAt}"
-                if (!unique.containsKey(key)) {
-                    unique[key] = item
-                }
-            }
-        unique.values.toList()
     }
 
     val username = remember(targetDocSnapshot, fallbackUser) {
