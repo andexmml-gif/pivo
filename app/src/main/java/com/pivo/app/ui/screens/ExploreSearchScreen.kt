@@ -32,8 +32,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,7 +55,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -136,28 +133,6 @@ private data class UploadedVideoEntry(
     val createdAt: Long = 0L
 )
 
-private data class BokaChatMsg(
-    val id: Long,
-    val fromUser: Boolean,
-    val text: String
-)
-
-private fun generateBokaAppGuideReply(question: String): String {
-    val q = question.lowercase(Locale.ROOT)
-    return when {
-        q.contains("reel") || q.contains("video") || q.contains("upload") || q.contains("create") ->
-            "PIVO mein video/reel upload karne ke liye bottom bar mein '+' (Create) par tap karo, apna video/reel chuno, caption aur #hashtags likho, aur post kar do. Post hote hi woh video Explore tab ki grid aur tumhari Profile mein dikhne lagega."
-        q.contains("follow back") || q.contains("follow") ->
-            "Jab koi creator tumhe follow karta hai, toh Explore mein uske card par 'Follow Back' button dikhta hai. Ek tap mein follow back ho jata hai, aur jo pehle se followed hain un par 'Following' dikhta hai."
-        q.contains("search") || q.contains("hashtag") || q.contains("#") ->
-            "Explore ke search bar mein tum kisi creator ka naam/@username, video ka caption/title, ya #hashtag likh sakte ho. Neeche wale #hashtag chips ya filter tabs (All, Creators, Videos, Hashtags) se bhi turant filter ho jata hai."
-        q.contains("profile") || q.contains("dp") || q.contains("coin") || q.contains("refresh") ->
-            "Kisi creator ke naam ya DP par tap karne par uski profile refresh hokar khulti hai. Apni Profile tab mein DP badalne, followers/following dekhne aur saved/uploaded reels check karne ka option milta hai."
-        else ->
-            "PIVO ek short-video aur creator discovery app hai: Explore se naye creators dhoondo, #hashtags aur video names search karo, kisi ki profile khol kar uske videos dekho, aur '+' se apni reels/videos share karo."
-    }
-}
-
 private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): String {
     val keys = listOf("avatarUrl", "photoUrl", "profileUrl", "profileImage", "dpUrl", "imageUrl", "avatar")
     for (k in keys) {
@@ -218,19 +193,8 @@ fun ExploreSearchScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") }
     var activeVideoPreview by remember { mutableStateOf(null as UploadedVideoEntry?) }
+    var inspectedUser by remember { mutableStateOf(null as PivoUser?) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-
-    var showBokaSheet by remember { mutableStateOf(false) }
-    var bokaInput by remember { mutableStateOf("") }
-    val bokaMessages = remember {
-        mutableStateListOf(
-            BokaChatMsg(
-                id = 1L,
-                fromUser = false,
-                text = "Namaste! Main Boka AI hoon. Mujhse poocho ki PIVO app kaise kaam karta hai — reels upload, follow back, hashtag search, ya profile ke baare mein."
-            )
-        )
-    }
 
     var firestoreUsers by remember { mutableStateOf(emptyList<PivoUser>()) }
     var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -328,7 +292,8 @@ fun ExploreSearchScreen(
                     bio = u.bio.ifBlank { existing?.bio.orEmpty() },
                     avatarUrl = resolvedDp,
                     isVerified = u.isVerified || (existing?.isVerified == true),
-                    followingList = if (u.followingList.isNotEmpty()) u.followingList else existing?.followingList.orEmpty()
+                    followingList = if (u.followingList.isNotEmpty()) u.followingList else existing?.followingList.orEmpty(),
+                    followersList = if (u.followersList.isNotEmpty()) u.followersList else existing?.followersList.orEmpty()
                 )
             }
         }
@@ -401,25 +366,11 @@ fun ExploreSearchScreen(
         }
     }
 
-    fun sendQuestionToBoka(promptText: String) {
-        val trimmed = promptText.trim()
-        if (trimmed.isEmpty()) return
-        val baseId = System.currentTimeMillis()
-        bokaMessages.add(BokaChatMsg(id = baseId, fromUser = true, text = trimmed))
-        bokaMessages.add(
-            BokaChatMsg(
-                id = baseId + 1L,
-                fromUser = false,
-                text = generateBokaAppGuideReply(trimmed)
-            )
-        )
-        bokaInput = ""
-    }
-
-    fun openFullProfileWithRefresh(targetUser: PivoUser) {
+    fun openTargetCreatorProfile(targetUser: PivoUser) {
         if (targetUser.uid.isBlank() || targetUser.uid == currentUid) return
-        refreshTrigger += 1
+        inspectedUser = targetUser
         onOpenUserProfileById(targetUser.uid)
+        onOpenUserProfile(targetUser)
         scope.launch {
             try {
                 val freshSnap = firestore.collection("pivo_users").document(targetUser.uid).get().await()
@@ -432,9 +383,9 @@ fun ExploreSearchScreen(
                     bio = freshObj?.bio?.ifBlank { targetUser.bio } ?: targetUser.bio,
                     avatarUrl = freshDp
                 )
+                inspectedUser = freshUser
                 onOpenUserProfile(freshUser)
             } catch (_: Exception) {
-                onOpenUserProfile(targetUser)
             }
         }
     }
@@ -500,209 +451,90 @@ fun ExploreSearchScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top-aligned Animated Multi-Style Headline Strip (fills top area cleanly)
+            // Top-Aligned Animated Multi-Style Headline + Single Refresh Button
             item {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+                        .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
                         .background(
                             Brush.verticalGradient(
-                                listOf(GlowCardBg.copy(alpha = 0.95f), GlowPlumBg.copy(alpha = 0.55f))
+                                listOf(GlowCardBg.copy(alpha = 0.96f), GlowPlumBg.copy(alpha = 0.5f))
                             )
                         )
                         .border(
                             1.dp,
                             Brush.horizontalGradient(listOf(GlowViolet.copy(alpha = 0.35f), GlowMagenta.copy(alpha = 0.25f))),
-                            RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                            RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(GlowMagenta.copy(alpha = 0.2f))
-                                        .border(1.dp, GlowMagenta.copy(alpha = 0.45f), CircleShape)
-                                        .padding(horizontal = 7.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = "${activeHeadline.badge} • ${headlineIndex + 1}/8",
-                                        color = GlowMagenta,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Text(
-                                    text = "${filteredCreators.size} creators • ${hydratedVideos.size} videos",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(3.dp))
-
-                            AnimatedContent(
-                                targetState = activeHeadline,
-                                transitionSpec = {
-                                    (fadeIn(tween(300)) + slideInVertically(tween(300)) { -it / 2 }) togetherWith
-                                        (fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 })
-                                },
-                                label = "explore_headline_anim"
-                            ) { itemStyle ->
-                                Text(
-                                    text = itemStyle.text,
-                                    color = itemStyle.color,
-                                    fontFamily = itemStyle.fontFamily,
-                                    fontStyle = itemStyle.fontStyle,
-                                    fontWeight = itemStyle.fontWeight,
-                                    letterSpacing = itemStyle.letterSpacingSp.sp,
-                                    fontSize = 21.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            IconButton(
-                                onClick = { showBokaSheet = true },
-                                modifier = Modifier
-                                    .size(35.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(GlowMagenta, GlowViolet)))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = "Boka AI Guide",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = { refreshTrigger += 1 },
-                                modifier = Modifier
-                                    .size(35.dp)
-                                    .clip(CircleShape)
-                                    .background(GlowCardBg)
-                                    .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh",
-                                    tint = GlowMagenta,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Boka AI App Guide Banner + Quick Topics
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(GlowCardBg, GlowPlumBg.copy(alpha = 0.9f))
-                            )
-                        )
-                        .border(
-                            1.dp,
-                            Brush.horizontalGradient(listOf(GlowMagenta.copy(alpha = 0.5f), GlowViolet.copy(alpha = 0.4f))),
-                            RoundedCornerShape(18.dp)
-                        )
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showBokaSheet = true },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(GlowMagenta, GlowViolet))),
-                                contentAlignment = Alignment.Center
+                                    .background(GlowMagenta.copy(alpha = 0.2f))
+                                    .border(1.dp, GlowMagenta.copy(alpha = 0.45f), CircleShape)
+                                    .padding(horizontal = 7.dp, vertical = 1.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Column {
                                 Text(
-                                    text = "Boka AI • App Guide",
-                                    color = TextPrimary,
-                                    fontSize = 13.5.sp,
+                                    text = "${activeHeadline.badge} • ${headlineIndex + 1}/8",
+                                    color = GlowMagenta,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = "Janiye PIVO app kaise kaam karta hai",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
                             }
+                            Text(
+                                text = "${filteredCreators.size} creators • ${hydratedVideos.size} videos",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
                         }
 
-                        Text(
-                            text = "Ask AI",
-                            color = GlowMagenta,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        AnimatedContent(
+                            targetState = activeHeadline,
+                            transitionSpec = {
+                                (fadeIn(tween(300)) + slideInVertically(tween(300)) { -it / 2 }) togetherWith
+                                    (fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 })
+                            },
+                            label = "explore_headline_anim"
+                        ) { itemStyle ->
+                            Text(
+                                text = itemStyle.text,
+                                color = itemStyle.color,
+                                fontFamily = itemStyle.fontFamily,
+                                fontStyle = itemStyle.fontStyle,
+                                fontWeight = itemStyle.fontWeight,
+                                letterSpacing = itemStyle.letterSpacingSp.sp,
+                                fontSize = 21.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val quickPrompts = listOf(
-                            "App kaise kaam karta hai?",
-                            "Reels kaise upload karein?",
-                            "Follow back kab aata hai?",
-                            "Hashtag search kaise karein?"
+                    IconButton(
+                        onClick = { refreshTrigger += 1 },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(GlowCardBg)
+                            .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh",
+                            tint = GlowMagenta,
+                            modifier = Modifier.size(18.dp)
                         )
-                        items(quickPrompts) { prompt ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(GlowVoidBg.copy(alpha = 0.7f))
-                                    .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
-                                    .clickable {
-                                        sendQuestionToBoka(prompt)
-                                        showBokaSheet = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = prompt,
-                                    color = Color(0xFFF5D0FE),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -847,7 +679,7 @@ fun ExploreSearchScreen(
                                     ),
                                     RoundedCornerShape(18.dp)
                                 )
-                                .clickable { openFullProfileWithRefresh(creator) }
+                                .clickable { openTargetCreatorProfile(creator) }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -855,7 +687,7 @@ fun ExploreSearchScreen(
                                 avatarUrl = creator.avatarUrl,
                                 fallbackInitial = initialLetter,
                                 sizeDp = 46,
-                                modifier = Modifier.clickable { openFullProfileWithRefresh(creator) }
+                                modifier = Modifier.clickable { openTargetCreatorProfile(creator) }
                             )
 
                             Spacer(modifier = Modifier.width(12.dp))
@@ -863,7 +695,7 @@ fun ExploreSearchScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { openFullProfileWithRefresh(creator) }
+                                    .clickable { openTargetCreatorProfile(creator) }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -932,7 +764,7 @@ fun ExploreSearchScreen(
                                 }
 
                                 OutlinedButton(
-                                    onClick = { openFullProfileWithRefresh(creator) },
+                                    onClick = { openTargetCreatorProfile(creator) },
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier.height(28.dp)
@@ -1010,7 +842,7 @@ fun ExploreSearchScreen(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { openFullProfileWithRefresh(owner) },
+                                    .clickable { openTargetCreatorProfile(owner) },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -1090,10 +922,21 @@ fun ExploreSearchScreen(
             }
         }
 
-        if (showBokaSheet) {
+        // Instagram-style Other User Profile Sheet (shows clicked creator's profile & reels, never currentUser)
+        val targetProfileUser = inspectedUser
+        if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val isFollowed = followingList.contains(targetProfileUser.uid)
+            val userReels = remember(hydratedVideos, targetProfileUser.uid, targetProfileUser.username) {
+                hydratedVideos.filter {
+                    it.ownerUid == targetProfileUser.uid ||
+                        (it.username.isNotBlank() && it.username.equals(targetProfileUser.username, ignoreCase = true))
+                }
+            }
+            val handleText = targetProfileUser.username.ifBlank { targetProfileUser.uid.take(8) }
+
             ModalBottomSheet(
-                onDismissRequest = { showBokaSheet = false },
+                onDismissRequest = { inspectedUser = null },
                 sheetState = sheetState,
                 containerColor = GlowPlumBg,
                 contentColor = TextPrimary
@@ -1101,91 +944,157 @@ fun ExploreSearchScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Boka AI • Kaise Kaam Karta Hai App",
-                        color = GlowMagenta,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(bokaMessages, key = { it.id }) { msg ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.86f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (msg.fromUser) GlowViolet.copy(alpha = 0.35f)
-                                            else GlowCardBg
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (msg.fromUser) GlowMagenta.copy(alpha = 0.45f)
-                                            else GlowViolet.copy(alpha = 0.25f),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = msg.text,
-                                        color = TextPrimary,
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 17.sp
+                        CreatorDpAvatar(
+                            avatarUrl = targetProfileUser.avatarUrl,
+                            fallbackInitial = handleText.take(1).uppercase(Locale.ROOT).ifBlank { "U" },
+                            sizeDp = 58
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = targetProfileUser.fullName.ifBlank { handleText },
+                                    color = TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (targetProfileUser.isVerified) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Verified",
+                                        tint = GlowMagenta,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
+                            }
+                            Text(
+                                text = "@$handleText",
+                                color = GlowMagenta,
+                                fontSize = 12.5.sp
+                            )
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "${userReels.size} Reels",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${targetProfileUser.followersList.size} Followers",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${targetProfileUser.followingList.size} Following",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
 
+                    if (targetProfileUser.bio.isNotBlank()) {
+                        Text(
+                            text = targetProfileUser.bio,
+                            color = TextSecondary,
+                            fontSize = 12.5.sp
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = bokaInput,
-                            onValueChange = { bokaInput = it },
-                            placeholder = {
-                                Text("Poocho app ke baare mein...", color = TextSecondary, fontSize = 12.5.sp)
-                            },
-                            singleLine = true,
+                        Button(
+                            onClick = { toggleFollow(targetProfileUser, isFollowed) },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = GlowCardBg,
-                                unfocusedContainerColor = GlowCardBg,
-                                focusedBorderColor = GlowMagenta,
-                                unfocusedBorderColor = GlowViolet.copy(alpha = 0.35f),
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFollowed) CosmicSurface else GlowMagenta
                             )
-                        )
-                        IconButton(
-                            onClick = { sendQuestionToBoka(bokaInput) },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(GlowMagenta, GlowViolet)))
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = if (isFollowed) "Following" else "Follow",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
                             )
+                        }
+                        OutlinedButton(
+                            onClick = { inspectedUser = null },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Close", color = TextPrimary)
+                        }
+                    }
+
+                    Text(
+                        text = "@$handleText's Videos (${userReels.size})",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (userReels.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(GlowCardBg)
+                                .padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Is user ne abhi koi video upload nahi kiya hai.",
+                                color = TextSecondary,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(userReels.chunked(3)) { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    for (i in 0 until 3) {
+                                        val v = row.getOrNull(i)
+                                        if (v != null) {
+                                            ProfileStyleVideoTile(
+                                                video = v,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    inspectedUser = null
+                                                    onOpenVideo(v.id, v.mediaUrl, v.titleOrCaption)
+                                                }
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
