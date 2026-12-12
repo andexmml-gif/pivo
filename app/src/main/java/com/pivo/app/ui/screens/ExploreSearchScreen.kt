@@ -409,21 +409,23 @@ fun ExploreSearchScreen(
             if (cleanUid.isNotBlank()) {
                 val existing = byId[cleanUid]
                 val cleanUname = u.username.trim().removePrefix("@")
-                    .ifBlank { existing?.username.orEmpty().removePrefix("@") }
+                    .ifBlank { existing?.username?.removePrefix("@") ?: "" }
+                val uidDp: String = dpByUid[cleanUid] ?: ""
+                val unameDp: String = dpByUsername[cleanUname.lowercase(Locale.ROOT)] ?: ""
                 val resolvedDp = u.avatarUrl.trim()
-                    .ifBlank { existing?.avatarUrl.orEmpty().trim() }
-                    .ifBlank { dpByUid.get(cleanUid).orEmpty().trim() }
-                    .ifBlank { dpByUsername.get(cleanUname.lowercase(Locale.ROOT)).orEmpty().trim() }
+                    .ifBlank { existing?.avatarUrl?.trim() ?: "" }
+                    .ifBlank { uidDp.trim() }
+                    .ifBlank { unameDp.trim() }
 
                 byId[cleanUid] = (existing ?: u).copy(
                     uid = cleanUid,
                     username = cleanUname,
-                    fullName = u.fullName.trim().ifBlank { existing?.fullName.orEmpty() },
-                    bio = u.bio.trim().ifBlank { existing?.bio.orEmpty() },
+                    fullName = u.fullName.trim().ifBlank { existing?.fullName ?: "" },
+                    bio = u.bio.trim().ifBlank { existing?.bio ?: "" },
                     avatarUrl = resolvedDp,
                     isVerified = u.isVerified || (existing?.isVerified == true),
-                    followingList = if (u.followingList.isNotEmpty()) u.followingList else existing?.followingList.orEmpty(),
-                    followersList = if (u.followersList.isNotEmpty()) u.followersList else existing?.followersList.orEmpty()
+                    followingList = if (u.followingList.isNotEmpty()) u.followingList else (existing?.followingList ?: emptyList()),
+                    followersList = if (u.followersList.isNotEmpty()) u.followersList else (existing?.followersList ?: emptyList())
                 )
             }
         }
@@ -437,18 +439,20 @@ fun ExploreSearchScreen(
     val hydratedVideos: List<UploadedVideoEntry> = remember(rawVideosList, dpByUid, dpByUsername, mergedAllUsers) {
         val userMap = mergedAllUsers.associateBy { it.uid }
         val deduped = LinkedHashMap<String, UploadedVideoEntry>()
-        val sortedList: List<UploadedVideoEntry> = rawVideosList.sortedByDescending { item: UploadedVideoEntry -> item.createdAt }
+        val sortedList: List<UploadedVideoEntry> = rawVideosList.sortedByDescending { item -> item.createdAt }
 
-        for (video: UploadedVideoEntry in sortedList) {
+        for (video in sortedList) {
             val cleanHandle = video.username.removePrefix("@").trim()
-            val matchedUser = userMap.get(video.ownerUid) ?: mergedAllUsers.firstOrNull {
+            val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
                 it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
             }
-            val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
+            val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid ?: "" }
+            val uidDp: String = dpByUid[resolvedOwnerUid] ?: ""
+            val unameDp: String = dpByUsername[cleanHandle.lowercase(Locale.ROOT)] ?: ""
             val liveDp = video.avatarUrl.trim()
-                .ifBlank { matchedUser?.avatarUrl.orEmpty().trim() }
-                .ifBlank { dpByUid.get(resolvedOwnerUid).orEmpty().trim() }
-                .ifBlank { dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)).orEmpty().trim() }
+                .ifBlank { matchedUser?.avatarUrl?.trim() ?: "" }
+                .ifBlank { uidDp.trim() }
+                .ifBlank { unameDp.trim() }
 
             val hydrated = video.copy(
                 ownerUid = resolvedOwnerUid,
@@ -529,9 +533,9 @@ fun ExploreSearchScreen(
 
     fun openCreatorByHandleOrId(userId: String, username: String) {
         val cleanHandle = username.removePrefix("@").trim()
-        val fallbackDp = dpByUid.get(userId).orEmpty().ifBlank {
-            dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)).orEmpty()
-        }
+        val uidDp: String = dpByUid[userId] ?: ""
+        val unameDp: String = dpByUsername[cleanHandle.lowercase(Locale.ROOT)] ?: ""
+        val fallbackDp = uidDp.ifBlank { unameDp }
         val matched = mergedAllUsers.firstOrNull { it.uid == userId && userId.isNotBlank() }
             ?: mergedAllUsers.firstOrNull {
                 cleanHandle.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
