@@ -204,7 +204,7 @@ private fun parseHashtags(text: String): List<String> {
     if (text.isBlank()) return emptyList()
     return Regex("#([A-Za-z0-9_]+)")
         .findAll(text)
-        .map { "#" + it.groupValues[1].lowercase(Locale.ROOT) }
+        .map { matchResult -> "#" + matchResult.groupValues[1].lowercase(Locale.ROOT) }
         .distinct()
         .toList()
 }
@@ -410,8 +410,8 @@ fun ExploreSearchScreen(
                 val existing = byId[cleanUid]
                 val cleanUname = u.username.trim().removePrefix("@")
                     .ifBlank { existing?.username?.removePrefix("@") ?: "" }
-                val uidDp: String = dpByUid[cleanUid] ?: ""
-                val unameDp: String = dpByUsername[cleanUname.lowercase(Locale.ROOT)] ?: ""
+                val uidDp: String = dpByUid.get(cleanUid) ?: ""
+                val unameDp: String = dpByUsername.get(cleanUname.lowercase(Locale.ROOT)) ?: ""
                 val resolvedDp = u.avatarUrl.trim()
                     .ifBlank { existing?.avatarUrl?.trim() ?: "" }
                     .ifBlank { uidDp.trim() }
@@ -443,12 +443,12 @@ fun ExploreSearchScreen(
 
         for (video in sortedList) {
             val cleanHandle = video.username.removePrefix("@").trim()
-            val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
+            val matchedUser = userMap.get(video.ownerUid) ?: mergedAllUsers.firstOrNull {
                 it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
             }
             val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid ?: "" }
-            val uidDp: String = dpByUid[resolvedOwnerUid] ?: ""
-            val unameDp: String = dpByUsername[cleanHandle.lowercase(Locale.ROOT)] ?: ""
+            val uidDp: String = dpByUid.get(resolvedOwnerUid) ?: ""
+            val unameDp: String = dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)) ?: ""
             val liveDp = video.avatarUrl.trim()
                 .ifBlank { matchedUser?.avatarUrl?.trim() ?: "" }
                 .ifBlank { uidDp.trim() }
@@ -533,8 +533,8 @@ fun ExploreSearchScreen(
 
     fun openCreatorByHandleOrId(userId: String, username: String) {
         val cleanHandle = username.removePrefix("@").trim()
-        val uidDp: String = dpByUid[userId] ?: ""
-        val unameDp: String = dpByUsername[cleanHandle.lowercase(Locale.ROOT)] ?: ""
+        val uidDp: String = dpByUid.get(userId) ?: ""
+        val unameDp: String = dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)) ?: ""
         val fallbackDp = uidDp.ifBlank { unameDp }
         val matched = mergedAllUsers.firstOrNull { it.uid == userId && userId.isNotBlank() }
             ?: mergedAllUsers.firstOrNull {
