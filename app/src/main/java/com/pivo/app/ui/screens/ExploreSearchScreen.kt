@@ -279,11 +279,9 @@ private fun parseReelDocs(
             ?: data["imageUrl"]?.toString()
             ?: "").trim()
 
-        val vidDp = extractDpFromDoc(doc).ifBlank {
-            dpByUid.get(owner).orEmpty().ifBlank {
-                dpByUsername.get(uname.lowercase(Locale.ROOT)).orEmpty()
-            }
-        }
+        val uidDp = dpByUid.entries.firstOrNull { it.key == owner }?.value ?: ""
+        val unameDp = dpByUsername.entries.firstOrNull { it.key == uname.lowercase(Locale.ROOT) }?.value ?: ""
+        val vidDp = extractDpFromDoc(doc).ifBlank { uidDp.ifBlank { unameDp } }
 
         val createdTs = (data["createdAt"] as? Number)?.toLong()
             ?: (data["timestamp"] as? Number)?.toLong()
@@ -410,8 +408,8 @@ fun ExploreSearchScreen(
                 val existing = byId[cleanUid]
                 val cleanUname = u.username.trim().removePrefix("@")
                     .ifBlank { existing?.username?.removePrefix("@") ?: "" }
-                val uidDp: String = dpByUid.get(cleanUid) ?: ""
-                val unameDp: String = dpByUsername.get(cleanUname.lowercase(Locale.ROOT)) ?: ""
+                val uidDp: String = dpByUid.entries.firstOrNull { it.key == cleanUid }?.value ?: ""
+                val unameDp: String = dpByUsername.entries.firstOrNull { it.key == cleanUname.lowercase(Locale.ROOT) }?.value ?: ""
                 val resolvedDp = u.avatarUrl.trim()
                     .ifBlank { existing?.avatarUrl?.trim() ?: "" }
                     .ifBlank { uidDp.trim() }
@@ -443,12 +441,12 @@ fun ExploreSearchScreen(
 
         for (video in sortedList) {
             val cleanHandle = video.username.removePrefix("@").trim()
-            val matchedUser = userMap.get(video.ownerUid) ?: mergedAllUsers.firstOrNull {
+            val matchedUser = userMap.entries.firstOrNull { it.key == video.ownerUid }?.value ?: mergedAllUsers.firstOrNull {
                 it.username.isNotBlank() && it.username.equals(cleanHandle, ignoreCase = true)
             }
             val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid ?: "" }
-            val uidDp: String = dpByUid.get(resolvedOwnerUid) ?: ""
-            val unameDp: String = dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)) ?: ""
+            val uidDp: String = dpByUid.entries.firstOrNull { it.key == resolvedOwnerUid }?.value ?: ""
+            val unameDp: String = dpByUsername.entries.firstOrNull { it.key == cleanHandle.lowercase(Locale.ROOT) }?.value ?: ""
             val liveDp = video.avatarUrl.trim()
                 .ifBlank { matchedUser?.avatarUrl?.trim() ?: "" }
                 .ifBlank { uidDp.trim() }
@@ -533,8 +531,8 @@ fun ExploreSearchScreen(
 
     fun openCreatorByHandleOrId(userId: String, username: String) {
         val cleanHandle = username.removePrefix("@").trim()
-        val uidDp: String = dpByUid.get(userId) ?: ""
-        val unameDp: String = dpByUsername.get(cleanHandle.lowercase(Locale.ROOT)) ?: ""
+        val uidDp: String = dpByUid.entries.firstOrNull { it.key == userId }?.value ?: ""
+        val unameDp: String = dpByUsername.entries.firstOrNull { it.key == cleanHandle.lowercase(Locale.ROOT) }?.value ?: ""
         val fallbackDp = uidDp.ifBlank { unameDp }
         val matched = mergedAllUsers.firstOrNull { it.uid == userId && userId.isNotBlank() }
             ?: mergedAllUsers.firstOrNull {
