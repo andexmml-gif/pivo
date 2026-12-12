@@ -82,11 +82,11 @@ import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
-import kotlinx.coroutines.flow.catch
 import java.util.Locale
+import kotlinx.coroutines.flow.catch
 
 @Immutable
-private data class ProfileReelItem(
+data class ProfileReelItem(
     val id: String,
     val videoUrl: String,
     val thumbnailUrl: String,
@@ -96,7 +96,7 @@ private data class ProfileReelItem(
 
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
     val clean = raw.trim()
-    if (clean.isBlank() || clean.startsWith("http")) return null
+    if (clean.isBlank() || clean.startsWith("http", ignoreCase = true)) return null
     return try {
         val pureBase64 = if (clean.contains("base64,")) {
             clean.substringAfter("base64,")
@@ -112,8 +112,8 @@ private fun decodeProfileBase64Safe(raw: String): Bitmap? {
 
 private fun isProfileMediaSupported(url: String): Boolean {
     val clean = url.trim()
-    return clean.startsWith("http") ||
-        clean.startsWith("data:image") ||
+    return clean.startsWith("http", ignoreCase = true) ||
+        clean.startsWith("data:image", ignoreCase = true) ||
         decodeProfileBase64Safe(clean) != null
 }
 
@@ -131,7 +131,11 @@ private fun extractBestAvatar(doc: DocumentSnapshot?, fallbackUser: PivoUser?): 
         ?: doc?.get("avatar")?.toString()
         ?: doc?.get("profilePic")?.toString()
         .orEmpty()).trim()
-    return fromDoc.ifBlank { fallbackUser?.avatarUrl.orEmpty().trim() }
+    return if (fromDoc.isNotBlank() && !fromDoc.equals("null", ignoreCase = true)) {
+        fromDoc
+    } else {
+        fallbackUser?.avatarUrl.orEmpty().trim()
+    }
 }
 
 private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
@@ -145,7 +149,7 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
         ?: data["imageUrl"]?.toString()
         .orEmpty()).trim().ifBlank { videoUrl }
 
-    val isVideo = data["isReelVideo"] as? Boolean
+    val isVideo = (data["isReelVideo"] as? Boolean)
         ?: (data["mediaType"]?.toString()?.equals("video", ignoreCase = true) == true)
         ?: isProfileVideoUrl(videoUrl)
 
@@ -171,7 +175,9 @@ fun UserProfileScreen(
     repository: PivoRepository,
     onBack: () -> Unit,
     onOpenReels: (String?) -> Unit = {},
-    onOpenChatWithUser: (String) -> Unit = {}
+    onOpenChatWithUser: (String) -> Unit = {},
+    initialUser: PivoUser? = null,
+    preloadedReels: List<ProfileReelItem> = emptyList()
 ) {
     val context = LocalContext.current
     val firestore = remember { FirebaseFirestore.getInstance() }
@@ -184,14 +190,14 @@ fun UserProfileScreen(
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
     var targetDocSnapshot by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
-    var isLoadingUser by remember(targetUserId) { mutableStateOf(true) }
+    var isLoadingUser by remember(targetUserId) { mutableStateOf(initialUser == null) }
     var reelsByCol by remember(targetUserId) {
         mutableStateOf>>(emptyMap())
     }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val fallbackUser = remember(allUsers, targetUserId) {
-        allUsers.find { it.uid == targetUserId }
+    val fallbackUser = remember(allUsers, targetUserId, initialUser) {
+        allUsers.find { it.uid == targetUserId } ?: initialUser
     }
 
     DisposableEffect(targetUserId) {
@@ -204,13 +210,13 @@ fun UserProfileScreen(
                         targetDocSnapshot = snap
                         isLoadingUser = false
                     } else {
-                        firestore.collection("users").document(targetUserId)
+                        regs += firestore.collection("users").document(targetUserId)
                             .addSnapshotListener { fallbackSnap, _ ->
                                 if (fallbackSnap != null && fallbackSnap.exists()) {
                                     targetDocSnapshot = fallbackSnap
                                 }
                                 isLoadingUser = false
-                            }.let { regs += it }
+                            }
                     }
                 }
 
@@ -220,8 +226,8 @@ fun UserProfileScreen(
                     .whereEqualTo("userId", targetUserId)
                     .limit(40)
                     .addSnapshotListener { snap, _ ->
-                        val parsed = snap?.documents
-                            ?.mapNotNull { parseReelFromDoc(it) }
+                        val parsed: List<ProfileReelItem> = snap?.documents
+                            ?.mapNotNull { doc -> parseReelFromDoc(doc) }
                             .orEmpty()
                         reelsByCol = reelsByCol + (col to parsed)
                     }
@@ -235,11 +241,11 @@ fun UserProfileScreen(
         }
     }
 
-    val userReels = remember(reelsByCol) {
+    val userReels: List<ProfileReelItem> = remember(reelsByCol, preloadedReels) {
         val unique = LinkedHashMap<String, ProfileReelItem>()
-        reelsByCol.values.flatten()
-            .sortedByDescending { it.createdAt }
-            .forEach { item ->
+        val combined: List<ProfileReelItem> = reelsByCol.values.flatten() + preloadedReels
+        combined.sortedByDescending { reel: ProfileReelItem -> reel.createdAt }
+            .forEach { item: ProfileReelItem ->
                 val key = "${item.videoUrl.take(60)}_${item.createdAt}"
                 if (!unique.containsKey(key)) {
                     unique[key] = item
@@ -251,7 +257,7 @@ fun UserProfileScreen(
     val username = remember(targetDocSnapshot, fallbackUser) {
         (targetDocSnapshot?.getString("username")
             ?: fallbackUser?.username
-            ?: "pivo_user").trim().ifBlank { "pivo_user" }
+            ?: "pivo_user").trim().removePrefix("@").ifBlank { "pivo_user" }
     }
 
     val fullName = remember(targetDocSnapshot, fallbackUser) {
@@ -278,11 +284,13 @@ fun UserProfileScreen(
     }
 
     val followersList = remember(targetDocSnapshot, fallbackUser) {
+        @Suppress("UNCHECKED_CAST")
         (targetDocSnapshot?.get("followersList") as? List<*>)?.mapNotNull { it?.toString() }
             ?: fallbackUser?.followersList.orEmpty()
     }
 
     val followingList = remember(targetDocSnapshot, fallbackUser) {
+        @Suppress("UNCHECKED_CAST")
         (targetDocSnapshot?.get("followingList") as? List<*>)?.mapNotNull { it?.toString() }
             ?: fallbackUser?.followingList.orEmpty()
     }
@@ -311,7 +319,6 @@ fun UserProfileScreen(
         contentPadding = PaddingValues(bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top bar with handle and menu
         item(key = "profile_top_bar") {
             Row(
                 modifier = Modifier
@@ -379,7 +386,6 @@ fun UserProfileScreen(
             }
         }
 
-        // Unified Profile Card (DP + Name/Badge + Stats + Bio)
         item(key = "profile_header_card") {
             Column(
                 modifier = Modifier
@@ -483,7 +489,6 @@ fun UserProfileScreen(
             }
         }
 
-        // Action Buttons Row
         if (!isSelf && targetUserId.isNotBlank()) {
             item(key = "profile_action_buttons") {
                 Row(
@@ -564,7 +569,6 @@ fun UserProfileScreen(
             }
         }
 
-        // Uploaded Videos / Reels Section
         item(key = "uploaded_videos_section") {
             Column(
                 modifier = Modifier
@@ -681,7 +685,7 @@ private fun ProfileAvatarView(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-    } else if (avatarUrl.startsWith("http")) {
+    } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(context)
                 .data(avatarUrl)
@@ -749,7 +753,7 @@ private fun ProfileReelGridTile(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-        } else if (reel.thumbnailUrl.startsWith("http")) {
+        } else if (reel.thumbnailUrl.startsWith("http", ignoreCase = true)) {
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(reel.thumbnailUrl)
