@@ -47,6 +47,8 @@ import com.pivo.app.ui.screens.ProfileNavGestureBox
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
 import com.pivo.app.ui.screens.SpinAndSettingsView
+import com.pivo.app.ui.screens.UploadedVideoEntry
+import com.pivo.app.ui.screens.UserProfileScreen
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.PivoTheme
@@ -89,6 +91,10 @@ private fun PivoRootApp(repository: PivoRepository) {
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
 
+    // Other creator's profile opened from Explore or Reels
+    var visitedUserProfile by remember { mutableStateOf<PivoUser?>(null) }
+    var visitedUserReels by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
+
     // Track tab stack so back returns where user came from and settles on HOME
     val tabHistory = remember { mutableStateListOf<MainTab>() }
 
@@ -104,7 +110,11 @@ private fun PivoRootApp(repository: PivoRepository) {
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
+    val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
+    val allUsers by allUsersFlow.collectAsState(initial = ArrayList())
+
     fun switchTab(target: MainTab) {
+        visitedUserProfile = null
         if (target == MainTab.CREATE) {
             studioOriginTab = if (currentTab == MainTab.CREATE) MainTab.HOME else currentTab
             studioInitialMode = "post"
@@ -167,23 +177,34 @@ private fun PivoRootApp(repository: PivoRepository) {
     }
 
     // System Back Handling for overlays & nested screens (never closes app unintentionally)
-    BackHandler(enabled = !showAuth && showSpinAndSettings) {
+    BackHandler(enabled = !showAuth && visitedUserProfile != null) {
+        visitedUserProfile = null
+    }
+
+    BackHandler(enabled = !showAuth && visitedUserProfile == null && showSpinAndSettings) {
         showSpinAndSettings = false
     }
 
-    BackHandler(enabled = !showAuth && !showSpinAndSettings && activeChatId != null) {
+    BackHandler(
+        enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId != null
+    ) {
         activeChatId = null
     }
 
     BackHandler(
-        enabled = !showAuth && !showSpinAndSettings && activeChatId == null && showStoryStudio
+        enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId == null && showStoryStudio
     ) {
         showStoryStudio = false
         currentTab = storyOriginTab
     }
 
     BackHandler(
-        enabled = !showAuth && !showSpinAndSettings && activeChatId == null && !showStoryStudio && showStudioEditor
+        enabled = !showAuth &&
+            visitedUserProfile == null &&
+            !showSpinAndSettings &&
+            activeChatId == null &&
+            !showStoryStudio &&
+            showStudioEditor
     ) {
         showStudioEditor = false
         currentTab = studioOriginTab
@@ -191,6 +212,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     BackHandler(
         enabled = !showAuth &&
+            visitedUserProfile == null &&
             !showSpinAndSettings &&
             activeChatId == null &&
             !showStoryStudio &&
@@ -205,6 +227,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             repository = repository,
             onAuthenticated = {
                 showAuth = false
+                visitedUserProfile = null
                 tabHistory.clear()
                 currentTab = MainTab.HOME
             }
@@ -218,6 +241,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             onBackClick = { showSpinAndSettings = false },
             onSignedOut = {
                 auth.signOut()
+                visitedUserProfile = null
                 showSpinAndSettings = false
                 activeChatId = null
                 showStoryStudio = false
@@ -270,6 +294,22 @@ private fun PivoRootApp(repository: PivoRepository) {
                 showStudioEditor = false
                 tabHistory.clear()
                 currentTab = if (studioInitialMode == "reel") MainTab.REELS else MainTab.HOME
+            }
+        )
+        return
+    }
+
+    val activeVisitedUser = visitedUserProfile
+    if (activeVisitedUser != null && activeVisitedUser.uid != auth.currentUser?.uid) {
+        UserProfileScreen(
+            repository = repository,
+            targetUser = activeVisitedUser,
+            userReels = visitedUserReels,
+            onBack = { visitedUserProfile = null },
+            onOpenReel = { reel ->
+                visitedUserProfile = null
+                selectedReelTarget = reel.id
+                currentTab = MainTab.REELS
             }
         )
         return
@@ -340,7 +380,16 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.EXPLORE -> ExploreSearchScreen(
                     repository = repository,
-                    onOpenUserProfile = { _ -> switchTab(MainTab.PROFILE) }
+                    onOpenUserProfile = { target ->
+                        visitedUserProfile = target
+                        visitedUserReels = emptyList()
+                    },
+                    onOpenUserProfileById = { uid ->
+                        val found = allUsers.firstOrNull { it.uid == uid }
+                        if (found != null) {
+                            visitedUserProfile = found
+                        }
+                    }
                 )
 
                 MainTab.CREATE -> HomeFeedScreen(
