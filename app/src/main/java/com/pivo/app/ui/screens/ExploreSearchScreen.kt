@@ -1,7 +1,6 @@
 package com.pivo.app.ui.screens
 
 import android.net.Uri
-import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
@@ -44,6 +43,8 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -51,6 +52,9 @@ import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +62,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -253,10 +258,12 @@ fun ExploreSearchScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") }
+    var reelFeedList by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
     var reelStartIndex by remember { mutableStateOf(null as Int?) }
     var selectedCreator by remember { mutableStateOf(null as PivoUser?) }
     var selectedCreatorJoinedMonth by remember { mutableStateOf("PIVO Early Member") }
     var showAboutSection by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var blockedUserIds by remember { mutableStateOf(setOf<String>()) }
     var mutedUserIds by remember { mutableStateOf(setOf<String>()) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
@@ -325,7 +332,9 @@ fun ExploreSearchScreen(
 
                 val likesList = doc.get("likes") as? List<*>
                 val likesNum = (doc.getLong("likesCount")?.toInt()) ?: likesList?.size ?: 0
-                val owner = doc.getString("userId") ?: doc.getString("uid").orEmpty()
+                val owner = doc.getString("userId")
+                    ?: doc.getString("uid")
+                    ?: doc.getString("ownerId").orEmpty()
                 val uname = doc.getString("username") ?: "pivo_user"
                 val vidDp = extractDpFromDoc(doc).ifBlank {
                     dpByUid[owner].orEmpty().ifBlank {
@@ -384,14 +393,21 @@ fun ExploreSearchScreen(
     val hydratedVideos: List<UploadedVideoEntry> = remember(uploadedVideos, dpByUid, dpByUsername, mergedAllUsers) {
         val userMap = mergedAllUsers.associateBy { it.uid }
         uploadedVideos.map { video ->
-            val liveDp = video.avatarUrl.ifBlank {
-                userMap[video.ownerUid]?.avatarUrl.orEmpty()
-            }.ifBlank {
-                dpByUid[video.ownerUid].orEmpty()
-            }.ifBlank {
-                dpByUsername[video.username.lowercase(Locale.ROOT)].orEmpty()
+            val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
+                it.username.isNotBlank() && it.username.equals(video.username.removePrefix("@"), ignoreCase = true)
             }
-            video.copy(avatarUrl = liveDp)
+            val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid.orEmpty() }
+            val liveDp = video.avatarUrl.ifBlank {
+                matchedUser?.avatarUrl.orEmpty()
+            }.ifBlank {
+                dpByUid[resolvedOwnerUid].orEmpty()
+            }.ifBlank {
+                dpByUsername[video.username.removePrefix("@").lowercase(Locale.ROOT)].orEmpty()
+            }
+            video.copy(
+                ownerUid = resolvedOwnerUid,
+                avatarUrl = liveDp
+            )
         }
     }
 
@@ -454,6 +470,7 @@ fun ExploreSearchScreen(
         if (resolvedTarget.uid.isBlank() || resolvedTarget.uid == currentUid) return
 
         showAboutSection = false
+        showMoreMenu = false
         selectedCreatorJoinedMonth = joinedMonthByUid[resolvedTarget.uid] ?: "PIVO Early Member"
         selectedCreator = resolvedTarget
         onOpenUserProfileById(resolvedTarget.uid)
@@ -464,12 +481,19 @@ fun ExploreSearchScreen(
                 val freshObj = freshSnap.toObject(PivoUser::class.java)
                 val freshDp = extractDpFromDoc(freshSnap, freshObj?.avatarUrl ?: resolvedTarget.avatarUrl)
                 selectedCreatorJoinedMonth = extractCreatedAtMonth(freshSnap)
+                val freshFollowing = (freshSnap.get("followingList") as? List<*>)?.mapNotNull { it?.toString() }
+                    ?: freshObj?.followingList.orEmpty()
+                val freshFollowers = (freshSnap.get("followersList") as? List<*>)?.mapNotNull { it?.toString() }
+                    ?: freshObj?.followersList.orEmpty()
+
                 val freshUser = (freshObj ?: resolvedTarget).copy(
                     uid = resolvedTarget.uid,
                     username = freshObj?.username?.ifBlank { resolvedTarget.username } ?: resolvedTarget.username,
                     fullName = freshObj?.fullName?.ifBlank { resolvedTarget.fullName } ?: resolvedTarget.fullName,
                     bio = freshObj?.bio?.ifBlank { resolvedTarget.bio } ?: resolvedTarget.bio,
-                    avatarUrl = freshDp
+                    avatarUrl = freshDp,
+                    followingList = freshFollowing,
+                    followersList = freshFollowers
                 )
                 selectedCreator = freshUser
             } catch (_: Exception) {
@@ -479,14 +503,25 @@ fun ExploreSearchScreen(
 
     fun openScrollableReelsFeed(videoList: List<UploadedVideoEntry>, clickedVideo: UploadedVideoEntry) {
         val idx = videoList.indexOfFirst { it.id == clickedVideo.id && it.mediaUrl == clickedVideo.mediaUrl }
+        reelFeedList = videoList
         reelStartIndex = if (idx >= 0) idx else 0
         onOpenVideo(clickedVideo.id, clickedVideo.mediaUrl, clickedVideo.titleOrCaption)
         onOpenReelsFeed(clickedVideo.id)
     }
 
     fun toggleFollow(targetUser: PivoUser, isFollowed: Boolean) {
-        if (currentUid.isBlank()) return
+        if (currentUid.isBlank() || targetUser.uid.isBlank()) return
         val displayUsername = targetUser.username.ifBlank { targetUser.uid.take(8) }
+
+        if (selectedCreator?.uid == targetUser.uid) {
+            val updatedFollowers = if (isFollowed) {
+                targetUser.followersList.filterNot { it == currentUid }
+            } else {
+                (targetUser.followersList + currentUid).distinct()
+            }
+            selectedCreator = targetUser.copy(followersList = updatedFollowers)
+        }
+
         scope.launch {
             try {
                 val myRef = firestore.collection("pivo_users").document(currentUid)
@@ -582,7 +617,6 @@ fun ExploreSearchScreen(
                 .fillMaxSize()
                 .navigationBarsPadding()
         ) {
-            // Edge-to-Edge Topmost Banner (Zero Top Padding)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -616,13 +650,18 @@ fun ExploreSearchScreen(
                                 text = "${activeHeadline.badge} • ${headlineIndex + 1}/8",
                                 color = GlowMagenta,
                                 fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Text(
                             text = "${filteredCreators.size} creators • ${hydratedVideos.size} videos",
                             color = TextSecondary,
-                            fontSize = 10.5.sp
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false
                         )
                     }
 
@@ -641,9 +680,11 @@ fun ExploreSearchScreen(
                             fontStyle = itemStyle.fontStyle,
                             fontWeight = itemStyle.fontWeight,
                             letterSpacing = itemStyle.letterSpacingSp.sp,
-                            fontSize = 19.sp,
+                            fontSize = 18.5.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = 6.dp)
                         )
                     }
                 }
@@ -793,7 +834,7 @@ fun ExploreSearchScreen(
                             val creatorId: String = creator.uid
                             val isFollowed: Boolean = followingList.contains(creatorId)
                             val followsMe: Boolean = currentUid.isNotBlank() &&
-                                creator.followingList.contains(currentUid)
+                                (creator.followingList.contains(currentUid) || creator.followersList.contains(currentUid))
                             val displayUsername = creator.username.ifBlank { creatorId.take(8) }
                             val initialLetter: String = displayUsername
                                 .take(1)
@@ -995,19 +1036,22 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Fullscreen Selected Creator Profile with About, Block, Mute Messages & Reels
+        // Fullscreen Selected Creator Profile (Instagram-like 3-Dot Menu + Follow/Follow Back + Reels)
         val targetProfileUser = selectedCreator
         if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
             val isFollowed = followingList.contains(targetProfileUser.uid)
+            val followsMe = currentUid.isNotBlank() &&
+                (targetProfileUser.followingList.contains(currentUid) || targetProfileUser.followersList.contains(currentUid))
             val isBlocked = blockedUserIds.contains(targetProfileUser.uid)
             val isMuted = mutedUserIds.contains(targetProfileUser.uid)
-            val userReels = remember(hydratedVideos, targetProfileUser.uid, targetProfileUser.username) {
+            val cleanHandle = targetProfileUser.username.removePrefix("@").trim()
+            val userReels = remember(hydratedVideos, targetProfileUser.uid, cleanHandle) {
                 hydratedVideos.filter {
                     it.ownerUid == targetProfileUser.uid ||
-                        (it.username.isNotBlank() && it.username.equals(targetProfileUser.username, ignoreCase = true))
+                        (cleanHandle.isNotBlank() && it.username.removePrefix("@").equals(cleanHandle, ignoreCase = true))
                 }
             }
-            val handleText = targetProfileUser.username.ifBlank { targetProfileUser.uid.take(8) }
+            val handleText = cleanHandle.ifBlank { targetProfileUser.uid.take(8) }
 
             Column(
                 modifier = Modifier
@@ -1027,7 +1071,10 @@ fun ExploreSearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         IconButton(
-                            onClick = { selectedCreator = null },
+                            onClick = {
+                                showMoreMenu = false
+                                selectedCreator = null
+                            },
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
@@ -1047,20 +1094,92 @@ fun ExploreSearchScreen(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = { showAboutSection = !showAboutSection },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = GlowMagenta,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("About", color = TextPrimary, fontSize = 11.5.sp)
+                    Box {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(GlowCardBg)
+                                .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options",
+                                tint = TextPrimary
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                            containerColor = GlowCardBg
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "About Account",
+                                        color = TextPrimary,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = GlowMagenta,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showAboutSection = !showAboutSection
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isMuted) "Unmute Messages" else "Mute Messages",
+                                        color = TextPrimary,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                        contentDescription = null,
+                                        tint = GlowMagenta,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    toggleMuteMessages(targetProfileUser)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isBlocked) "Unblock" else "Block",
+                                        color = Color(0xFFF87171),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Block,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF87171),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    toggleBlockUser(targetProfileUser)
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1125,7 +1244,11 @@ fun ExploreSearchScreen(
                             Text("Account Created: $selectedCreatorJoinedMonth", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Text("Username: @$handleText", color = TextSecondary, fontSize = 12.sp)
-                        Text("Status: ${if (isBlocked) "Blocked" else "Active"}${if (isMuted) " • Messages Muted" else ""}", color = TextSecondary, fontSize = 12.sp)
+                        Text(
+                            text = "Status: ${if (isBlocked) "Blocked" else "Active"}${if (isMuted) " • Messages Muted" else ""}",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
                     }
                 }
 
@@ -1133,64 +1256,29 @@ fun ExploreSearchScreen(
                     Text(text = targetProfileUser.bio, color = TextSecondary, fontSize = 12.5.sp)
                 }
 
-                // Follow + Mute Messages + Block Actions
-                Row(
+                val profileFollowLabel = when {
+                    isFollowed -> "Following"
+                    followsMe -> "Follow Back"
+                    else -> "Follow"
+                }
+                val profileFollowColor = when {
+                    isFollowed -> CosmicSurface
+                    followsMe -> GlowMagenta
+                    else -> PivoViolet
+                }
+
+                Button(
+                    onClick = { toggleFollow(targetProfileUser, isFollowed) },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = profileFollowColor)
                 ) {
-                    Button(
-                        onClick = { toggleFollow(targetProfileUser, isFollowed) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isFollowed) CosmicSurface else GlowMagenta
-                        )
-                    ) {
-                        Text(
-                            text = if (isFollowed) "Following" else "Follow",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { toggleMuteMessages(targetProfileUser) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = null,
-                            tint = GlowMagenta,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isMuted) "Unmute Msg" else "Mute Msg",
-                            color = TextPrimary,
-                            fontSize = 11.5.sp
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { toggleBlockUser(targetProfileUser) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Block,
-                            contentDescription = null,
-                            tint = Color(0xFFF87171),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isBlocked) "Unblock" else "Block",
-                            color = Color(0xFFF87171),
-                            fontSize = 11.5.sp
-                        )
-                    }
+                    Text(
+                        text = profileFollowLabel,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Text(
@@ -1240,13 +1328,14 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Scrollable Vertical Reels Player (Swipe Up/Down across videos)
+        // Smooth Vertical Reels Player (No overlapping MediaController, Buffering Spinner, Clean Swipe)
         val startIdx = reelStartIndex
-        if (startIdx != null && filteredVideos.isNotEmpty()) {
-            val safeStart = startIdx.coerceIn(0, filteredVideos.lastIndex)
+        val activeFeed = if (reelFeedList.isNotEmpty()) reelFeedList else filteredVideos
+        if (startIdx != null && activeFeed.isNotEmpty()) {
+            val safeStart = startIdx.coerceIn(0, activeFeed.lastIndex)
             val pagerState = rememberPagerState(
                 initialPage = safeStart,
-                pageCount = { filteredVideos.size }
+                pageCount = { activeFeed.size }
             )
 
             Box(
@@ -1259,32 +1348,78 @@ fun ExploreSearchScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    val reelItem = filteredVideos[page]
+                    val reelItem = activeFeed[page]
+                    val isCurrentPage = pagerState.currentPage == page
+                    var isBuffering by remember(reelItem.mediaUrl) { mutableStateOf(true) }
+                    var isPaused by remember(reelItem.mediaUrl) { mutableStateOf(false) }
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(VoidBlack),
+                            .background(VoidBlack)
+                            .clickable { isPaused = !isPaused },
                         contentAlignment = Alignment.Center
                     ) {
                         AndroidView(
                             factory = { ctx ->
                                 VideoView(ctx).apply {
-                                    val controller = MediaController(ctx)
-                                    controller.setAnchorView(this)
-                                    setMediaController(controller)
                                     setVideoURI(Uri.parse(reelItem.mediaUrl))
                                     setOnPreparedListener { mp ->
                                         mp.isLooping = true
-                                        start()
+                                        isBuffering = false
+                                        if (isCurrentPage && !isPaused) {
+                                            start()
+                                        }
+                                    }
+                                    setOnErrorListener { _, _, _ ->
+                                        isBuffering = false
+                                        true
                                     }
                                 }
                             },
                             update = { view ->
-                                view.setVideoURI(Uri.parse(reelItem.mediaUrl))
-                                view.start()
+                                if (isCurrentPage) {
+                                    isBuffering = true
+                                    view.setVideoURI(Uri.parse(reelItem.mediaUrl))
+                                    if (!isPaused) {
+                                        view.start()
+                                    } else if (view.isPlaying) {
+                                        view.pause()
+                                    }
+                                } else if (view.isPlaying) {
+                                    view.pause()
+                                }
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        DisposableEffect(reelItem.mediaUrl) {
+                            onDispose { }
+                        }
+
+                        if (isBuffering && isCurrentPage) {
+                            CircularProgressIndicator(
+                                color = GlowMagenta,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+
+                        if (isPaused && isCurrentPage) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(VoidBlack.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Paused",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        }
 
                         Column(
                             modifier = Modifier
@@ -1292,18 +1427,29 @@ fun ExploreSearchScreen(
                                 .fillMaxWidth()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, VoidBlack.copy(alpha = 0.85f))
+                                        listOf(Color.Transparent, VoidBlack.copy(alpha = 0.88f))
                                     )
                                 )
                                 .padding(horizontal = 16.dp, vertical = 22.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "@${reelItem.username.removePrefix("@")} • ${page + 1}/${filteredVideos.size}",
-                                color = GlowMagenta,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CreatorDpAvatar(
+                                    avatarUrl = reelItem.avatarUrl,
+                                    fallbackInitial = reelItem.username.removePrefix("@")
+                                        .take(1).uppercase(Locale.ROOT).ifBlank { "V" },
+                                    sizeDp = 26
+                                )
+                                Text(
+                                    text = "@${reelItem.username.removePrefix("@")} • ${page + 1}/${activeFeed.size}",
+                                    color = GlowMagenta,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Text(
                                 text = reelItem.titleOrCaption,
                                 color = TextPrimary,
@@ -1312,7 +1458,7 @@ fun ExploreSearchScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Swipe up/down for next reel",
+                                text = "Tap to ${if (isPaused) "play" else "pause"} • Swipe up/down for next reel",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -1416,7 +1562,7 @@ private fun ProfileStyleVideoTile(
         ) {
             CreatorDpAvatar(
                 avatarUrl = video.avatarUrl,
-                fallbackInitial = video.username.take(1).uppercase(Locale.ROOT).ifBlank { "V" },
+                fallbackInitial = video.username.removePrefix("@").take(1).uppercase(Locale.ROOT).ifBlank { "V" },
                 sizeDp = 18
             )
             Text(
