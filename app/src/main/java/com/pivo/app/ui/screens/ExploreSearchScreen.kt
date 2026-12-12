@@ -367,24 +367,32 @@ fun ExploreSearchScreen(
     }
 
     fun openTargetCreatorProfile(targetUser: PivoUser) {
-        if (targetUser.uid.isBlank() || targetUser.uid == currentUid) return
-        inspectedUser = targetUser
-        onOpenUserProfileById(targetUser.uid)
-        onOpenUserProfile(targetUser)
+        val resolvedTarget = if (targetUser.uid.isNotBlank()) {
+            mergedAllUsers.firstOrNull { it.uid == targetUser.uid } ?: targetUser
+        } else {
+            mergedAllUsers.firstOrNull {
+                it.username.equals(targetUser.username.removePrefix("@"), ignoreCase = true)
+            } ?: targetUser
+        }
+        if (resolvedTarget.uid.isBlank() || resolvedTarget.uid == currentUid) return
+
+        inspectedUser = resolvedTarget
+        onOpenUserProfileById(resolvedTarget.uid)
+        onOpenUserProfile(resolvedTarget)
+
         scope.launch {
             try {
-                val freshSnap = firestore.collection("pivo_users").document(targetUser.uid).get().await()
+                val freshSnap = firestore.collection("pivo_users").document(resolvedTarget.uid).get().await()
                 val freshObj = freshSnap.toObject(PivoUser::class.java)
-                val freshDp = extractDpFromDoc(freshSnap, freshObj?.avatarUrl ?: targetUser.avatarUrl)
-                val freshUser = (freshObj ?: targetUser).copy(
-                    uid = targetUser.uid,
-                    username = freshObj?.username?.ifBlank { targetUser.username } ?: targetUser.username,
-                    fullName = freshObj?.fullName?.ifBlank { targetUser.fullName } ?: targetUser.fullName,
-                    bio = freshObj?.bio?.ifBlank { targetUser.bio } ?: targetUser.bio,
+                val freshDp = extractDpFromDoc(freshSnap, freshObj?.avatarUrl ?: resolvedTarget.avatarUrl)
+                val freshUser = (freshObj ?: resolvedTarget).copy(
+                    uid = resolvedTarget.uid,
+                    username = freshObj?.username?.ifBlank { resolvedTarget.username } ?: resolvedTarget.username,
+                    fullName = freshObj?.fullName?.ifBlank { resolvedTarget.fullName } ?: resolvedTarget.fullName,
+                    bio = freshObj?.bio?.ifBlank { resolvedTarget.bio } ?: resolvedTarget.bio,
                     avatarUrl = freshDp
                 )
                 inspectedUser = freshUser
-                onOpenUserProfile(freshUser)
             } catch (_: Exception) {
             }
         }
@@ -429,16 +437,16 @@ fun ExploreSearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(170.dp)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowMagenta.copy(alpha = 0.28f),
-                            GlowViolet.copy(alpha = 0.16f),
+                            GlowMagenta.copy(alpha = 0.26f),
+                            GlowViolet.copy(alpha = 0.14f),
                             Color.Transparent
                         ),
-                        center = Offset(x = 880f, y = 20f),
-                        radius = 700f
+                        center = Offset(x = 860f, y = 10f),
+                        radius = 650f
                     )
                 )
         )
@@ -448,26 +456,26 @@ fun ExploreSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top-Aligned Animated Multi-Style Headline + Single Refresh Button
+            // Top-Edge Compact Animated Headline + Single Refresh Button
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Brush.verticalGradient(
-                                listOf(GlowCardBg.copy(alpha = 0.96f), GlowPlumBg.copy(alpha = 0.5f))
+                            Brush.horizontalGradient(
+                                listOf(GlowCardBg.copy(alpha = 0.95f), GlowPlumBg.copy(alpha = 0.72f))
                             )
                         )
                         .border(
                             1.dp,
                             Brush.horizontalGradient(listOf(GlowViolet.copy(alpha = 0.35f), GlowMagenta.copy(alpha = 0.25f))),
-                            RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+                            RoundedCornerShape(14.dp)
                         )
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -481,29 +489,27 @@ fun ExploreSearchScreen(
                                     .clip(CircleShape)
                                     .background(GlowMagenta.copy(alpha = 0.2f))
                                     .border(1.dp, GlowMagenta.copy(alpha = 0.45f), CircleShape)
-                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = "${activeHeadline.badge} • ${headlineIndex + 1}/8",
                                     color = GlowMagenta,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
                                 text = "${filteredCreators.size} creators • ${hydratedVideos.size} videos",
                                 color = TextSecondary,
-                                fontSize = 11.sp
+                                fontSize = 10.5.sp
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(2.dp))
 
                         AnimatedContent(
                             targetState = activeHeadline,
                             transitionSpec = {
-                                (fadeIn(tween(300)) + slideInVertically(tween(300)) { -it / 2 }) togetherWith
-                                    (fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 })
+                                (fadeIn(tween(260)) + slideInVertically(tween(260)) { -it / 2 }) togetherWith
+                                    (fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 })
                             },
                             label = "explore_headline_anim"
                         ) { itemStyle ->
@@ -514,7 +520,7 @@ fun ExploreSearchScreen(
                                 fontStyle = itemStyle.fontStyle,
                                 fontWeight = itemStyle.fontWeight,
                                 letterSpacing = itemStyle.letterSpacingSp.sp,
-                                fontSize = 21.sp,
+                                fontSize = 19.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -524,7 +530,7 @@ fun ExploreSearchScreen(
                     IconButton(
                         onClick = { refreshTrigger += 1 },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(GlowCardBg)
                             .border(1.dp, GlowViolet.copy(alpha = 0.35f), CircleShape)
@@ -533,7 +539,7 @@ fun ExploreSearchScreen(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh",
                             tint = GlowMagenta,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -922,7 +928,7 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Instagram-style Other User Profile Sheet (shows clicked creator's profile & reels, never currentUser)
+        // Instagram-style Creator Profile Sheet (shows clicked user's details & reels)
         val targetProfileUser = inspectedUser
         if (targetProfileUser != null && targetProfileUser.uid != currentUid) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
