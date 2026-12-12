@@ -76,6 +76,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.PivoViolet
@@ -201,7 +202,7 @@ fun UserProfileScreen(
     }
 
     DisposableEffect(targetUserId) {
-        val regs = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        val regs = mutableListOf<ListenerRegistration>()
 
         if (targetUserId.isNotBlank()) {
             regs += firestore.collection("pivo_users").document(targetUserId)
@@ -244,8 +245,8 @@ fun UserProfileScreen(
     val userReels: List<ProfileReelItem> = remember(reelsByCol, preloadedReels) {
         val unique = LinkedHashMap<String, ProfileReelItem>()
         val combined: List<ProfileReelItem> = reelsByCol.values.flatten() + preloadedReels
-        combined.sortedByDescending { reel: ProfileReelItem -> reel.createdAt }
-            .forEach { item: ProfileReelItem ->
+        combined.sortedByDescending { item -> item.createdAt }
+            .forEach { item ->
                 val key = "${item.videoUrl.take(60)}_${item.createdAt}"
                 if (!unique.containsKey(key)) {
                     unique[key] = item
@@ -284,13 +285,11 @@ fun UserProfileScreen(
     }
 
     val followersList = remember(targetDocSnapshot, fallbackUser) {
-        @Suppress("UNCHECKED_CAST")
         (targetDocSnapshot?.get("followersList") as? List<*>)?.mapNotNull { it?.toString() }
             ?: fallbackUser?.followersList.orEmpty()
     }
 
     val followingList = remember(targetDocSnapshot, fallbackUser) {
-        @Suppress("UNCHECKED_CAST")
         (targetDocSnapshot?.get("followingList") as? List<*>)?.mapNotNull { it?.toString() }
             ?: fallbackUser?.followingList.orEmpty()
     }
