@@ -1,6 +1,7 @@
 package com.pivo.app.ui.screens
 
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -47,8 +47,6 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -86,6 +84,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -141,6 +140,14 @@ internal data class UploadedVideoEntry(
     val createdAt: Long = 0L
 )
 
+private fun UploadedVideoEntry.toProfileReelItem(): ProfileReelItem = ProfileReelItem(
+    id = id,
+    videoUrl = mediaUrl,
+    thumbnailUrl = thumbnailUrl,
+    caption = titleOrCaption,
+    createdAt = createdAt
+)
+
 internal fun normalizeExploreImageModel(raw: String): Any? {
     val clean = raw.trim()
     if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
@@ -148,7 +155,7 @@ internal fun normalizeExploreImageModel(raw: String): Any? {
         val base64Part = clean.substringAfter(",", missingDelimiterValue = "")
         if (base64Part.isNotBlank()) {
             return try {
-                android.util.Base64.decode(base64Part, android.util.Base64.DEFAULT)
+                Base64.decode(base64Part, Base64.DEFAULT)
             } catch (_: Exception) {
                 clean
             }
@@ -160,7 +167,7 @@ internal fun normalizeExploreImageModel(raw: String): Any? {
         clean.length > 80
     ) {
         return try {
-            android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+            Base64.decode(clean, Base64.DEFAULT)
         } catch (_: Exception) {
             clean
         }
@@ -328,20 +335,20 @@ fun ExploreSearchScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") }
-    var reelFeedList by remember { mutableStateOf(emptyList<UploadedVideoEntry>()) }
-    var reelStartIndex by remember { mutableStateOf(null as Int?) }
+    var reelFeedList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
+    var reelStartIndex by remember { mutableStateOf<Int?>(null) }
 
     // Selected creator -> opens separate UserProfileScreen.kt
-    var selectedCreator by remember { mutableStateOf(null as PivoUser?) }
+    var selectedCreator by remember { mutableStateOf<PivoUser?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
-    var firestoreUsers by remember { mutableStateOf(emptyList<PivoUser>()) }
-    var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
-    var dpByUsername by remember { mutableStateOf(emptyMap<String, String>()) }
+    var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
+    var dpByUid by remember { mutableStateOf>(emptyMap()) }
+    var dpByUsername by remember { mutableStateOf>(emptyMap()) }
     var reelsByCol by remember { mutableStateOf>>(emptyMap()) }
 
     DisposableEffect(refreshTrigger, currentUid) {
-        val regs = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        val regs = mutableListOf<ListenerRegistration>()
 
         regs += firestore.collection("pivo_users").limit(250)
             .addSnapshotListener { snap, _ ->
@@ -379,7 +386,7 @@ fun ExploreSearchScreen(
             regs += firestore.collection(colName).limit(100)
                 .addSnapshotListener { snap, _ ->
                     if (snap == null) return@addSnapshotListener
-                    val parsed = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
+                    val parsed: List<UploadedVideoEntry> = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
                     reelsByCol = reelsByCol + (colName to parsed)
                 }
         }
@@ -426,7 +433,7 @@ fun ExploreSearchScreen(
         val deduped = LinkedHashMap<String, UploadedVideoEntry>()
 
         reelsByCol.values.flatten()
-            .sortedByDescending { it.createdAt }
+            .sortedByDescending { item -> item.createdAt }
             .forEach { video ->
                 val cleanHandle = video.username.removePrefix("@").trim()
                 val matchedUser = userMap[video.ownerUid] ?: mergedAllUsers.firstOrNull {
@@ -1197,23 +1204,25 @@ fun ExploreSearchScreen(
         // Separate UserProfileScreen.kt rendered when a creator or username is tapped
         val activeCreator = selectedCreator
         if (activeCreator != null && activeCreator.uid != currentUid) {
+            val creatorVideos = hydratedVideos.filter { video ->
+                video.ownerUid == activeCreator.uid ||
+                    (activeCreator.username.isNotBlank() &&
+                        video.username.equals(activeCreator.username.removePrefix("@"), ignoreCase = true))
+            }
             UserProfileScreen(
+                targetUserId = activeCreator.uid,
                 repository = repository,
-                targetUser = activeCreator,
-                userReels = hydratedVideos.filter { video ->
-                    video.ownerUid == activeCreator.uid ||
-                        (activeCreator.username.isNotBlank() &&
-                            video.username.equals(activeCreator.username.removePrefix("@"), ignoreCase = true))
-                },
+                initialUser = activeCreator,
+                preloadedReels = creatorVideos.map { it.toProfileReelItem() },
                 onBack = { selectedCreator = null },
-                onOpenReel = { clickedReel ->
-                    val creatorReels = hydratedVideos.filter { video ->
-                        video.ownerUid == activeCreator.uid ||
-                            (activeCreator.username.isNotBlank() &&
-                                video.username.equals(activeCreator.username.removePrefix("@"), ignoreCase = true))
-                    }
+                onOpenReels = { targetReelId ->
+                    val matched = creatorVideos.firstOrNull { it.id == targetReelId } ?: creatorVideos.firstOrNull()
                     selectedCreator = null
-                    openScrollableReelsFeed(creatorReels.ifEmpty { filteredVideos }, clickedReel)
+                    if (matched != null) {
+                        openScrollableReelsFeed(creatorVideos.ifEmpty { filteredVideos }, matched)
+                    } else if (filteredVideos.isNotEmpty()) {
+                        openScrollableReelsFeed(filteredVideos, filteredVideos.first())
+                    }
                 }
             )
         }
