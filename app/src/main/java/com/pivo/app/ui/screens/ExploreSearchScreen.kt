@@ -1,5 +1,6 @@
 package com.pivo.app.ui.screens
 
+import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
@@ -150,12 +151,17 @@ private fun UploadedVideoEntry.toProfileReelItem(): ProfileReelItem = ProfileRee
 
 private fun lookupDpValue(rawMap: Map<String, String>, lookupKey: String): String {
     if (lookupKey.isBlank()) return ""
-    return rawMap[lookupKey]?.trim() ?: ""
+    val clean = lookupKey.trim()
+    return rawMap[clean]?.trim()
+        ?: rawMap[clean.lowercase(Locale.ROOT)]?.trim()
+        ?: ""
 }
 
 internal fun normalizeExploreImageModel(raw: String): Any? {
     val clean = raw.trim()
-    if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
+    if (clean.isEmpty() || clean.equals("null", ignoreCase = true) || clean.equals("none", ignoreCase = true)) {
+        return null
+    }
     if (clean.startsWith("data:image", ignoreCase = true)) {
         val base64Part = clean.substringAfter(",", missingDelimiterValue = "")
         if (base64Part.isNotBlank()) {
@@ -169,6 +175,7 @@ internal fun normalizeExploreImageModel(raw: String): Any? {
     if (!clean.startsWith("http", ignoreCase = true) &&
         !clean.startsWith("content://", ignoreCase = true) &&
         !clean.startsWith("file://", ignoreCase = true) &&
+        !clean.startsWith("android.resource://", ignoreCase = true) &&
         clean.length > 80
     ) {
         return try {
@@ -180,21 +187,36 @@ internal fun normalizeExploreImageModel(raw: String): Any? {
     return clean
 }
 
+private fun cleanImageCandidate(raw: Any?): String {
+    val value = raw?.toString()?.trim().orEmpty()
+    if (value.isBlank() || value.equals("null", ignoreCase = true) || value.equals("none", ignoreCase = true)) {
+        return ""
+    }
+    return value
+}
+
 private fun extractDpFromMap(map: Map<*, *>?, depth: Int = 0): String {
-    if (map == null || depth > 2) return ""
+    if (map == null || depth > 3) return ""
     val keys = listOf(
         "avatarUrl", "photoUrl", "profileUrl", "profileImage",
         "profilePic", "profilePicture", "dpUrl", "dp",
-        "imageUrl", "image", "avatar", "userAvatar", "userPhoto"
+        "imageUrl", "image", "avatar", "userAvatar", "userPhoto",
+        "ownerAvatar", "creatorAvatar", "authorAvatar", "thumbUrl"
     )
     for (k in keys) {
-        val v = map[k]?.toString()?.trim().orEmpty()
-        if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) return v
+        val v = cleanImageCandidate(map[k])
+        if (v.isNotBlank()) return v
     }
-    for (nestedKey in listOf("profile", "user", "data", "meta")) {
-        val subMap = map[nestedKey] as? Map<*, *>
-        val found = extractDpFromMap(subMap, depth + 1)
-        if (found.isNotBlank()) return found
+    for ((key, value) in map) {
+        val keyName = key?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        if (keyName.contains("avatar") || keyName.contains("photo") || keyName.contains("dp") || keyName.contains("profile")) {
+            val v = cleanImageCandidate(value)
+            if (v.isNotBlank()) return v
+        }
+        if (value is Map<*, *>) {
+            val found = extractDpFromMap(value, depth + 1)
+            if (found.isNotBlank()) return found
+        }
     }
     return ""
 }
@@ -202,7 +224,7 @@ private fun extractDpFromMap(map: Map<*, *>?, depth: Int = 0): String {
 private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): String {
     val fromMap = extractDpFromMap(doc.data)
     if (fromMap.isNotBlank()) return fromMap
-    return fallback.trim()
+    return cleanImageCandidate(fallback)
 }
 
 private fun parseHashtags(text: String): List<String> {
@@ -215,8 +237,8 @@ private fun parseHashtags(text: String): List<String> {
 }
 
 private fun makeExploreThumbUrl(videoUrl: String, explicitThumb: String): String {
-    val cleanThumb = explicitThumb.trim()
-    if (cleanThumb.isNotBlank() && !cleanThumb.equals("null", ignoreCase = true)) {
+    val cleanThumb = cleanImageCandidate(explicitThumb)
+    if (cleanThumb.isNotBlank()) {
         return cleanThumb
     }
     val cleanVid = videoUrl.trim()
@@ -352,6 +374,18 @@ fun ExploreSearchScreen(
     DisposableEffect(refreshTrigger, currentUid) {
         val regs = mutableListOf<ListenerRegistration>()
         val perCollectionMap = HashMap<String, List<UploadedVideoEntry>>()
+        val latestDocsByCollection = HashMap<String, List<DocumentSnapshot>>()
+        var latestUidMap = HashMap<String, String>()
+        var latestUnameMap = HashMap<String, String>()
+
+        fun recomputeAllVideos() {
+            val combined = mutableListOf<UploadedVideoEntry>()
+            for ((colName, docs) in latestDocsByCollection) {
+                combined.addAll(parseReelDocs(colName, docs, latestUidMap, latestUnameMap))
+            }
+            perCollectionMap.clear()
+            rawVideosList = combined
+        }
 
         regs += firestore.collection("pivo_users").limit(250)
             .addSnapshotListener { snap, _ ->
@@ -362,7 +396,7 @@ fun ExploreSearchScreen(
 
                 for (doc in snap.documents) {
                     val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
-                    val docUid = obj.uid.ifBlank { doc.id }
+                    val docUid = obj.uid.trim().ifBlank { doc.id.trim() }
                     val dp = extractDpFromDoc(doc, obj.avatarUrl)
 
                     val finalUser = obj.copy(
@@ -372,6 +406,7 @@ fun ExploreSearchScreen(
                     parsedUsers.add(finalUser)
                     if (docUid.isNotBlank() && dp.isNotBlank()) {
                         uidMap[docUid] = dp
+                        uidMap[docUid.lowercase(Locale.ROOT)] = dp
                     }
                     val uKey = finalUser.username.trim().removePrefix("@").lowercase(Locale.ROOT)
                     if (uKey.isNotBlank() && dp.isNotBlank()) {
@@ -379,9 +414,12 @@ fun ExploreSearchScreen(
                     }
                 }
 
+                latestUidMap = uidMap
+                latestUnameMap = unameMap
                 firestoreUsers = parsedUsers
                 dpByUid = uidMap
                 dpByUsername = unameMap
+                recomputeAllVideos()
             }
 
         val reelCols = listOf("pivo_reels", "reels", "pivo_posts", "posts")
@@ -389,13 +427,8 @@ fun ExploreSearchScreen(
             regs += firestore.collection(colName).limit(100)
                 .addSnapshotListener { snap, _ ->
                     if (snap == null) return@addSnapshotListener
-                    val parsed = parseReelDocs(colName, snap.documents, dpByUid, dpByUsername)
-                    perCollectionMap[colName] = parsed
-                    val combined = mutableListOf<UploadedVideoEntry>()
-                    for (list in perCollectionMap.values) {
-                        combined.addAll(list)
-                    }
-                    rawVideosList = combined
+                    latestDocsByCollection[colName] = snap.documents
+                    recomputeAllVideos()
                 }
         }
 
@@ -406,7 +439,7 @@ fun ExploreSearchScreen(
 
     val mergedAllUsers: List<PivoUser> = remember(allUsers, firestoreUsers, dpByUid, dpByUsername) {
         val byId = LinkedHashMap<String, PivoUser>()
-        for (u in (allUsers + firestoreUsers)) {
+        for (u in (firestoreUsers + allUsers)) {
             val cleanUid = u.uid.trim()
             if (cleanUid.isNotBlank()) {
                 val existing = byId[cleanUid]
@@ -414,10 +447,10 @@ fun ExploreSearchScreen(
                     .ifBlank { existing?.username?.removePrefix("@") ?: "" }
                 val uidDp = lookupDpValue(dpByUid, cleanUid)
                 val unameDp = lookupDpValue(dpByUsername, cleanUname.lowercase(Locale.ROOT))
-                val resolvedDp = u.avatarUrl.trim()
-                    .ifBlank { existing?.avatarUrl?.trim() ?: "" }
-                    .ifBlank { uidDp.trim() }
-                    .ifBlank { unameDp.trim() }
+                val resolvedDp = cleanImageCandidate(u.avatarUrl)
+                    .ifBlank { cleanImageCandidate(existing?.avatarUrl) }
+                    .ifBlank { uidDp }
+                    .ifBlank { unameDp }
 
                 byId[cleanUid] = (existing ?: u).copy(
                     uid = cleanUid,
@@ -451,10 +484,10 @@ fun ExploreSearchScreen(
             val resolvedOwnerUid = video.ownerUid.ifBlank { matchedUser?.uid ?: "" }
             val uidDp = lookupDpValue(dpByUid, resolvedOwnerUid)
             val unameDp = lookupDpValue(dpByUsername, cleanHandle.lowercase(Locale.ROOT))
-            val liveDp = video.avatarUrl.trim()
-                .ifBlank { matchedUser?.avatarUrl?.trim() ?: "" }
-                .ifBlank { uidDp.trim() }
-                .ifBlank { unameDp.trim() }
+            val liveDp = cleanImageCandidate(video.avatarUrl)
+                .ifBlank { cleanImageCandidate(matchedUser?.avatarUrl) }
+                .ifBlank { uidDp }
+                .ifBlank { unameDp }
 
             val hydrated = video.copy(
                 ownerUid = resolvedOwnerUid,
@@ -1062,20 +1095,36 @@ fun ExploreSearchScreen(
                     val isCurrentPage = pagerState.currentPage == page
                     var isBuffering by remember(reelItem.mediaUrl) { mutableStateOf(true) }
                     var isPaused by remember(reelItem.mediaUrl) { mutableStateOf(false) }
+                    var loadedUrl by remember(reelItem.mediaUrl) { mutableStateOf("") }
 
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(VoidBlack)
-                            .clickable { isPaused = !isPaused },
+                            .clickable {
+                                if (isCurrentPage) {
+                                    isPaused = !isPaused
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         AndroidView(
                             factory = { ctx ->
                                 VideoView(ctx).apply {
-                                    setVideoURI(Uri.parse(reelItem.mediaUrl))
                                     setOnPreparedListener { mp ->
                                         mp.isLooping = true
+                                        mp.setOnInfoListener { _, what, _ ->
+                                            when (what) {
+                                                MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START,
+                                                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                                                    isBuffering = false
+                                                }
+                                                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                                                    if (!isPlaying) isBuffering = true
+                                                }
+                                            }
+                                            true
+                                        }
                                         isBuffering = false
                                         if (isCurrentPage && !isPaused) {
                                             start()
@@ -1088,11 +1137,17 @@ fun ExploreSearchScreen(
                                 }
                             },
                             update = { view ->
-                                if (isCurrentPage) {
+                                val targetUri = reelItem.mediaUrl.trim()
+                                if (targetUri.isNotBlank() && loadedUrl != targetUri) {
+                                    loadedUrl = targetUri
                                     isBuffering = true
-                                    view.setVideoURI(Uri.parse(reelItem.mediaUrl))
+                                    view.setVideoURI(Uri.parse(targetUri))
+                                }
+                                if (isCurrentPage) {
                                     if (!isPaused) {
-                                        view.start()
+                                        if (!view.isPlaying) {
+                                            view.start()
+                                        }
                                     } else if (view.isPlaying) {
                                         view.pause()
                                     }
