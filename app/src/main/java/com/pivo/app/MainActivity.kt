@@ -389,6 +389,10 @@ private fun PivoRootApp(repository: PivoRepository) {
                         if (found != null) {
                             visitedUserProfile = found
                         }
+                    },
+                    onOpenReelsFeed = { startVideoId ->
+                        selectedReelTarget = startVideoId
+                        switchTab(MainTab.REELS)
                     }
                 )
 
@@ -404,6 +408,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.REELS -> ReelsScreen(
                     repository = repository,
+                    startReelId = selectedReelTarget,
                     onOpenSpinAndSettings = { showSpinAndSettings = true }
                 )
 
