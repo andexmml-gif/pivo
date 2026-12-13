@@ -345,8 +345,8 @@ fun ExploreSearchScreen(
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
-    var dpByUid by remember { mutableStateOf>(emptyMap()) }
-    var dpByUsername by remember { mutableStateOf>(emptyMap()) }
+    var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
+    var dpByUsername by remember { mutableStateOf(emptyMap<String, String>()) }
     var rawVideosList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
 
     DisposableEffect(refreshTrigger, currentUid) {
