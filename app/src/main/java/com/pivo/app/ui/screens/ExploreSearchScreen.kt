@@ -148,10 +148,9 @@ private fun UploadedVideoEntry.toProfileReelItem(): ProfileReelItem = ProfileRee
     createdAt = createdAt
 )
 
-private fun lookupDpValue(rawMap: Any?, lookupKey: String): String {
+private fun lookupDpValue(rawMap: Map<String, String>, lookupKey: String): String {
     if (lookupKey.isBlank()) return ""
-    val asMap = rawMap as? Map<*, *> ?: return ""
-    return asMap[lookupKey]?.toString()?.trim() ?: ""
+    return rawMap[lookupKey]?.trim() ?: ""
 }
 
 internal fun normalizeExploreImageModel(raw: String): Any? {
@@ -342,7 +341,6 @@ fun ExploreSearchScreen(
     var reelFeedList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
     var reelStartIndex by remember { mutableStateOf<Int?>(null) }
 
-    // Selected creator -> opens separate UserProfileScreen.kt
     var selectedCreator by remember { mutableStateOf<PivoUser?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
@@ -1041,7 +1039,6 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Scrollable Vertical Reels Player
         val startIdx = reelStartIndex
         val activeFeed = if (reelFeedList.isNotEmpty()) reelFeedList else filteredVideos
         if (startIdx != null && activeFeed.isNotEmpty()) {
@@ -1215,7 +1212,6 @@ fun ExploreSearchScreen(
             }
         }
 
-        // Separate UserProfileScreen.kt rendered when a creator or username is tapped
         val activeCreator = selectedCreator
         if (activeCreator != null && activeCreator.uid != currentUid) {
             val creatorVideos = hydratedVideos.filter { video ->
