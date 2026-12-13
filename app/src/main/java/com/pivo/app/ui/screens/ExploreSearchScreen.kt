@@ -1,10 +1,7 @@
 package com.pivo.app.ui.screens
 
-import android.media.MediaPlayer
-import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,12 +29,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -47,7 +41,6 @@ import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -78,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
@@ -360,9 +352,6 @@ fun ExploreSearchScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterTab by remember { mutableStateOf("All") }
-    var reelFeedList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
-    var reelStartIndex by remember { mutableStateOf<Int?>(null) }
-
     var selectedCreator by remember { mutableStateOf<PivoUser?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
@@ -373,7 +362,6 @@ fun ExploreSearchScreen(
 
     DisposableEffect(refreshTrigger, currentUid) {
         val regs = mutableListOf<ListenerRegistration>()
-        val perCollectionMap = HashMap<String, List<UploadedVideoEntry>>()
         val latestDocsByCollection = HashMap<String, List<DocumentSnapshot>>()
         var latestUidMap = HashMap<String, String>()
         var latestUnameMap = HashMap<String, String>()
@@ -383,7 +371,6 @@ fun ExploreSearchScreen(
             for ((colName, docs) in latestDocsByCollection) {
                 combined.addAll(parseReelDocs(colName, docs, latestUidMap, latestUnameMap))
             }
-            perCollectionMap.clear()
             rawVideosList = combined
         }
 
@@ -584,10 +571,7 @@ fun ExploreSearchScreen(
         openCreatorProfile(matched)
     }
 
-    fun openScrollableReelsFeed(videoList: List<UploadedVideoEntry>, clickedVideo: UploadedVideoEntry) {
-        val idx = videoList.indexOfFirst { it.id == clickedVideo.id && it.mediaUrl == clickedVideo.mediaUrl }
-        reelFeedList = videoList
-        reelStartIndex = if (idx >= 0) idx else 0
+    fun openMainReelsFeed(clickedVideo: UploadedVideoEntry) {
         onOpenVideo(clickedVideo.id, clickedVideo.mediaUrl, clickedVideo.titleOrCaption)
         onOpenReelsFeed(clickedVideo.id)
     }
@@ -1058,7 +1042,7 @@ fun ExploreSearchScreen(
                                         ProfileStyleVideoTile(
                                             video = vid,
                                             modifier = Modifier.weight(1f),
-                                            onClick = { openScrollableReelsFeed(filteredVideos, vid) },
+                                            onClick = { openMainReelsFeed(vid) },
                                             onUsernameClick = { openCreatorByHandleOrId(vid.ownerUid, vid.username) }
                                         )
                                     } else {
@@ -1067,201 +1051,6 @@ fun ExploreSearchScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        val startIdx = reelStartIndex
-        val activeFeed = if (reelFeedList.isNotEmpty()) reelFeedList else filteredVideos
-        if (startIdx != null && activeFeed.isNotEmpty()) {
-            val safeStart = startIdx.coerceIn(0, activeFeed.lastIndex)
-            val pagerState = rememberPagerState(
-                initialPage = safeStart,
-                pageCount = { activeFeed.size }
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(VoidBlack)
-                    .navigationBarsPadding()
-            ) {
-                VerticalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val reelItem = activeFeed[page]
-                    val isCurrentPage = pagerState.currentPage == page
-                    var isBuffering by remember(reelItem.mediaUrl) { mutableStateOf(true) }
-                    var isPaused by remember(reelItem.mediaUrl) { mutableStateOf(false) }
-                    var loadedUrl by remember(reelItem.mediaUrl) { mutableStateOf("") }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(VoidBlack)
-                            .clickable {
-                                if (isCurrentPage) {
-                                    isPaused = !isPaused
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = true
-                                        mp.setOnInfoListener { _, what, _ ->
-                                            when (what) {
-                                                MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START,
-                                                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                                                    isBuffering = false
-                                                }
-                                                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                                                    if (!isPlaying) isBuffering = true
-                                                }
-                                            }
-                                            true
-                                        }
-                                        isBuffering = false
-                                        if (isCurrentPage && !isPaused) {
-                                            start()
-                                        }
-                                    }
-                                    setOnErrorListener { _, _, _ ->
-                                        isBuffering = false
-                                        true
-                                    }
-                                }
-                            },
-                            update = { view ->
-                                val targetUri = reelItem.mediaUrl.trim()
-                                if (targetUri.isNotBlank() && loadedUrl != targetUri) {
-                                    loadedUrl = targetUri
-                                    isBuffering = true
-                                    view.setVideoURI(Uri.parse(targetUri))
-                                }
-                                if (isCurrentPage) {
-                                    if (!isPaused) {
-                                        if (!view.isPlaying) {
-                                            view.start()
-                                        }
-                                    } else if (view.isPlaying) {
-                                        view.pause()
-                                    }
-                                } else if (view.isPlaying) {
-                                    view.pause()
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (isBuffering && isCurrentPage) {
-                            CircularProgressIndicator(
-                                color = GlowMagenta,
-                                modifier = Modifier.size(38.dp)
-                            )
-                        }
-
-                        if (isPaused && isCurrentPage) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(VoidBlack.copy(alpha = 0.65f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Paused",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, VoidBlack.copy(alpha = 0.88f))
-                                    )
-                                )
-                                .padding(horizontal = 16.dp, vertical = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.clickable {
-                                    val itemToOpen = reelItem
-                                    reelStartIndex = null
-                                    openCreatorByHandleOrId(itemToOpen.ownerUid, itemToOpen.username)
-                                }
-                            ) {
-                                CreatorDpAvatar(
-                                    avatarUrl = reelItem.avatarUrl,
-                                    fallbackInitial = reelItem.username.removePrefix("@")
-                                        .take(1).uppercase(Locale.ROOT).ifBlank { "V" },
-                                    sizeDp = 28
-                                )
-                                Text(
-                                    text = "@${reelItem.username.removePrefix("@")} • ${page + 1}/${activeFeed.size}",
-                                    color = GlowMagenta,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(
-                                text = reelItem.titleOrCaption,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Tap to ${if (isPaused) "play" else "pause"} • Swipe up/down for next reel",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { reelStartIndex = null },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(VoidBlack.copy(alpha = 0.65f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { reelStartIndex = null },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(VoidBlack.copy(alpha = 0.65f))
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                     }
                 }
             }
@@ -1284,9 +1073,9 @@ fun ExploreSearchScreen(
                     val matched = creatorVideos.firstOrNull { it.id == targetReelId } ?: creatorVideos.firstOrNull()
                     selectedCreator = null
                     if (matched != null) {
-                        openScrollableReelsFeed(creatorVideos.ifEmpty { filteredVideos }, matched)
+                        openMainReelsFeed(matched)
                     } else if (filteredVideos.isNotEmpty()) {
-                        openScrollableReelsFeed(filteredVideos, filteredVideos.first())
+                        openMainReelsFeed(filteredVideos.first())
                     }
                 }
             )
