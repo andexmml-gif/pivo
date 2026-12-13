@@ -302,13 +302,13 @@ private fun PivoRootApp(repository: PivoRepository) {
     val activeVisitedUser = visitedUserProfile
     if (activeVisitedUser != null && activeVisitedUser.uid != auth.currentUser?.uid) {
         UserProfileScreen(
+            targetUserId = activeVisitedUser.uid,
             repository = repository,
-            targetUser = activeVisitedUser,
-            userReels = visitedUserReels,
+            initialUser = activeVisitedUser,
             onBack = { visitedUserProfile = null },
-            onOpenReel = { reel ->
+            onOpenReels = { reelId ->
                 visitedUserProfile = null
-                selectedReelTarget = reel.id
+                selectedReelTarget = reelId
                 currentTab = MainTab.REELS
             }
         )
