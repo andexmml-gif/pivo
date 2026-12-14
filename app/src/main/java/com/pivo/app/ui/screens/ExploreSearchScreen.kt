@@ -368,7 +368,7 @@ fun ExploreSearchScreen(
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
-    val cachedDps = remember { loadCachedAccountDps(context) }
+    val cachedDps = remember(context) { loadCachedAccountDps(context) }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -397,7 +397,7 @@ fun ExploreSearchScreen(
     var rawVideosList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
     var hasLoadedVideosOnce by remember { mutableStateOf(false) }
 
-    DisposableEffect(refreshTrigger, currentUid) {
+    DisposableEffect(refreshTrigger, currentUid, cachedDps) {
         val regs = mutableListOf<ListenerRegistration>()
         val latestDocsByCollection = HashMap<String, List<DocumentSnapshot>>()
         val usersByCollection = HashMap<String, List<PivoUser>>()
@@ -405,8 +405,8 @@ fun ExploreSearchScreen(
         val unameDpByCollection = HashMap<String, Map<String, String>>()
 
         fun rebuildUserMapsAndVideos() {
-            val mergedUidDp = HashMap<String, String>(cachedDps.first)
-            val mergedUnameDp = HashMap<String, String>(cachedDps.second)
+            val mergedUidDp = HashMap<String, String>().apply { putAll(cachedDps.first) }
+            val mergedUnameDp = HashMap<String, String>().apply { putAll(cachedDps.second) }
             for ((_, m) in uidDpByCollection) mergedUidDp.putAll(m)
             for ((_, m) in unameDpByCollection) mergedUnameDp.putAll(m)
 
