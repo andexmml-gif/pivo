@@ -369,8 +369,8 @@ fun ExploreSearchScreen(
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
     val cachedDps = remember(context) { loadCachedAccountDps(context) }
-    val initialUidDps = remember(cachedDps) { cachedDps.first }
-    val initialUnameDps = remember(cachedDps) { cachedDps.second }
+    val initialUidDps: Map<String, String> = remember(cachedDps) { cachedDps.first }
+    val initialUnameDps: Map<String, String> = remember(cachedDps) { cachedDps.second }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
