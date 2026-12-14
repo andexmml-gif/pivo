@@ -221,7 +221,7 @@ private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): Stri
     return cleanImageCandidate(fallback)
 }
 
-private fun loadCachedAccountDps(context: Context): Pair, Map<String, String>> {
+private fun loadCachedAccountDps(context: Context): Pair<Map<String, String>, Map<String, String>> {
     val byUid = HashMap<String, String>()
     val byUname = HashMap<String, String>()
     try {
@@ -368,7 +368,7 @@ fun ExploreSearchScreen(
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
-    val cachedDps: Pair, Map<String, String>> = remember(context) {
+    val cachedDps: Pair<Map<String, String>, Map<String, String>> = remember(context) {
         loadCachedAccountDps(context)
     }
     val initialUidDps: Map<String, String> = remember(cachedDps) { cachedDps.first }
