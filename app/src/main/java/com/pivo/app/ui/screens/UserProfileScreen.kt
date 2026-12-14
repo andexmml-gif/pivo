@@ -126,6 +126,18 @@ private data class UserStoryEntry(
     val createdAt: Long
 )
 
+private fun safeLongFromAny(value: Any?): Long = when (value) {
+    is Number -> value.toLong()
+    is String -> value.trim().toLongOrNull() ?: 0L
+    else -> 0L
+}
+
+private fun safeIntFromAny(value: Any?): Int = when (value) {
+    is Number -> value.toInt()
+    is String -> value.trim().toIntOrNull() ?: 0
+    else -> 0
+}
+
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
     val clean = raw.trim()
     if (clean.isBlank() || clean.startsWith("http", ignoreCase = true)) return null
@@ -218,18 +230,18 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     val thumbUrl = explicitThumb.ifBlank { profileThumbFromVideo(videoUrl) }
     if (!isProfileMediaSupported(videoUrl) && !isProfileMediaSupported(thumbUrl)) return null
 
-    val createdAt = (data["createdAt"] as? Number)?.toLong()
-        ?: (data["timestamp"] as? Number)?.toLong()
-        ?: 0L
+    val createdAt = safeLongFromAny(data["createdAt"]).let {
+        if (it != 0L) it else safeLongFromAny(data["timestamp"])
+    }
 
-    val views = ((data["views"] as? Number)
-        ?: (data["viewCount"] as? Number)
-        ?: (data["viewsCount"] as? Number)
-        ?: (data["playCount"] as? Number))?.toInt() ?: 0
-    val likes = (data["likesCount"] as? Number)?.toInt()
-        ?: (data["likedBy"] as? List<*>)?.size
-        ?: (data["likes"] as? List<*>)?.size
-        ?: 0
+    val views = safeIntFromAny(
+        data["views"] ?: data["viewCount"] ?: data["viewsCount"] ?: data["playCount"]
+    )
+    val likes = if (data["likesCount"] != null) {
+        safeIntFromAny(data["likesCount"])
+    } else {
+        (data["likedBy"] as? List<*>)?.size ?: (data["likes"] as? List<*>)?.size ?: 0
+    }
 
     return ProfileReelItem(
         id = (data["reelId"]?.toString() ?: data["postId"]?.toString() ?: doc.id).ifBlank { doc.id },
@@ -251,12 +263,12 @@ private fun parseStoryFromDoc(doc: DocumentSnapshot, nowMs: Long): UserStoryEntr
         .orEmpty()).trim()
     if (!isProfileMediaSupported(mediaUrl)) return null
 
-    val expiresAt = (data["expiresAt"] as? Number)?.toLong() ?: 0L
+    val expiresAt = safeLongFromAny(data["expiresAt"])
     if (expiresAt > 0L && expiresAt < nowMs) return null
 
-    val createdAt = (data["createdAt"] as? Number)?.toLong()
-        ?: (data["timestamp"] as? Number)?.toLong()
-        ?: 0L
+    val createdAt = safeLongFromAny(data["createdAt"]).let {
+        if (it != 0L) it else safeLongFromAny(data["timestamp"])
+    }
     if (expiresAt == 0L && createdAt > 0L && (nowMs - createdAt) > 24L * 60L * 60L * 1000L) {
         return null
     }
@@ -303,7 +315,7 @@ fun UserProfileScreen(
     var selectedTab by remember(targetUserId) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showFullScreenDp by remember { mutableStateOf(false) }
-    var activeStoryIndex by remember { mutableIntStateOf<Int?>(null) }
+    var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
 
     val fallbackUser = remember(allUsers, targetUserId, initialUser) {
         allUsers.find { it.uid == targetUserId } ?: initialUser
@@ -332,8 +344,7 @@ fun UserProfileScreen(
             val merged = LinkedHashMap<String, UserStoryEntry>()
             for ((_, list) in storiesByCol) {
                 for (s in list) {
-                    val expiresAtCheck = true
-                    if (expiresAtCheck && !merged.containsKey(s.id)) {
+                    if (!merged.containsKey(s.id)) {
                         merged[s.id] = s
                     }
                 }
@@ -977,9 +988,9 @@ fun UserProfileScreen(
             )
         }
 
-        val currentStoryIdx = activeStoryIndex
+        val currentStoryIdx: Int? = activeStoryIndex
         if (currentStoryIdx != null && activeStories.isNotEmpty()) {
-            val safeIdx = currentStoryIdx.coerceIn(0, activeStories.lastIndex)
+            val safeIdx: Int = currentStoryIdx.coerceIn(0, activeStories.size - 1)
             val story = activeStories[safeIdx]
             FullScreenStoryDialog(
                 story = story,
