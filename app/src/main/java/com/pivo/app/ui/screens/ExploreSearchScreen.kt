@@ -1,5 +1,6 @@
 package com.pivo.app.ui.screens
 
+import android.content.Context
 import android.util.Base64
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -78,6 +79,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
@@ -154,8 +156,8 @@ internal fun normalizeExploreImageModel(raw: String): Any? {
     if (clean.isEmpty() || clean.equals("null", ignoreCase = true) || clean.equals("none", ignoreCase = true)) {
         return null
     }
-    if (clean.startsWith("data:image", ignoreCase = true)) {
-        val base64Part = clean.substringAfter(",", missingDelimiterValue = "")
+    if (clean.contains("base64,", ignoreCase = true)) {
+        val base64Part = clean.substringAfter("base64,", missingDelimiterValue = "")
         if (base64Part.isNotBlank()) {
             return try {
                 Base64.decode(base64Part, Base64.DEFAULT)
@@ -192,8 +194,8 @@ private fun extractDpFromMap(map: Map<*, *>?, depth: Int = 0): String {
     val keys = listOf(
         "avatarUrl", "photoUrl", "profileUrl", "profileImage",
         "profilePic", "profilePicture", "dpUrl", "dp",
-        "imageUrl", "image", "avatar", "userAvatar", "userPhoto",
-        "ownerAvatar", "creatorAvatar", "authorAvatar", "thumbUrl"
+        "imageUrl", "image", "avatar", "authorAvatar",
+        "userAvatar", "userPhoto", "ownerAvatar", "creatorAvatar", "thumbUrl"
     )
     for (k in keys) {
         val v = cleanImageCandidate(map[k])
@@ -217,6 +219,32 @@ private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): Stri
     val fromMap = extractDpFromMap(doc.data)
     if (fromMap.isNotBlank()) return fromMap
     return cleanImageCandidate(fallback)
+}
+
+private fun loadCachedAccountDps(context: Context): Pair, Map<String, String>> {
+    val byUid = HashMap<String, String>()
+    val byUname = HashMap<String, String>()
+    try {
+        val prefs = context.getSharedPreferences("pivo_accounts_cache", Context.MODE_PRIVATE)
+        val raw = prefs.getString("accounts_v1", "").orEmpty()
+        for (line in raw.lines()) {
+            val parts = line.split("|", limit = 5)
+            val uid = parts.getOrNull(0)?.trim().orEmpty()
+            val uname = parts.getOrNull(1)?.trim()?.removePrefix("@")?.lowercase(Locale.ROOT).orEmpty()
+            val av = cleanImageCandidate(parts.getOrNull(4))
+            if (av.isNotBlank()) {
+                if (uid.isNotBlank()) {
+                    byUid[uid] = av
+                    byUid[uid.lowercase(Locale.ROOT)] = av
+                }
+                if (uname.isNotBlank()) {
+                    byUname[uname] = av
+                }
+            }
+        }
+    } catch (_: Exception) {
+    }
+    return Pair(byUid, byUname)
 }
 
 private fun parseHashtags(text: String): List<String> {
@@ -253,10 +281,13 @@ private fun parseReelDocs(
         val rawMedia = (data["videoUrl"]?.toString()
             ?: data["mediaUrl"]?.toString()
             ?: data["url"]?.toString()
+            ?: data["video"]?.toString()
             ?: "").trim()
 
-        val mediaTypeStr = data["mediaType"]?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val mediaTypeStr = (data["mediaType"]?.toString() ?: data["type"]?.toString())
+            ?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val isReelFlag = (data["isReelVideo"] as? Boolean == true) ||
+            (data["isReel"] as? Boolean == true) ||
             colName == "pivo_reels" ||
             colName == "reels" ||
             mediaTypeStr == "video" ||
@@ -286,10 +317,14 @@ private fun parseReelDocs(
         val owner = (data["userId"]?.toString()
             ?: data["uid"]?.toString()
             ?: data["ownerId"]?.toString()
+            ?: data["authorId"]?.toString()
+            ?: data["creatorId"]?.toString()
             ?: "").trim()
 
         val uname = (data["username"]?.toString()
             ?: data["userHandle"]?.toString()
+            ?: data["authorUsername"]?.toString()
+            ?: data["userName"]?.toString()
             ?: "pivo_user").trim().removePrefix("@")
 
         val explicitThumb = (data["thumbnailUrl"]?.toString()
@@ -333,6 +368,7 @@ fun ExploreSearchScreen(
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+    val cachedDps = remember { loadCachedAccountDps(context) }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -356,58 +392,75 @@ fun ExploreSearchScreen(
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
-    var dpByUid by remember { mutableStateOf(emptyMap<String, String>()) }
-    var dpByUsername by remember { mutableStateOf(emptyMap<String, String>()) }
+    var dpByUid by remember { mutableStateOf(cachedDps.first) }
+    var dpByUsername by remember { mutableStateOf(cachedDps.second) }
     var rawVideosList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
+    var hasLoadedVideosOnce by remember { mutableStateOf(false) }
 
     DisposableEffect(refreshTrigger, currentUid) {
         val regs = mutableListOf<ListenerRegistration>()
         val latestDocsByCollection = HashMap<String, List<DocumentSnapshot>>()
-        var latestUidMap = HashMap<String, String>()
-        var latestUnameMap = HashMap<String, String>()
+        val usersByCollection = HashMap<String, List<PivoUser>>()
+        val uidDpByCollection = HashMap<String, Map<String, String>>()
+        val unameDpByCollection = HashMap<String, Map<String, String>>()
 
-        fun recomputeAllVideos() {
-            val combined = mutableListOf<UploadedVideoEntry>()
+        fun rebuildUserMapsAndVideos() {
+            val mergedUidDp = HashMap<String, String>(cachedDps.first)
+            val mergedUnameDp = HashMap<String, String>(cachedDps.second)
+            for ((_, m) in uidDpByCollection) mergedUidDp.putAll(m)
+            for ((_, m) in unameDpByCollection) mergedUnameDp.putAll(m)
+
+            val combinedUsers = mutableListOf<PivoUser>()
+            for ((_, list) in usersByCollection) combinedUsers.addAll(list)
+
+            dpByUid = mergedUidDp
+            dpByUsername = mergedUnameDp
+            firestoreUsers = combinedUsers
+
+            val combinedVideos = mutableListOf<UploadedVideoEntry>()
             for ((colName, docs) in latestDocsByCollection) {
-                combined.addAll(parseReelDocs(colName, docs, latestUidMap, latestUnameMap))
+                combinedVideos.addAll(parseReelDocs(colName, docs, mergedUidDp, mergedUnameDp))
             }
-            rawVideosList = combined
+            rawVideosList = combinedVideos
+            if (latestDocsByCollection.isNotEmpty()) {
+                hasLoadedVideosOnce = true
+            }
         }
 
-        regs += firestore.collection("pivo_users").limit(250)
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                val uidMap = HashMap<String, String>()
-                val unameMap = HashMap<String, String>()
-                val parsedUsers = mutableListOf<PivoUser>()
+        for (userCol in listOf("users", "pivo_users")) {
+            regs += firestore.collection(userCol).limit(250)
+                .addSnapshotListener { snap, _ ->
+                    if (snap == null) return@addSnapshotListener
+                    val uidMap = HashMap<String, String>()
+                    val unameMap = HashMap<String, String>()
+                    val parsedUsers = mutableListOf<PivoUser>()
 
-                for (doc in snap.documents) {
-                    val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
-                    val docUid = obj.uid.trim().ifBlank { doc.id.trim() }
-                    val dp = extractDpFromDoc(doc, obj.avatarUrl)
+                    for (doc in snap.documents) {
+                        val obj = doc.toObject(PivoUser::class.java) ?: PivoUser()
+                        val docUid = obj.uid.trim().ifBlank { doc.id.trim() }
+                        val dp = extractDpFromDoc(doc, obj.avatarUrl)
 
-                    val finalUser = obj.copy(
-                        uid = docUid,
-                        avatarUrl = dp
-                    )
-                    parsedUsers.add(finalUser)
-                    if (docUid.isNotBlank() && dp.isNotBlank()) {
-                        uidMap[docUid] = dp
-                        uidMap[docUid.lowercase(Locale.ROOT)] = dp
+                        val finalUser = obj.copy(
+                            uid = docUid,
+                            avatarUrl = dp
+                        )
+                        parsedUsers.add(finalUser)
+                        if (docUid.isNotBlank() && dp.isNotBlank()) {
+                            uidMap[docUid] = dp
+                            uidMap[docUid.lowercase(Locale.ROOT)] = dp
+                        }
+                        val uKey = finalUser.username.trim().removePrefix("@").lowercase(Locale.ROOT)
+                        if (uKey.isNotBlank() && dp.isNotBlank()) {
+                            unameMap[uKey] = dp
+                        }
                     }
-                    val uKey = finalUser.username.trim().removePrefix("@").lowercase(Locale.ROOT)
-                    if (uKey.isNotBlank() && dp.isNotBlank()) {
-                        unameMap[uKey] = dp
-                    }
+
+                    usersByCollection[userCol] = parsedUsers
+                    uidDpByCollection[userCol] = uidMap
+                    unameDpByCollection[userCol] = unameMap
+                    rebuildUserMapsAndVideos()
                 }
-
-                latestUidMap = uidMap
-                latestUnameMap = unameMap
-                firestoreUsers = parsedUsers
-                dpByUid = uidMap
-                dpByUsername = unameMap
-                recomputeAllVideos()
-            }
+        }
 
         val reelCols = listOf("pivo_reels", "reels", "pivo_posts", "posts")
         for (colName in reelCols) {
@@ -415,7 +468,7 @@ fun ExploreSearchScreen(
                 .addSnapshotListener { snap, _ ->
                     if (snap == null) return@addSnapshotListener
                     latestDocsByCollection[colName] = snap.documents
-                    recomputeAllVideos()
+                    rebuildUserMapsAndVideos()
                 }
         }
 
@@ -582,17 +635,22 @@ fun ExploreSearchScreen(
 
         scope.launch {
             try {
-                val myRef = firestore.collection("pivo_users").document(currentUid)
-                val targetRef = firestore.collection("pivo_users").document(targetUser.uid)
-                if (isFollowed) {
-                    myRef.update("followingList", FieldValue.arrayRemove(targetUser.uid)).await()
-                    targetRef.update("followersList", FieldValue.arrayRemove(currentUid)).await()
-                    Toast.makeText(context, "Unfollowed @$displayUsername", Toast.LENGTH_SHORT).show()
-                } else {
-                    myRef.update("followingList", FieldValue.arrayUnion(targetUser.uid)).await()
-                    targetRef.update("followersList", FieldValue.arrayUnion(currentUid)).await()
-                    Toast.makeText(context, "Following @$displayUsername", Toast.LENGTH_SHORT).show()
+                for (colName in listOf("pivo_users", "users")) {
+                    val myRef = firestore.collection(colName).document(currentUid)
+                    val targetRef = firestore.collection(colName).document(targetUser.uid)
+                    if (isFollowed) {
+                        myRef.set(mapOf("followingList" to FieldValue.arrayRemove(targetUser.uid)), SetOptions.merge()).await()
+                        targetRef.set(mapOf("followersList" to FieldValue.arrayRemove(currentUid)), SetOptions.merge()).await()
+                    } else {
+                        myRef.set(mapOf("followingList" to FieldValue.arrayUnion(targetUser.uid)), SetOptions.merge()).await()
+                        targetRef.set(mapOf("followersList" to FieldValue.arrayUnion(currentUid)), SetOptions.merge()).await()
+                    }
                 }
+                Toast.makeText(
+                    context,
+                    if (isFollowed) "Unfollowed @$displayUsername" else "Following @$displayUsername",
+                    Toast.LENGTH_SHORT
+                ).show()
             } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Action failed", Toast.LENGTH_SHORT).show()
             }
@@ -1012,7 +1070,7 @@ fun ExploreSearchScreen(
                         }
                     }
 
-                    if (filteredVideos.isEmpty()) {
+                    if (filteredVideos.isEmpty() && hasLoadedVideosOnce) {
                         item {
                             Box(
                                 modifier = Modifier
@@ -1030,7 +1088,7 @@ fun ExploreSearchScreen(
                                 )
                             }
                         }
-                    } else {
+                    } else if (filteredVideos.isNotEmpty()) {
                         items(videoRows, key = { row -> row.joinToString("_") { it.id } }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
