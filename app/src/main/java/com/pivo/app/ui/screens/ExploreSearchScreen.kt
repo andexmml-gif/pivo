@@ -369,6 +369,8 @@ fun ExploreSearchScreen(
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
     val cachedDps = remember(context) { loadCachedAccountDps(context) }
+    val initialUidDps = remember(cachedDps) { cachedDps.first }
+    val initialUnameDps = remember(cachedDps) { cachedDps.second }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -392,12 +394,12 @@ fun ExploreSearchScreen(
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
-    var dpByUid by remember { mutableStateOf(cachedDps.first) }
-    var dpByUsername by remember { mutableStateOf(cachedDps.second) }
+    var dpByUid by remember(initialUidDps) { mutableStateOf(initialUidDps) }
+    var dpByUsername by remember(initialUnameDps) { mutableStateOf(initialUnameDps) }
     var rawVideosList by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
     var hasLoadedVideosOnce by remember { mutableStateOf(false) }
 
-    DisposableEffect(refreshTrigger, currentUid, cachedDps) {
+    DisposableEffect(refreshTrigger, currentUid, initialUidDps, initialUnameDps) {
         val regs = mutableListOf<ListenerRegistration>()
         val latestDocsByCollection = HashMap<String, List<DocumentSnapshot>>()
         val usersByCollection = HashMap<String, List<PivoUser>>()
@@ -405,8 +407,8 @@ fun ExploreSearchScreen(
         val unameDpByCollection = HashMap<String, Map<String, String>>()
 
         fun rebuildUserMapsAndVideos() {
-            val mergedUidDp = HashMap<String, String>().apply { putAll(cachedDps.first) }
-            val mergedUnameDp = HashMap<String, String>().apply { putAll(cachedDps.second) }
+            val mergedUidDp = HashMap<String, String>().apply { putAll(initialUidDps) }
+            val mergedUnameDp = HashMap<String, String>().apply { putAll(initialUnameDps) }
             for ((_, m) in uidDpByCollection) mergedUidDp.putAll(m)
             for ((_, m) in unameDpByCollection) mergedUnameDp.putAll(m)
 
