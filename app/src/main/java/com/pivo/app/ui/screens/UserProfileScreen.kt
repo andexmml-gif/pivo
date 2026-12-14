@@ -106,6 +106,22 @@ private val ProfileHashtag = Color(0xFFA66BFF)
 private val ProfileFollowGradient = Brush.horizontalGradient(listOf(Color(0xFF9B4DFF), Color(0xFFC13CF0)))
 private val ProfileStoryRingBrush = Brush.linearGradient(listOf(Color(0xFFE879F9), Color(0xFF9B4DFF), Color(0xFF38BDF8)))
 
+private val AvatarCandidateKeys = listOf(
+    "avatarUrl",
+    "photoUrl",
+    "photoURL",
+    "avatar",
+    "dp",
+    "dpUrl",
+    "profilePic",
+    "profileImage",
+    "profilePhoto",
+    "imageUrl",
+    "image",
+    "avatarBase64",
+    "photoBase64"
+)
+
 @Immutable
 data class ProfileReelItem(
     val id: String,
@@ -138,15 +154,24 @@ private fun safeIntFromAny(value: Any?): Int = when (value) {
     else -> 0
 }
 
+private fun cleanImageSource(raw: String?): String {
+    val s = raw.orEmpty().trim().trim('"').trim('\'')
+    if (s.isBlank() || s.equals("null", ignoreCase = true) || s.equals("none", ignoreCase = true)) {
+        return ""
+    }
+    return s
+}
+
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
-    val clean = raw.trim()
+    val clean = cleanImageSource(raw)
     if (clean.isBlank() || clean.startsWith("http", ignoreCase = true)) return null
     return try {
         val pureBase64 = if (clean.contains("base64,")) {
             clean.substringAfter("base64,")
         } else {
             clean
-        }
+        }.replace("\\s+".toRegex(), "")
+        if (pureBase64.length < 24) return null
         val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
@@ -155,7 +180,8 @@ private fun decodeProfileBase64Safe(raw: String): Bitmap? {
 }
 
 private fun isProfileMediaSupported(url: String): Boolean {
-    val clean = url.trim()
+    val clean = cleanImageSource(url)
+    if (clean.isBlank()) return false
     return clean.startsWith("http", ignoreCase = true) ||
         clean.startsWith("data:image", ignoreCase = true) ||
         decodeProfileBase64Safe(clean) != null
@@ -170,7 +196,7 @@ private fun isProfileVideoUrl(url: String): Boolean {
 }
 
 private fun profileThumbFromVideo(videoUrl: String): String {
-    val clean = videoUrl.trim()
+    val clean = cleanImageSource(videoUrl)
     return if (clean.contains("/video/upload/")) {
         clean.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
     } else {
@@ -195,29 +221,43 @@ private fun styledProfileText(text: String): AnnotatedString = buildAnnotatedStr
     }
 }
 
-private fun extractBestAvatar(doc: DocumentSnapshot?, fallbackUser: PivoUser?): String {
-    val fromDoc = (doc?.get("avatarUrl")?.toString()
-        ?: doc?.get("photoUrl")?.toString()
-        ?: doc?.get("avatar")?.toString()
-        ?: doc?.get("profilePic")?.toString()
-        .orEmpty()).trim()
-    return if (fromDoc.isNotBlank() && !fromDoc.equals("null", ignoreCase = true)) {
-        fromDoc
-    } else {
-        fallbackUser?.avatarUrl.orEmpty().trim()
+private fun extractBestAvatar(
+    doc: DocumentSnapshot?,
+    fallbackUser: PivoUser?,
+    fallbackReelThumb: String = ""
+): String {
+    val data = doc?.data
+    if (data != null) {
+        for (key in AvatarCandidateKeys) {
+            val candidate = cleanImageSource(data[key]?.toString())
+            if (isProfileMediaSupported(candidate)) {
+                return candidate
+            }
+        }
     }
+    val fromFallbackUser = cleanImageSource(fallbackUser?.avatarUrl)
+    if (isProfileMediaSupported(fromFallbackUser)) {
+        return fromFallbackUser
+    }
+    val fromThumb = cleanImageSource(fallbackReelThumb)
+    if (isProfileMediaSupported(fromThumb)) {
+        return fromThumb
+    }
+    return ""
 }
 
 private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     val data = doc.data ?: return null
-    val videoUrl = (data["videoUrl"]?.toString()
-        ?: data["mediaUrl"]?.toString()
-        ?: data["url"]?.toString()
-        .orEmpty()).trim()
-    val explicitThumb = (data["thumbnailUrl"]?.toString()
-        ?: data["thumbUrl"]?.toString()
-        ?: data["imageUrl"]?.toString()
-        .orEmpty()).trim()
+    val videoUrl = cleanImageSource(
+        data["videoUrl"]?.toString()
+            ?: data["mediaUrl"]?.toString()
+            ?: data["url"]?.toString()
+    )
+    val explicitThumb = cleanImageSource(
+        data["thumbnailUrl"]?.toString()
+            ?: data["thumbUrl"]?.toString()
+            ?: data["imageUrl"]?.toString()
+    )
 
     val isVideo = (data["isReelVideo"] as? Boolean == true) ||
         (data["isReel"] as? Boolean == true) ||
@@ -256,11 +296,12 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
 
 private fun parseStoryFromDoc(doc: DocumentSnapshot, nowMs: Long): UserStoryEntry? {
     val data = doc.data ?: return null
-    val mediaUrl = (data["mediaUrl"]?.toString()
-        ?: data["imageUrl"]?.toString()
-        ?: data["videoUrl"]?.toString()
-        ?: data["url"]?.toString()
-        .orEmpty()).trim()
+    val mediaUrl = cleanImageSource(
+        data["mediaUrl"]?.toString()
+            ?: data["imageUrl"]?.toString()
+            ?: data["videoUrl"]?.toString()
+            ?: data["url"]?.toString()
+    )
     if (!isProfileMediaSupported(mediaUrl)) return null
 
     val expiresAt = safeLongFromAny(data["expiresAt"])
@@ -451,8 +492,14 @@ fun UserProfileScreen(
             ?: false
     }
 
-    val avatarUrl = remember(targetDocSnapshot, fallbackUser) {
-        extractBestAvatar(targetDocSnapshot, fallbackUser)
+    val fallbackReelThumb = remember(userReels, likedReels) {
+        userReels.firstOrNull()?.thumbnailUrl?.takeIf { isProfileMediaSupported(it) }
+            ?: likedReels.firstOrNull()?.thumbnailUrl?.takeIf { isProfileMediaSupported(it) }
+            ?: ""
+    }
+
+    val avatarUrl = remember(targetDocSnapshot, fallbackUser, fallbackReelThumb) {
+        extractBestAvatar(targetDocSnapshot, fallbackUser, fallbackReelThumb)
     }
 
     val followersList = remember(targetDocSnapshot, fallbackUser) {
@@ -1024,7 +1071,22 @@ private fun FullScreenAvatarDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val decodedBmp = remember(avatarUrl) { decodeProfileBase64Safe(avatarUrl) }
+    val cleanUrl = remember(avatarUrl) { cleanImageSource(avatarUrl) }
+    val decodedBmp = remember(cleanUrl) { decodeProfileBase64Safe(cleanUrl) }
+    val modelData: Any = remember(cleanUrl, decodedBmp) {
+        when {
+            decodedBmp != null -> decodedBmp
+            cleanUrl.startsWith("data:image", ignoreCase = true) && cleanUrl.contains("base64,") -> {
+                val b64 = cleanUrl.substringAfter("base64,").replace("\\s+".toRegex(), "")
+                try {
+                    Base64.decode(b64, Base64.DEFAULT)
+                } catch (_: Exception) {
+                    cleanUrl
+                }
+            }
+            else -> cleanUrl
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1087,10 +1149,10 @@ private fun FullScreenAvatarDialog(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
+                } else {
                     SubcomposeAsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(avatarUrl)
+                            .data(modelData)
                             .crossfade(true)
                             .build(),
                         contentDescription = "$username full profile photo",
@@ -1281,7 +1343,22 @@ private fun ProfileAvatarView(
 ) {
     val context = LocalContext.current
     val initial = username.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
-    val decodedBmp = remember(avatarUrl) { decodeProfileBase64Safe(avatarUrl) }
+    val cleanUrl = remember(avatarUrl) { cleanImageSource(avatarUrl) }
+    val decodedBmp = remember(cleanUrl) { decodeProfileBase64Safe(cleanUrl) }
+    val modelData: Any = remember(cleanUrl, decodedBmp) {
+        when {
+            decodedBmp != null -> decodedBmp
+            cleanUrl.startsWith("data:image", ignoreCase = true) && cleanUrl.contains("base64,") -> {
+                val b64 = cleanUrl.substringAfter("base64,").replace("\\s+".toRegex(), "")
+                try {
+                    Base64.decode(b64, Base64.DEFAULT)
+                } catch (_: Exception) {
+                    cleanUrl
+                }
+            }
+            else -> cleanUrl
+        }
+    }
 
     if (decodedBmp != null) {
         Image(
@@ -1290,10 +1367,10 @@ private fun ProfileAvatarView(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-    } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
+    } else if (cleanUrl.isNotBlank()) {
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(context)
-                .data(avatarUrl)
+                .data(modelData)
                 .crossfade(true)
                 .build(),
             contentDescription = "$username avatar",
