@@ -1,10 +1,12 @@
 package com.pivo.app.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,26 +23,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,20 +52,26 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -84,7 +94,12 @@ import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import java.util.Locale
+import kotlin.random.Random
 import kotlinx.coroutines.flow.catch
+
+private val ProfileLilac = Color(0xFFB57BFF)
+private val ProfileHashtag = Color(0xFFA66BFF)
+private val ProfileFollowGradient = Brush.horizontalGradient(listOf(Color(0xFF9B4DFF), Color(0xFFC13CF0)))
 
 @Immutable
 data class ProfileReelItem(
@@ -92,7 +107,9 @@ data class ProfileReelItem(
     val videoUrl: String,
     val thumbnailUrl: String,
     val caption: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val viewsCount: Int = 0,
+    val likesCount: Int = 0
 )
 
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
@@ -126,6 +143,32 @@ private fun isProfileVideoUrl(url: String): Boolean {
         lower.endsWith(".webm")
 }
 
+private fun profileThumbFromVideo(videoUrl: String): String {
+    val clean = videoUrl.trim()
+    return if (clean.contains("/video/upload/")) {
+        clean.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
+    } else {
+        clean
+    }
+}
+
+private fun formatProfileCount(n: Int): String = when {
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000f)
+    else -> n.toString()
+}
+
+private fun styledProfileText(text: String): AnnotatedString = buildAnnotatedString {
+    text.split(" ").forEachIndexed { i, word ->
+        if (i > 0) append(" ")
+        if (word.startsWith("#") || word.startsWith("@")) {
+            withStyle(SpanStyle(color = ProfileHashtag, fontWeight = FontWeight.Medium)) { append(word) }
+        } else {
+            append(word)
+        }
+    }
+}
+
 private fun extractBestAvatar(doc: DocumentSnapshot?, fallbackUser: PivoUser?): String {
     val fromDoc = (doc?.get("avatarUrl")?.toString()
         ?: doc?.get("photoUrl")?.toString()
@@ -145,28 +188,43 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
         ?: data["mediaUrl"]?.toString()
         ?: data["url"]?.toString()
         .orEmpty()).trim()
-    val thumbUrl = (data["thumbnailUrl"]?.toString()
+    val explicitThumb = (data["thumbnailUrl"]?.toString()
         ?: data["thumbUrl"]?.toString()
         ?: data["imageUrl"]?.toString()
-        .orEmpty()).trim().ifBlank { videoUrl }
+        .orEmpty()).trim()
 
-    val isVideo = (data["isReelVideo"] as? Boolean)
-        ?: (data["mediaType"]?.toString()?.equals("video", ignoreCase = true) == true)
-        ?: isProfileVideoUrl(videoUrl)
+    val isVideo = (data["isReelVideo"] as? Boolean == true) ||
+        (data["isReel"] as? Boolean == true) ||
+        (data["isVideo"] as? Boolean == true) ||
+        (data["mediaType"]?.toString()?.equals("video", ignoreCase = true) == true) ||
+        isProfileVideoUrl(videoUrl)
 
-    if (!isVideo && !isProfileVideoUrl(thumbUrl)) return null
+    if (!isVideo) return null
+
+    val thumbUrl = explicitThumb.ifBlank { profileThumbFromVideo(videoUrl) }
     if (!isProfileMediaSupported(videoUrl) && !isProfileMediaSupported(thumbUrl)) return null
 
     val createdAt = (data["createdAt"] as? Number)?.toLong()
         ?: (data["timestamp"] as? Number)?.toLong()
         ?: 0L
 
+    val views = ((data["views"] as? Number)
+        ?: (data["viewCount"] as? Number)
+        ?: (data["viewsCount"] as? Number)
+        ?: (data["playCount"] as? Number))?.toInt() ?: 0
+    val likes = (data["likesCount"] as? Number)?.toInt()
+        ?: (data["likedBy"] as? List<*>)?.size
+        ?: (data["likes"] as? List<*>)?.size
+        ?: 0
+
     return ProfileReelItem(
         id = (data["reelId"]?.toString() ?: data["postId"]?.toString() ?: doc.id).ifBlank { doc.id },
         videoUrl = videoUrl.ifBlank { thumbUrl },
         thumbnailUrl = thumbUrl,
         caption = (data["caption"]?.toString() ?: data["description"]?.toString().orEmpty()).trim(),
-        createdAt = createdAt
+        createdAt = createdAt,
+        viewsCount = views,
+        likesCount = likes
     )
 }
 
@@ -195,6 +253,8 @@ fun UserProfileScreen(
     var userReels by remember(targetUserId, preloadedReels) {
         mutableStateOf<List<ProfileReelItem>>(preloadedReels)
     }
+    var likedReels by remember(targetUserId) { mutableStateOf<List<ProfileReelItem>>(emptyList()) }
+    var selectedTab by remember(targetUserId) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     val fallbackUser = remember(allUsers, targetUserId, initialUser) {
@@ -235,19 +295,32 @@ fun UserProfileScreen(
                 }
 
             val reelCollections = listOf("pivo_reels", "reels", "pivo_posts", "posts")
+            val ownerFields = listOf("userId", "authorUid")
             for (col in reelCollections) {
-                regs += firestore.collection(col)
-                    .whereEqualTo("userId", targetUserId)
-                    .limit(40)
-                    .addSnapshotListener { snap, _ ->
-                        val parsed = snap?.documents?.mapNotNull { doc -> parseReelFromDoc(doc) }.orEmpty()
-                        collected.removeAll { existing ->
-                            parsed.any { p -> p.id == existing.id && p.videoUrl == existing.videoUrl }
+                for (field in ownerFields) {
+                    regs += firestore.collection(col)
+                        .whereEqualTo(field, targetUserId)
+                        .limit(40)
+                        .addSnapshotListener { snap, _ ->
+                            val parsed = snap?.documents?.mapNotNull { doc -> parseReelFromDoc(doc) }.orEmpty()
+                            collected.removeAll { existing ->
+                                parsed.any { p -> p.id == existing.id && p.videoUrl == existing.videoUrl }
+                            }
+                            collected.addAll(parsed)
+                            syncReels()
                         }
-                        collected.addAll(parsed)
-                        syncReels()
-                    }
+                }
             }
+
+            regs += firestore.collection("pivo_posts")
+                .whereArrayContains("likedBy", targetUserId)
+                .limit(40)
+                .addSnapshotListener { snap, _ ->
+                    likedReels = snap?.documents
+                        ?.mapNotNull { doc -> parseReelFromDoc(doc) }
+                        ?.sortedByDescending { it.createdAt }
+                        .orEmpty()
+                }
         } else {
             isLoadingUser = false
         }
@@ -273,6 +346,12 @@ fun UserProfileScreen(
     val bio = remember(targetDocSnapshot, fallbackUser) {
         (targetDocSnapshot?.getString("bio")
             ?: fallbackUser?.bio
+            ?: "").trim()
+    }
+
+    val location = remember(targetDocSnapshot) {
+        (targetDocSnapshot?.getString("location")
+            ?: targetDocSnapshot?.getString("city")
             ?: "").trim()
     }
 
@@ -306,307 +385,408 @@ fun UserProfileScreen(
     val bgBrush = remember {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xFF23103A),
-                Color(0xFF0E0916),
+                Color(0xFF1E0B3A),
+                Color(0xFF0E0719),
                 VoidBlack
             )
         )
     }
 
-    LazyColumn(
+    val stars = remember {
+        val rng = Random(77)
+        List(46) { Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 1.8f + 0.6f) }
+    }
+
+    val shownReels = if (selectedTab == 0) userReels else likedReels
+    val rows = remember(shownReels) { shownReels.chunked(3) }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgBrush),
-        contentPadding = PaddingValues(bottom = 88.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(bgBrush)
     ) {
-        item(key = "profile_top_bar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.30f), Color.Transparent),
+                    center = Offset(size.width * 0.15f, size.height * 0.18f),
+                    radius = size.width * 0.75f
+                ),
+                radius = size.width * 0.75f,
+                center = Offset(size.width * 0.15f, size.height * 0.18f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFC13CF0).copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.95f, size.height * 0.55f),
+                    radius = size.width * 0.6f
+                ),
+                radius = size.width * 0.6f,
+                center = Offset(size.width * 0.95f, size.height * 0.55f)
+            )
+            stars.forEach { (nx, ny, r) ->
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.35f),
+                    radius = r,
+                    center = Offset(size.width * nx, size.height * ny * 0.6f)
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "profile_top_bar") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = TextPrimary
                         )
                     }
-                    Text(
-                        text = "@$username",
-                        color = TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
 
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More options",
-                            tint = TextPrimary
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        containerColor = Color(0xFF1A1328)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Open in Reels Feed", color = TextPrimary) },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenReels(userReels.firstOrNull()?.id)
-                            }
+                        Text(
+                            text = "@$username",
+                            color = TextPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (!isSelf && targetUserId.isNotBlank()) {
+                        if (isVerified) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = "Verified",
+                                tint = ProfileLilac,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options",
+                                tint = TextPrimary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = Color(0xFF1A1328)
+                        ) {
                             DropdownMenuItem(
-                                text = { Text("Report Account", color = Color(0xFFF87171)) },
+                                text = { Text("Open in Reels Feed", color = TextPrimary) },
                                 onClick = {
                                     menuExpanded = false
-                                    firestore.collection("pivo_reports").add(
-                                        hashMapOf(
-                                            "reportedUserId" to targetUserId,
-                                            "reportedBy" to currentUid,
-                                            "createdAt" to System.currentTimeMillis()
-                                        )
-                                    )
-                                    Toast.makeText(context, "Report submitted", Toast.LENGTH_SHORT).show()
+                                    onOpenReels(userReels.firstOrNull()?.id)
                                 }
                             )
+                            if (!isSelf && targetUserId.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Report Account", color = Color(0xFFF87171)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        firestore.collection("pivo_reports").add(
+                                            hashMapOf(
+                                                "reportedUserId" to targetUserId,
+                                                "reportedBy" to currentUid,
+                                                "createdAt" to System.currentTimeMillis()
+                                            )
+                                        )
+                                        Toast.makeText(context, "Report submitted", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "profile_header_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF171126).copy(alpha = 0.92f))
-                    .border(
-                        width = 1.2.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(Color(0xFFA855F7), Color(0xFFEC4899).copy(alpha = 0.55f))
-                        ),
-                        shape = RoundedCornerShape(22.dp)
-                    )
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+            item(key = "profile_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = 2.dp,
-                                brush = Brush.linearGradient(
-                                    colors = listOf(Color(0xFFF472B6), Color(0xFF9333EA))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(112.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.45f), Color.Transparent)
+                                    ),
+                                    CircleShape
                                 ),
-                                shape = CircleShape
-                            )
-                            .padding(3.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF281F3D)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ProfileAvatarView(
-                            avatarUrl = avatarUrl,
-                            username = username
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = fullName,
-                                color = TextPrimary,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (isVerified) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Verified",
-                                    tint = Color(0xFFA855F7),
-                                    modifier = Modifier.size(18.dp)
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(98.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 3.dp,
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(Color(0xFFB57BFF), Color(0xFF7B2FF7))
+                                        ),
+                                        shape = CircleShape
+                                    )
+                                    .padding(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF281F3D)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileAvatarView(
+                                    avatarUrl = avatarUrl,
+                                    username = username
                                 )
                             }
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            ProfileStatItem(count = userReels.size, label = "Reels")
-                            ProfileStatItem(count = followersList.size, label = "Followers")
-                            ProfileStatItem(count = followingList.size, label = "Following")
+                            ProfileStatItem(count = formatProfileCount(userReels.size), label = "Reels")
+                            ProfileStatItem(count = formatProfileCount(followersList.size), label = "Followers")
+                            ProfileStatItem(count = formatProfileCount(followingList.size), label = "Following")
                         }
                     }
-                }
 
-                if (bio.isNotBlank()) {
-                    Text(
-                        text = bio,
-                        color = Color(0xFFE5E7EB),
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp
-                    )
-                }
-
-                if (isLoadingUser && targetDocSnapshot == null && fallbackUser == null) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = PivoViolet,
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = fullName,
+                            color = TextPrimary,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (isVerified) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = "Verified",
+                                tint = ProfileLilac,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    if (bio.isNotBlank()) {
+                        Text(
+                            text = styledProfileText(bio),
+                            color = Color(0xFFD9D4E6),
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp
+                        )
+                    }
+
+                    if (location.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = location, color = TextSecondary, fontSize = 13.sp)
+                        }
+                    }
+
+                    if (isLoadingUser && targetDocSnapshot == null && fallbackUser == null) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = PivoViolet,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (!isSelf && targetUserId.isNotBlank()) {
-            item(key = "profile_action_buttons") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isFollowing) {
-                        OutlinedButton(
-                            onClick = {
-                                if (currentUid.isBlank()) return@OutlinedButton
-                                firestore.collection("pivo_users").document(currentUid)
-                                    .update("followingList", FieldValue.arrayRemove(targetUserId))
-                                firestore.collection("pivo_users").document(targetUserId)
-                                    .update("followersList", FieldValue.arrayRemove(currentUid))
-                                Toast.makeText(context, "Unfollowed @$username", Toast.LENGTH_SHORT).show()
-                            },
+            if (!isSelf && targetUserId.isNotBlank()) {
+                item(key = "profile_action_buttons") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp),
-                            shape = RoundedCornerShape(12.dp)
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .then(
+                                    if (isFollowing) {
+                                        Modifier
+                                            .background(Color.White.copy(alpha = 0.07f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(15.dp))
+                                    } else {
+                                        Modifier.background(ProfileFollowGradient)
+                                    }
+                                )
+                                .clickable {
+                                    if (currentUid.isBlank()) return@clickable
+                                    if (isFollowing) {
+                                        firestore.collection("pivo_users").document(currentUid)
+                                            .update("followingList", FieldValue.arrayRemove(targetUserId))
+                                        firestore.collection("pivo_users").document(targetUserId)
+                                            .update("followersList", FieldValue.arrayRemove(currentUid))
+                                        Toast.makeText(context, "Unfollowed @$username", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        firestore.collection("pivo_users").document(currentUid)
+                                            .update("followingList", FieldValue.arrayUnion(targetUserId))
+                                        firestore.collection("pivo_users").document(targetUserId)
+                                            .update("followersList", FieldValue.arrayUnion(currentUid))
+                                        Toast.makeText(context, "Following @$username", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Following",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                if (currentUid.isBlank()) return@Button
-                                firestore.collection("pivo_users").document(currentUid)
-                                    .update("followingList", FieldValue.arrayUnion(targetUserId))
-                                firestore.collection("pivo_users").document(targetUserId)
-                                    .update("followersList", FieldValue.arrayUnion(currentUid))
-                                Toast.makeText(context, "Following @$username", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                        ) {
-                            Text(
-                                text = "Follow",
+                                text = if (isFollowing) "Following" else "Follow",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                fontSize = 17.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(Color.White.copy(alpha = 0.07f))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(15.dp))
+                                .clickable { onOpenChatWithUser(targetUserId) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Chat,
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Message",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 17.sp
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.07f))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable {
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Follow @$username on PIVO!")
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Share Profile"))
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Share",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
+                }
+            }
 
-                    OutlinedButton(
-                        onClick = { onOpenChatWithUser(targetUserId) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Chat,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Message",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
+            item(key = "profile_tabs") {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("Reels", "Liked").forEachIndexed { index, label ->
+                        val active = selectedTab == index
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedTab = index },
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) TextPrimary else TextSecondary,
+                                fontSize = 18.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(
+                                        if (active) Brush.horizontalGradient(listOf(Color(0xFF8B3DFF), Color(0xFFB57BFF)))
+                                        else Brush.horizontalGradient(
+                                            listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.10f))
+                                        )
+                                    )
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        item(key = "uploaded_videos_section") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Uploaded Videos (${userReels.size})",
-                        color = TextPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (userReels.isNotEmpty()) {
-                        Text(
-                            text = "Watch Reels",
-                            color = Color(0xFFD8B4FE),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { onOpenReels(userReels.first().id) }
-                        )
-                    }
-                }
-
-                if (userReels.isEmpty()) {
+            if (shownReels.isEmpty()) {
+                item(key = "profile_empty") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF151022))
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 20.dp, vertical = 32.dp),
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 20.dp, vertical = 34.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -614,34 +794,31 @@ fun UserProfileScreen(
                             imageVector = Icons.Default.VideoLibrary,
                             contentDescription = null,
                             tint = TextSecondary,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                         Text(
-                            text = "No videos uploaded yet.",
+                            text = if (selectedTab == 0) "No reels uploaded yet." else "No liked videos yet.",
                             color = TextSecondary,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
                         )
                     }
-                } else {
-                    val rows = userReels.chunked(3)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rows.forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { reel ->
-                                    ProfileReelGridTile(
-                                        reel = reel,
-                                        onClick = { onOpenReels(reel.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(3 - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
+                }
+            } else {
+                items(rows) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        rowItems.forEach { reel ->
+                            ProfileReelGridTile(
+                                reel = reel,
+                                onClick = { onOpenReels(reel.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -652,20 +829,20 @@ fun UserProfileScreen(
 
 @Composable
 private fun ProfileStatItem(
-    count: Int,
+    count: String,
     label: String
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = count.toString(),
+            text = count,
             color = TextPrimary,
-            fontSize = 18.sp,
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold
         )
         Text(
             text = label,
             color = TextSecondary,
-            fontSize = 12.sp
+            fontSize = 14.sp
         )
     }
 }
@@ -706,7 +883,7 @@ private fun ProfileAvatarView(
                     Text(
                         text = initial,
                         color = TextPrimary,
-                        fontSize = 26.sp,
+                        fontSize = 32.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -717,14 +894,14 @@ private fun ProfileAvatarView(
             Text(
                 text = initial,
                 color = TextPrimary,
-                fontSize = 26.sp,
+                fontSize = 32.sp,
                 fontWeight = FontWeight.Bold
             )
             Icon(
                 imageVector = Icons.Default.Person,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.08f),
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(52.dp)
             )
         }
     }
@@ -741,10 +918,8 @@ private fun ProfileReelGridTile(
 
     Box(
         modifier = modifier
-            .aspectRatio(9f / 14f)
-            .clip(RoundedCornerShape(12.dp))
+            .aspectRatio(1f)
             .background(Color(0xFF1A1429))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         if (thumbBmp != null) {
@@ -768,19 +943,47 @@ private fun ProfileReelGridTile(
 
         Box(
             modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))
+                    )
+                )
+        )
+
+        Icon(
+            imageVector = Icons.Default.PlayArrow,
+            contentDescription = "Play Reel",
+            tint = Color.White,
+            modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(6.dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Play Reel",
-                tint = Color.White,
-                modifier = Modifier.size(15.dp)
-            )
+                .padding(8.dp)
+                .size(26.dp)
+        )
+
+        if (reel.viewsCount > 0 || reel.likesCount > 0) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (reel.viewsCount > 0) Icons.Default.PlayArrow else Icons.Default.Favorite,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = formatProfileCount(if (reel.viewsCount > 0) reel.viewsCount else reel.likesCount),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }
