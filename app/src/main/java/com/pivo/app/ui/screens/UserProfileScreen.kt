@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -75,6 +77,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -100,6 +104,7 @@ import kotlinx.coroutines.flow.catch
 private val ProfileLilac = Color(0xFFB57BFF)
 private val ProfileHashtag = Color(0xFFA66BFF)
 private val ProfileFollowGradient = Brush.horizontalGradient(listOf(Color(0xFF9B4DFF), Color(0xFFC13CF0)))
+private val ProfileStoryRingBrush = Brush.linearGradient(listOf(Color(0xFFE879F9), Color(0xFF9B4DFF), Color(0xFF38BDF8)))
 
 @Immutable
 data class ProfileReelItem(
@@ -110,6 +115,15 @@ data class ProfileReelItem(
     val createdAt: Long,
     val viewsCount: Int = 0,
     val likesCount: Int = 0
+)
+
+@Immutable
+private data class UserStoryEntry(
+    val id: String,
+    val mediaUrl: String,
+    val caption: String,
+    val isVideo: Boolean,
+    val createdAt: Long
 )
 
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
@@ -228,6 +242,37 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     )
 }
 
+private fun parseStoryFromDoc(doc: DocumentSnapshot, nowMs: Long): UserStoryEntry? {
+    val data = doc.data ?: return null
+    val mediaUrl = (data["mediaUrl"]?.toString()
+        ?: data["imageUrl"]?.toString()
+        ?: data["videoUrl"]?.toString()
+        ?: data["url"]?.toString()
+        .orEmpty()).trim()
+    if (!isProfileMediaSupported(mediaUrl)) return null
+
+    val expiresAt = (data["expiresAt"] as? Number)?.toLong() ?: 0L
+    if (expiresAt > 0L && expiresAt < nowMs) return null
+
+    val createdAt = (data["createdAt"] as? Number)?.toLong()
+        ?: (data["timestamp"] as? Number)?.toLong()
+        ?: 0L
+    if (expiresAt == 0L && createdAt > 0L && (nowMs - createdAt) > 24L * 60L * 60L * 1000L) {
+        return null
+    }
+
+    val mediaType = data["mediaType"]?.toString().orEmpty()
+    val isVid = mediaType.equals("video", ignoreCase = true) || isProfileVideoUrl(mediaUrl)
+
+    return UserStoryEntry(
+        id = doc.id,
+        mediaUrl = mediaUrl,
+        caption = (data["caption"]?.toString() ?: data["text"]?.toString().orEmpty()).trim(),
+        isVideo = isVid,
+        createdAt = createdAt
+    )
+}
+
 @Composable
 fun UserProfileScreen(
     targetUserId: String,
@@ -254,8 +299,11 @@ fun UserProfileScreen(
         mutableStateOf<List<ProfileReelItem>>(preloadedReels)
     }
     var likedReels by remember(targetUserId) { mutableStateOf<List<ProfileReelItem>>(emptyList()) }
+    var activeStories by remember(targetUserId) { mutableStateOf<List<UserStoryEntry>>(emptyList()) }
     var selectedTab by remember(targetUserId) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var showFullScreenDp by remember { mutableStateOf(false) }
+    var activeStoryIndex by remember { mutableIntStateOf<Int?>(null) }
 
     val fallbackUser = remember(allUsers, targetUserId, initialUser) {
         allUsers.find { it.uid == targetUserId } ?: initialUser
@@ -266,6 +314,8 @@ fun UserProfileScreen(
         val collected = mutableListOf<ProfileReelItem>()
         collected.addAll(preloadedReels)
 
+        val storiesByCol = HashMap<String, List<UserStoryEntry>>()
+
         fun syncReels() {
             val unique = LinkedHashMap<String, ProfileReelItem>()
             collected.sortedByDescending { item -> item.createdAt }.forEach { item ->
@@ -275,6 +325,22 @@ fun UserProfileScreen(
                 }
             }
             userReels = unique.values.toList()
+        }
+
+        fun syncStories() {
+            val nowMs = System.currentTimeMillis()
+            val merged = LinkedHashMap<String, UserStoryEntry>()
+            for ((_, list) in storiesByCol) {
+                for (s in list) {
+                    val expiresAtCheck = true
+                    if (expiresAtCheck && !merged.containsKey(s.id)) {
+                        merged[s.id] = s
+                    }
+                }
+            }
+            activeStories = merged.values
+                .filter { it.createdAt == 0L || (nowMs - it.createdAt) <= 24L * 60L * 60L * 1000L }
+                .sortedBy { it.createdAt }
         }
 
         if (targetUserId.isNotBlank()) {
@@ -321,6 +387,19 @@ fun UserProfileScreen(
                         ?.sortedByDescending { it.createdAt }
                         .orEmpty()
                 }
+
+            for (storyCol in listOf("pivo_stories", "stories")) {
+                regs += firestore.collection(storyCol)
+                    .whereEqualTo("userId", targetUserId)
+                    .limit(20)
+                    .addSnapshotListener { snap, _ ->
+                        val nowMs = System.currentTimeMillis()
+                        storiesByCol[storyCol] = snap?.documents
+                            ?.mapNotNull { doc -> parseStoryFromDoc(doc, nowMs) }
+                            .orEmpty()
+                        syncStories()
+                    }
+            }
         } else {
             isLoadingUser = false
         }
@@ -380,7 +459,17 @@ fun UserProfileScreen(
     }
 
     val isFollowing = currentUid.isNotBlank() && myFollowingSet.contains(targetUserId)
+    val followsMe = currentUid.isNotBlank() &&
+        (followersList.contains(currentUid) || followingList.contains(currentUid))
     val isSelf = currentUid.isNotBlank() && currentUid == targetUserId
+    val hasActiveStory = activeStories.isNotEmpty()
+    val hasAvatarPhoto = isProfileMediaSupported(avatarUrl)
+
+    val followButtonText = when {
+        isFollowing -> "Following"
+        followsMe -> "Follow Back"
+        else -> "Follow"
+    }
 
     val bgBrush = remember {
         Brush.verticalGradient(
@@ -500,6 +589,24 @@ fun UserProfileScreen(
                                     onOpenReels(userReels.firstOrNull()?.id)
                                 }
                             )
+                            if (hasActiveStory) {
+                                DropdownMenuItem(
+                                    text = { Text("View Story", color = ProfileLilac) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        activeStoryIndex = 0
+                                    }
+                                )
+                            }
+                            if (hasAvatarPhoto) {
+                                DropdownMenuItem(
+                                    text = { Text("View Profile Photo", color = TextPrimary) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showFullScreenDp = true
+                                    }
+                                )
+                            }
                             if (!isSelf && targetUserId.isNotBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Report Account", color = Color(0xFFF87171)) },
@@ -532,36 +639,72 @@ fun UserProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(112.dp)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.45f), Color.Transparent)
-                                    ),
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(98.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = 3.dp,
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(Color(0xFFB57BFF), Color(0xFF7B2FF7))
+                                    .size(112.dp)
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.45f), Color.Transparent)
                                         ),
-                                        shape = CircleShape
-                                    )
-                                    .padding(5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF281F3D)),
+                                        CircleShape
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                ProfileAvatarView(
-                                    avatarUrl = avatarUrl,
-                                    username = username
+                                Box(
+                                    modifier = Modifier
+                                        .size(98.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (hasActiveStory) 3.5.dp else 3.dp,
+                                            brush = if (hasActiveStory) {
+                                                ProfileStoryRingBrush
+                                            } else {
+                                                Brush.linearGradient(
+                                                    colors = listOf(Color(0xFFB57BFF), Color(0xFF7B2FF7))
+                                                )
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .padding(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF281F3D))
+                                        .clickable {
+                                            if (hasActiveStory) {
+                                                activeStoryIndex = 0
+                                            } else if (hasAvatarPhoto) {
+                                                showFullScreenDp = true
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ProfileAvatarView(
+                                        avatarUrl = avatarUrl,
+                                        username = username
+                                    )
+                                }
+                            }
+
+                            if (hasActiveStory) {
+                                Text(
+                                    text = "Story",
+                                    color = Color(0xFFE879F9),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable { activeStoryIndex = 0 }
+                                        .padding(top = 2.dp)
+                                )
+                            } else if (hasAvatarPhoto) {
+                                Text(
+                                    text = "Tap DP",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier
+                                        .clickable { showFullScreenDp = true }
+                                        .padding(top = 2.dp)
                                 )
                             }
                         }
@@ -685,7 +828,7 @@ fun UserProfileScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isFollowing) "Following" else "Follow",
+                                text = followButtonText,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp
@@ -821,6 +964,279 @@ fun UserProfileScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
+                }
+            }
+        }
+
+        if (showFullScreenDp && hasAvatarPhoto) {
+            FullScreenAvatarDialog(
+                avatarUrl = avatarUrl,
+                username = username,
+                fullName = fullName,
+                onDismiss = { showFullScreenDp = false }
+            )
+        }
+
+        val currentStoryIdx = activeStoryIndex
+        if (currentStoryIdx != null && activeStories.isNotEmpty()) {
+            val safeIdx = currentStoryIdx.coerceIn(0, activeStories.lastIndex)
+            val story = activeStories[safeIdx]
+            FullScreenStoryDialog(
+                story = story,
+                username = username,
+                avatarUrl = avatarUrl,
+                storyIndex = safeIdx,
+                totalStories = activeStories.size,
+                onNext = {
+                    if (safeIdx + 1 < activeStories.size) {
+                        activeStoryIndex = safeIdx + 1
+                    } else {
+                        activeStoryIndex = null
+                    }
+                },
+                onPrev = {
+                    if (safeIdx - 1 >= 0) {
+                        activeStoryIndex = safeIdx - 1
+                    }
+                },
+                onDismiss = { activeStoryIndex = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullScreenAvatarDialog(
+    avatarUrl: String,
+    username: String,
+    fullName: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val decodedBmp = remember(avatarUrl) { decodeProfileBase64Safe(avatarUrl) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f))
+                .clickable(onClick = onDismiss)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = fullName,
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "@$username",
+                        color = ProfileLilac,
+                        fontSize = 13.sp
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close DP",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .align(Alignment.Center)
+                    .padding(horizontal = 12.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, ProfileLilac.copy(alpha = 0.6f), CircleShape)
+                    .background(Color(0xFF1A1328))
+                    .clickable(enabled = false, onClick = {}),
+                contentAlignment = Alignment.Center
+            ) {
+                if (decodedBmp != null) {
+                    Image(
+                        bitmap = decodedBmp.asImageBitmap(),
+                        contentDescription = "$username full profile photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "$username full profile photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenStoryDialog(
+    story: UserStoryEntry,
+    username: String,
+    avatarUrl: String,
+    storyIndex: Int,
+    totalStories: Int,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val storyBmp = remember(story.mediaUrl) { decodeProfileBase64Safe(story.mediaUrl) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            if (story.isVideo) {
+                ReelVideoPreviewPlayer(
+                    videoUrl = story.mediaUrl,
+                    playWhenReady = true,
+                    muted = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (storyBmp != null) {
+                Image(
+                    bitmap = storyBmp.asImageBitmap(),
+                    contentDescription = story.caption,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(story.mediaUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = story.caption,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.35f)
+                        .fillMaxSize()
+                        .clickable(onClick = onPrev)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .fillMaxSize()
+                        .clickable(onClick = onNext)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    repeat(totalStories) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx <= storyIndex) Color.White else Color.White.copy(alpha = 0.3f)
+                                )
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF281F3D)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ProfileAvatarView(avatarUrl = avatarUrl, username = username)
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "@$username",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close story",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            if (story.caption.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
+                            )
+                        )
+                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = story.caption,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
