@@ -6,6 +6,17 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.SetOptions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,7 +32,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -77,8 +86,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -104,23 +111,6 @@ import kotlinx.coroutines.flow.catch
 private val ProfileLilac = Color(0xFFB57BFF)
 private val ProfileHashtag = Color(0xFFA66BFF)
 private val ProfileFollowGradient = Brush.horizontalGradient(listOf(Color(0xFF9B4DFF), Color(0xFFC13CF0)))
-private val ProfileStoryRingBrush = Brush.linearGradient(listOf(Color(0xFFE879F9), Color(0xFF9B4DFF), Color(0xFF38BDF8)))
-
-private val AvatarCandidateKeys = listOf(
-    "avatarUrl",
-    "photoUrl",
-    "photoURL",
-    "avatar",
-    "dp",
-    "dpUrl",
-    "profilePic",
-    "profileImage",
-    "profilePhoto",
-    "imageUrl",
-    "image",
-    "avatarBase64",
-    "photoBase64"
-)
 
 @Immutable
 data class ProfileReelItem(
@@ -134,44 +124,39 @@ data class ProfileReelItem(
 )
 
 @Immutable
-private data class UserStoryEntry(
+data class ProfileStoryItem(
     val id: String,
     val mediaUrl: String,
-    val caption: String,
     val isVideo: Boolean,
+    val caption: String,
     val createdAt: Long
 )
 
-private fun safeLongFromAny(value: Any?): Long = when (value) {
-    is Number -> value.toLong()
-    is String -> value.trim().toLongOrNull() ?: 0L
+private fun anyToMillis(v: Any?): Long = when (v) {
+    is Number -> v.toLong()
+    is Timestamp -> v.toDate().time
     else -> 0L
 }
 
-private fun safeIntFromAny(value: Any?): Int = when (value) {
-    is Number -> value.toInt()
-    is String -> value.trim().toIntOrNull() ?: 0
-    else -> 0
-}
-
-private fun cleanImageSource(raw: String?): String {
-    val s = raw.orEmpty().trim().trim('"').trim('\'')
-    if (s.isBlank() || s.equals("null", ignoreCase = true) || s.equals("none", ignoreCase = true)) {
-        return ""
+private fun formatStoryAge(ts: Long): String {
+    if (ts <= 0L) return ""
+    val mins = (System.currentTimeMillis() - ts) / 60000L
+    return when {
+        mins < 1 -> "Just now"
+        mins < 60 -> "${mins}m ago"
+        else -> "${mins / 60}h ago"
     }
-    return s
 }
 
 private fun decodeProfileBase64Safe(raw: String): Bitmap? {
-    val clean = cleanImageSource(raw)
+    val clean = raw.trim()
     if (clean.isBlank() || clean.startsWith("http", ignoreCase = true)) return null
     return try {
         val pureBase64 = if (clean.contains("base64,")) {
             clean.substringAfter("base64,")
         } else {
             clean
-        }.replace("\\s+".toRegex(), "")
-        if (pureBase64.length < 24) return null
+        }
         val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
@@ -180,8 +165,7 @@ private fun decodeProfileBase64Safe(raw: String): Bitmap? {
 }
 
 private fun isProfileMediaSupported(url: String): Boolean {
-    val clean = cleanImageSource(url)
-    if (clean.isBlank()) return false
+    val clean = url.trim()
     return clean.startsWith("http", ignoreCase = true) ||
         clean.startsWith("data:image", ignoreCase = true) ||
         decodeProfileBase64Safe(clean) != null
@@ -196,7 +180,7 @@ private fun isProfileVideoUrl(url: String): Boolean {
 }
 
 private fun profileThumbFromVideo(videoUrl: String): String {
-    val clean = cleanImageSource(videoUrl)
+    val clean = videoUrl.trim()
     return if (clean.contains("/video/upload/")) {
         clean.replace("/video/upload/", "/video/upload/so_0/").substringBeforeLast(".") + ".jpg"
     } else {
@@ -221,43 +205,112 @@ private fun styledProfileText(text: String): AnnotatedString = buildAnnotatedStr
     }
 }
 
-private fun extractBestAvatar(
-    doc: DocumentSnapshot?,
-    fallbackUser: PivoUser?,
-    fallbackReelThumb: String = ""
-): String {
-    val data = doc?.data
-    if (data != null) {
-        for (key in AvatarCandidateKeys) {
-            val candidate = cleanImageSource(data[key]?.toString())
-            if (isProfileMediaSupported(candidate)) {
-                return candidate
-            }
+private val ProfileAvatarExactKeys = listOf(
+    "avatarUrl", "photoUrl", "photoURL", "profileUrl", "profileImage", "profileImageUrl",
+    "profilePic", "profilePicture", "profilePhoto", "profile_pic", "profile_image",
+    "avatar_url", "photo_url", "dpUrl", "dp", "pfp", "photo", "pic", "picture",
+    "userImage", "userAvatar", "userPhoto", "displayPhoto", "imageUrl", "image", "avatar",
+    "avatarBase64", "profileBase64"
+)
+
+private val ProfileAvatarStrictKeys = listOf(
+    "authorAvatar", "userAvatar", "ownerAvatar", "creatorAvatar", "avatarUrl", "avatar", "profilePic"
+)
+
+private val ProfileAvatarSkipWords = listOf("cover", "banner", "thumb", "video", "follow", "caption", "reel", "post", "story")
+
+private fun looksLikeImageValue(v: String): Boolean =
+    v.startsWith("http", ignoreCase = true) ||
+        v.startsWith("data:image", ignoreCase = true) ||
+        (v.length > 200 && !v.contains(" "))
+
+private fun cleanAvatarValue(raw: Any?): String {
+    val v = raw?.toString()?.trim().orEmpty()
+    if (v.isBlank() || v.equals("null", ignoreCase = true) || v.equals("none", ignoreCase = true)) return ""
+    return if (looksLikeImageValue(v)) v else ""
+}
+
+private fun scanAvatar(map: Map<*, *>?, strict: Boolean, depth: Int = 0): String {
+    if (map == null || depth > 2) return ""
+    val exact = if (strict) ProfileAvatarStrictKeys else ProfileAvatarExactKeys
+    for (k in exact) {
+        val v = cleanAvatarValue(map[k])
+        if (v.isNotBlank()) return v
+    }
+    for ((key, value) in map) {
+        val name = key?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        val hit = if (strict) {
+            name.contains("avatar") || name.contains("pfp") || name.contains("profilepic") ||
+                name.contains("profilephoto") || name.contains("profileimage")
+        } else {
+            name.contains("avatar") || name.contains("photo") || name.contains("pic") ||
+                name.contains("image") || name.contains("img") || name == "dp" ||
+                name.contains("dpurl") || name.contains("pfp") || name.contains("profile")
         }
-    }
-    val fromFallbackUser = cleanImageSource(fallbackUser?.avatarUrl)
-    if (isProfileMediaSupported(fromFallbackUser)) {
-        return fromFallbackUser
-    }
-    val fromThumb = cleanImageSource(fallbackReelThumb)
-    if (isProfileMediaSupported(fromThumb)) {
-        return fromThumb
+        val skip = ProfileAvatarSkipWords.any { name.contains(it) }
+        if (hit && !skip) {
+            val v = cleanAvatarValue(value)
+            if (v.isNotBlank()) return v
+        }
+        if (value is Map<*, *>) {
+            val nested = scanAvatar(value, strict, depth + 1)
+            if (nested.isNotBlank()) return nested
+        }
     }
     return ""
 }
 
+private fun resolveAvatar(
+    docs: List<DocumentSnapshot?>,
+    fallbackUser: PivoUser?,
+    postAvatar: String
+): String {
+    for (d in docs) {
+        val v = scanAvatar(d?.data, strict = false)
+        if (v.isNotBlank()) return v
+    }
+    val fb = cleanAvatarValue(fallbackUser?.avatarUrl)
+    if (fb.isNotBlank()) return fb
+    return cleanAvatarValue(postAvatar)
+}
+
+private fun parseStoryFromDoc(doc: DocumentSnapshot, now: Long): ProfileStoryItem? {
+    val data = doc.data ?: return null
+    val media = (data["mediaUrl"]?.toString()
+        ?: data["imageUrl"]?.toString()
+        ?: data["videoUrl"]?.toString()
+        ?: data["url"]?.toString()
+        .orEmpty()).trim()
+    if (media.isBlank() || media.equals("null", ignoreCase = true)) return null
+
+    val created = anyToMillis(data["createdAt"]).takeIf { it > 0L } ?: anyToMillis(data["timestamp"])
+    val explicitExpiry = anyToMillis(data["expiresAt"])
+    val expires = if (explicitExpiry > 0L) explicitExpiry else if (created > 0L) created + 24L * 3600L * 1000L else 0L
+    if (expires > 0L && expires <= now) return null
+
+    val isVideo = (data["isVideo"] as? Boolean == true) ||
+        (data["mediaType"]?.toString()?.equals("video", ignoreCase = true) == true) ||
+        isProfileVideoUrl(media)
+
+    return ProfileStoryItem(
+        id = doc.id,
+        mediaUrl = media,
+        isVideo = isVideo,
+        caption = (data["caption"]?.toString().orEmpty()).trim(),
+        createdAt = created
+    )
+}
+
 private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     val data = doc.data ?: return null
-    val videoUrl = cleanImageSource(
-        data["videoUrl"]?.toString()
-            ?: data["mediaUrl"]?.toString()
-            ?: data["url"]?.toString()
-    )
-    val explicitThumb = cleanImageSource(
-        data["thumbnailUrl"]?.toString()
-            ?: data["thumbUrl"]?.toString()
-            ?: data["imageUrl"]?.toString()
-    )
+    val videoUrl = (data["videoUrl"]?.toString()
+        ?: data["mediaUrl"]?.toString()
+        ?: data["url"]?.toString()
+        .orEmpty()).trim()
+    val explicitThumb = (data["thumbnailUrl"]?.toString()
+        ?: data["thumbUrl"]?.toString()
+        ?: data["imageUrl"]?.toString()
+        .orEmpty()).trim()
 
     val isVideo = (data["isReelVideo"] as? Boolean == true) ||
         (data["isReel"] as? Boolean == true) ||
@@ -270,18 +323,18 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     val thumbUrl = explicitThumb.ifBlank { profileThumbFromVideo(videoUrl) }
     if (!isProfileMediaSupported(videoUrl) && !isProfileMediaSupported(thumbUrl)) return null
 
-    val createdAt = safeLongFromAny(data["createdAt"]).let {
-        if (it != 0L) it else safeLongFromAny(data["timestamp"])
-    }
+    val createdAt = (data["createdAt"] as? Number)?.toLong()
+        ?: (data["timestamp"] as? Number)?.toLong()
+        ?: 0L
 
-    val views = safeIntFromAny(
-        data["views"] ?: data["viewCount"] ?: data["viewsCount"] ?: data["playCount"]
-    )
-    val likes = if (data["likesCount"] != null) {
-        safeIntFromAny(data["likesCount"])
-    } else {
-        (data["likedBy"] as? List<*>)?.size ?: (data["likes"] as? List<*>)?.size ?: 0
-    }
+    val views = ((data["views"] as? Number)
+        ?: (data["viewCount"] as? Number)
+        ?: (data["viewsCount"] as? Number)
+        ?: (data["playCount"] as? Number))?.toInt() ?: 0
+    val likes = (data["likesCount"] as? Number)?.toInt()
+        ?: (data["likedBy"] as? List<*>)?.size
+        ?: (data["likes"] as? List<*>)?.size
+        ?: 0
 
     return ProfileReelItem(
         id = (data["reelId"]?.toString() ?: data["postId"]?.toString() ?: doc.id).ifBlank { doc.id },
@@ -291,38 +344,6 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
         createdAt = createdAt,
         viewsCount = views,
         likesCount = likes
-    )
-}
-
-private fun parseStoryFromDoc(doc: DocumentSnapshot, nowMs: Long): UserStoryEntry? {
-    val data = doc.data ?: return null
-    val mediaUrl = cleanImageSource(
-        data["mediaUrl"]?.toString()
-            ?: data["imageUrl"]?.toString()
-            ?: data["videoUrl"]?.toString()
-            ?: data["url"]?.toString()
-    )
-    if (!isProfileMediaSupported(mediaUrl)) return null
-
-    val expiresAt = safeLongFromAny(data["expiresAt"])
-    if (expiresAt > 0L && expiresAt < nowMs) return null
-
-    val createdAt = safeLongFromAny(data["createdAt"]).let {
-        if (it != 0L) it else safeLongFromAny(data["timestamp"])
-    }
-    if (expiresAt == 0L && createdAt > 0L && (nowMs - createdAt) > 24L * 60L * 60L * 1000L) {
-        return null
-    }
-
-    val mediaType = data["mediaType"]?.toString().orEmpty()
-    val isVid = mediaType.equals("video", ignoreCase = true) || isProfileVideoUrl(mediaUrl)
-
-    return UserStoryEntry(
-        id = doc.id,
-        mediaUrl = mediaUrl,
-        caption = (data["caption"]?.toString() ?: data["text"]?.toString().orEmpty()).trim(),
-        isVideo = isVid,
-        createdAt = createdAt
     )
 }
 
@@ -346,17 +367,20 @@ fun UserProfileScreen(
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
-    var targetDocSnapshot by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
+    var pivoDocSnap by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
+    var usersDocSnap by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
+    var postAvatar by remember(targetUserId) { mutableStateOf("") }
+    val targetDocSnapshot: DocumentSnapshot? = pivoDocSnap ?: usersDocSnap
     var isLoadingUser by remember(targetUserId) { mutableStateOf(initialUser == null) }
     var userReels by remember(targetUserId, preloadedReels) {
         mutableStateOf<List<ProfileReelItem>>(preloadedReels)
     }
     var likedReels by remember(targetUserId) { mutableStateOf<List<ProfileReelItem>>(emptyList()) }
-    var activeStories by remember(targetUserId) { mutableStateOf<List<UserStoryEntry>>(emptyList()) }
     var selectedTab by remember(targetUserId) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var showFullScreenDp by remember { mutableStateOf(false) }
-    var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
+    var userStories by remember(targetUserId) { mutableStateOf<List<ProfileStoryItem>>(emptyList()) }
+    var showStory by remember(targetUserId) { mutableStateOf(false) }
+    var showDp by remember(targetUserId) { mutableStateOf(false) }
 
     val fallbackUser = remember(allUsers, targetUserId, initialUser) {
         allUsers.find { it.uid == targetUserId } ?: initialUser
@@ -366,8 +390,6 @@ fun UserProfileScreen(
         val regs = mutableListOf<ListenerRegistration>()
         val collected = mutableListOf<ProfileReelItem>()
         collected.addAll(preloadedReels)
-
-        val storiesByCol = HashMap<String, List<UserStoryEntry>>()
 
         fun syncReels() {
             val unique = LinkedHashMap<String, ProfileReelItem>()
@@ -380,46 +402,29 @@ fun UserProfileScreen(
             userReels = unique.values.toList()
         }
 
-        fun syncStories() {
-            val nowMs = System.currentTimeMillis()
-            val merged = LinkedHashMap<String, UserStoryEntry>()
-            for ((_, list) in storiesByCol) {
-                for (s in list) {
-                    if (!merged.containsKey(s.id)) {
-                        merged[s.id] = s
-                    }
-                }
-            }
-            activeStories = merged.values
-                .filter { it.createdAt == 0L || (nowMs - it.createdAt) <= 24L * 60L * 60L * 1000L }
-                .sortedBy { it.createdAt }
-        }
-
         if (targetUserId.isNotBlank()) {
             regs += firestore.collection("pivo_users").document(targetUserId)
                 .addSnapshotListener { snap, _ ->
-                    if (snap != null && snap.exists()) {
-                        targetDocSnapshot = snap
-                        isLoadingUser = false
-                    } else {
-                        regs += firestore.collection("users").document(targetUserId)
-                            .addSnapshotListener { fallbackSnap, _ ->
-                                if (fallbackSnap != null && fallbackSnap.exists()) {
-                                    targetDocSnapshot = fallbackSnap
-                                }
-                                isLoadingUser = false
-                            }
-                    }
+                    pivoDocSnap = if (snap != null && snap.exists()) snap else null
+                    isLoadingUser = false
+                }
+            regs += firestore.collection("users").document(targetUserId)
+                .addSnapshotListener { snap, _ ->
+                    usersDocSnap = if (snap != null && snap.exists()) snap else null
+                    isLoadingUser = false
                 }
 
             val reelCollections = listOf("pivo_reels", "reels", "pivo_posts", "posts")
-            val ownerFields = listOf("userId", "authorUid")
+            val ownerFields = listOf("userId", "authorUid", "uid", "ownerId", "authorId", "creatorId")
             for (col in reelCollections) {
                 for (field in ownerFields) {
                     regs += firestore.collection(col)
                         .whereEqualTo(field, targetUserId)
                         .limit(40)
                         .addSnapshotListener { snap, _ ->
+                            val foundAvatar = snap?.documents
+                                ?.firstNotNullOfOrNull { d -> scanAvatar(d.data, strict = true).ifBlank { null } }
+                            if (!foundAvatar.isNullOrBlank() && postAvatar.isBlank()) postAvatar = foundAvatar
                             val parsed = snap?.documents?.mapNotNull { doc -> parseReelFromDoc(doc) }.orEmpty()
                             collected.removeAll { existing ->
                                 parsed.any { p -> p.id == existing.id && p.videoUrl == existing.videoUrl }
@@ -440,17 +445,26 @@ fun UserProfileScreen(
                         .orEmpty()
                 }
 
-            for (storyCol in listOf("pivo_stories", "stories")) {
-                regs += firestore.collection(storyCol)
-                    .whereEqualTo("userId", targetUserId)
-                    .limit(20)
-                    .addSnapshotListener { snap, _ ->
-                        val nowMs = System.currentTimeMillis()
-                        storiesByCol[storyCol] = snap?.documents
-                            ?.mapNotNull { doc -> parseStoryFromDoc(doc, nowMs) }
-                            .orEmpty()
-                        syncStories()
-                    }
+            val storyBuckets = HashMap<String, List<ProfileStoryItem>>()
+            val storyCollections = listOf("pivo_stories", "stories")
+            val storyOwnerFields = listOf("authorUid", "userId", "uid", "ownerId")
+            for (col in storyCollections) {
+                for (field in storyOwnerFields) {
+                    regs += firestore.collection(col)
+                        .whereEqualTo(field, targetUserId)
+                        .limit(30)
+                        .addSnapshotListener { snap, _ ->
+                            val storyAvatar = snap?.documents
+                                ?.firstNotNullOfOrNull { d -> scanAvatar(d.data, strict = true).ifBlank { null } }
+                            if (!storyAvatar.isNullOrBlank() && postAvatar.isBlank()) postAvatar = storyAvatar
+                            val now = System.currentTimeMillis()
+                            storyBuckets["${col}_$field"] =
+                                snap?.documents?.mapNotNull { doc -> parseStoryFromDoc(doc, now) }.orEmpty()
+                            userStories = storyBuckets.values.flatten()
+                                .distinctBy { it.mediaUrl }
+                                .sortedBy { it.createdAt }
+                        }
+                }
             }
         } else {
             isLoadingUser = false
@@ -492,14 +506,8 @@ fun UserProfileScreen(
             ?: false
     }
 
-    val fallbackReelThumb = remember(userReels, likedReels) {
-        userReels.firstOrNull()?.thumbnailUrl?.takeIf { isProfileMediaSupported(it) }
-            ?: likedReels.firstOrNull()?.thumbnailUrl?.takeIf { isProfileMediaSupported(it) }
-            ?: ""
-    }
-
-    val avatarUrl = remember(targetDocSnapshot, fallbackUser, fallbackReelThumb) {
-        extractBestAvatar(targetDocSnapshot, fallbackUser, fallbackReelThumb)
+    val avatarUrl = remember(pivoDocSnap, usersDocSnap, fallbackUser, postAvatar) {
+        resolveAvatar(listOf(pivoDocSnap, usersDocSnap), fallbackUser, postAvatar)
     }
 
     val followersList = remember(targetDocSnapshot, fallbackUser) {
@@ -517,16 +525,17 @@ fun UserProfileScreen(
     }
 
     val isFollowing = currentUid.isNotBlank() && myFollowingSet.contains(targetUserId)
-    val followsMe = currentUid.isNotBlank() &&
-        (followersList.contains(currentUid) || followingList.contains(currentUid))
     val isSelf = currentUid.isNotBlank() && currentUid == targetUserId
-    val hasActiveStory = activeStories.isNotEmpty()
-    val hasAvatarPhoto = isProfileMediaSupported(avatarUrl)
+    val targetFollowsMe = currentUid.isNotBlank() && followingList.contains(currentUid)
+    val hasStory = userStories.isNotEmpty()
+    val hasAvatar = avatarUrl.isNotBlank()
 
-    val followButtonText = when {
-        isFollowing -> "Following"
-        followsMe -> "Follow Back"
-        else -> "Follow"
+    BackHandler {
+        when {
+            showStory -> showStory = false
+            showDp -> showDp = false
+            else -> onBack()
+        }
     }
 
     val bgBrush = remember {
@@ -647,24 +656,6 @@ fun UserProfileScreen(
                                     onOpenReels(userReels.firstOrNull()?.id)
                                 }
                             )
-                            if (hasActiveStory) {
-                                DropdownMenuItem(
-                                    text = { Text("View Story", color = ProfileLilac) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        activeStoryIndex = 0
-                                    }
-                                )
-                            }
-                            if (hasAvatarPhoto) {
-                                DropdownMenuItem(
-                                    text = { Text("View Profile Photo", color = TextPrimary) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        showFullScreenDp = true
-                                    }
-                                )
-                            }
                             if (!isSelf && targetUserId.isNotBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Report Account", color = Color(0xFFF87171)) },
@@ -697,72 +688,59 @@ fun UserProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Box(
+                            modifier = Modifier
+                                .size(112.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.45f), Color.Transparent)
+                                    ),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(112.dp)
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(Color(0xFF8B3DFF).copy(alpha = 0.45f), Color.Transparent)
-                                        ),
-                                        CircleShape
-                                    ),
+                                    .size(98.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (hasStory) 4.dp else 3.dp,
+                                        brush = if (hasStory) {
+                                            Brush.sweepGradient(
+                                                listOf(
+                                                    Color(0xFF29D3FF), Color(0xFF8B3DFF), Color(0xFFE02478),
+                                                    Color(0xFFFFD166), Color(0xFF29D3FF)
+                                                )
+                                            )
+                                        } else {
+                                            Brush.linearGradient(colors = listOf(Color(0xFFB57BFF), Color(0xFF7B2FF7)))
+                                        },
+                                        shape = CircleShape
+                                    )
+                                    .padding(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF281F3D))
+                                    .pointerInput(hasStory, hasAvatar) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                if (hasStory) {
+                                                    showStory = true
+                                                } else if (hasAvatar) {
+                                                    showDp = true
+                                                } else {
+                                                    Toast.makeText(context, "No profile photo", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            onLongPress = {
+                                                if (hasAvatar) showDp = true
+                                            }
+                                        )
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(98.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (hasActiveStory) 3.5.dp else 3.dp,
-                                            brush = if (hasActiveStory) {
-                                                ProfileStoryRingBrush
-                                            } else {
-                                                Brush.linearGradient(
-                                                    colors = listOf(Color(0xFFB57BFF), Color(0xFF7B2FF7))
-                                                )
-                                            },
-                                            shape = CircleShape
-                                        )
-                                        .padding(5.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF281F3D))
-                                        .clickable {
-                                            if (hasActiveStory) {
-                                                activeStoryIndex = 0
-                                            } else if (hasAvatarPhoto) {
-                                                showFullScreenDp = true
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ProfileAvatarView(
-                                        avatarUrl = avatarUrl,
-                                        username = username
-                                    )
-                                }
-                            }
-
-                            if (hasActiveStory) {
-                                Text(
-                                    text = "Story",
-                                    color = Color(0xFFE879F9),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clickable { activeStoryIndex = 0 }
-                                        .padding(top = 2.dp)
-                                )
-                            } else if (hasAvatarPhoto) {
-                                Text(
-                                    text = "Tap DP",
-                                    color = TextSecondary,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier
-                                        .clickable { showFullScreenDp = true }
-                                        .padding(top = 2.dp)
+                                ProfileAvatarView(
+                                    avatarUrl = avatarUrl,
+                                    username = username
                                 )
                             }
                         }
@@ -869,24 +847,27 @@ fun UserProfileScreen(
                                 )
                                 .clickable {
                                     if (currentUid.isBlank()) return@clickable
-                                    if (isFollowing) {
-                                        firestore.collection("pivo_users").document(currentUid)
-                                            .update("followingList", FieldValue.arrayRemove(targetUserId))
-                                        firestore.collection("pivo_users").document(targetUserId)
-                                            .update("followersList", FieldValue.arrayRemove(currentUid))
-                                        Toast.makeText(context, "Unfollowed @$username", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        firestore.collection("pivo_users").document(currentUid)
-                                            .update("followingList", FieldValue.arrayUnion(targetUserId))
-                                        firestore.collection("pivo_users").document(targetUserId)
-                                            .update("followersList", FieldValue.arrayUnion(currentUid))
-                                        Toast.makeText(context, "Following @$username", Toast.LENGTH_SHORT).show()
+                                    for (colName in listOf("pivo_users", "users")) {
+                                        val myRef = firestore.collection(colName).document(currentUid)
+                                        val theirRef = firestore.collection(colName).document(targetUserId)
+                                        if (isFollowing) {
+                                            myRef.set(mapOf("followingList" to FieldValue.arrayRemove(targetUserId)), SetOptions.merge())
+                                            theirRef.set(mapOf("followersList" to FieldValue.arrayRemove(currentUid)), SetOptions.merge())
+                                        } else {
+                                            myRef.set(mapOf("followingList" to FieldValue.arrayUnion(targetUserId)), SetOptions.merge())
+                                            theirRef.set(mapOf("followersList" to FieldValue.arrayUnion(currentUid)), SetOptions.merge())
+                                        }
                                     }
+                                    Toast.makeText(
+                                        context,
+                                        if (isFollowing) "Unfollowed @$username" else "Following @$username",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = followButtonText,
+                                text = if (isFollowing) "Following" else if (targetFollowsMe) "Follow Back" else "Follow",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp
@@ -1026,292 +1007,21 @@ fun UserProfileScreen(
             }
         }
 
-        if (showFullScreenDp && hasAvatarPhoto) {
-            FullScreenAvatarDialog(
-                avatarUrl = avatarUrl,
+        if (showStory && userStories.isNotEmpty()) {
+            ProfileStoryViewer(
+                stories = userStories,
                 username = username,
-                fullName = fullName,
-                onDismiss = { showFullScreenDp = false }
+                avatarUrl = avatarUrl,
+                onClose = { showStory = false }
             )
         }
 
-        val currentStoryIdx: Int? = activeStoryIndex
-        if (currentStoryIdx != null && activeStories.isNotEmpty()) {
-            val safeIdx: Int = currentStoryIdx.coerceIn(0, activeStories.size - 1)
-            val story = activeStories[safeIdx]
-            FullScreenStoryDialog(
-                story = story,
-                username = username,
+        if (showDp) {
+            ProfileDpViewer(
                 avatarUrl = avatarUrl,
-                storyIndex = safeIdx,
-                totalStories = activeStories.size,
-                onNext = {
-                    if (safeIdx + 1 < activeStories.size) {
-                        activeStoryIndex = safeIdx + 1
-                    } else {
-                        activeStoryIndex = null
-                    }
-                },
-                onPrev = {
-                    if (safeIdx - 1 >= 0) {
-                        activeStoryIndex = safeIdx - 1
-                    }
-                },
-                onDismiss = { activeStoryIndex = null }
+                username = username,
+                onClose = { showDp = false }
             )
-        }
-    }
-}
-
-@Composable
-private fun FullScreenAvatarDialog(
-    avatarUrl: String,
-    username: String,
-    fullName: String,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val cleanUrl = remember(avatarUrl) { cleanImageSource(avatarUrl) }
-    val decodedBmp = remember(cleanUrl) { decodeProfileBase64Safe(cleanUrl) }
-    val modelData: Any = remember(cleanUrl, decodedBmp) {
-        when {
-            decodedBmp != null -> decodedBmp
-            cleanUrl.startsWith("data:image", ignoreCase = true) && cleanUrl.contains("base64,") -> {
-                val b64 = cleanUrl.substringAfter("base64,").replace("\\s+".toRegex(), "")
-                try {
-                    Base64.decode(b64, Base64.DEFAULT)
-                } catch (_: Exception) {
-                    cleanUrl
-                }
-            }
-            else -> cleanUrl
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.96f))
-                .clickable(onClick = onDismiss)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = fullName,
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "@$username",
-                        color = ProfileLilac,
-                        fontSize = 13.sp
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close DP",
-                        tint = Color.White
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .align(Alignment.Center)
-                    .padding(horizontal = 12.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, ProfileLilac.copy(alpha = 0.6f), CircleShape)
-                    .background(Color(0xFF1A1328))
-                    .clickable(enabled = false, onClick = {}),
-                contentAlignment = Alignment.Center
-            ) {
-                if (decodedBmp != null) {
-                    Image(
-                        bitmap = decodedBmp.asImageBitmap(),
-                        contentDescription = "$username full profile photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(modelData)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "$username full profile photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FullScreenStoryDialog(
-    story: UserStoryEntry,
-    username: String,
-    avatarUrl: String,
-    storyIndex: Int,
-    totalStories: Int,
-    onNext: () -> Unit,
-    onPrev: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val storyBmp = remember(story.mediaUrl) { decodeProfileBase64Safe(story.mediaUrl) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            if (story.isVideo) {
-                ReelVideoPreviewPlayer(
-                    videoUrl = story.mediaUrl,
-                    playWhenReady = true,
-                    muted = false,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (storyBmp != null) {
-                Image(
-                    bitmap = storyBmp.asImageBitmap(),
-                    contentDescription = story.caption,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(story.mediaUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = story.caption,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(0.35f)
-                        .fillMaxSize()
-                        .clickable(onClick = onPrev)
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(0.65f)
-                        .fillMaxSize()
-                        .clickable(onClick = onNext)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    repeat(totalStories) { idx ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (idx <= storyIndex) Color.White else Color.White.copy(alpha = 0.3f)
-                                )
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF281F3D)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ProfileAvatarView(avatarUrl = avatarUrl, username = username)
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "@$username",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close story",
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
-
-            if (story.caption.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
-                            )
-                        )
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = story.caption,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
         }
     }
 }
@@ -1343,22 +1053,7 @@ private fun ProfileAvatarView(
 ) {
     val context = LocalContext.current
     val initial = username.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
-    val cleanUrl = remember(avatarUrl) { cleanImageSource(avatarUrl) }
-    val decodedBmp = remember(cleanUrl) { decodeProfileBase64Safe(cleanUrl) }
-    val modelData: Any = remember(cleanUrl, decodedBmp) {
-        when {
-            decodedBmp != null -> decodedBmp
-            cleanUrl.startsWith("data:image", ignoreCase = true) && cleanUrl.contains("base64,") -> {
-                val b64 = cleanUrl.substringAfter("base64,").replace("\\s+".toRegex(), "")
-                try {
-                    Base64.decode(b64, Base64.DEFAULT)
-                } catch (_: Exception) {
-                    cleanUrl
-                }
-            }
-            else -> cleanUrl
-        }
-    }
+    val decodedBmp = remember(avatarUrl) { decodeProfileBase64Safe(avatarUrl) }
 
     if (decodedBmp != null) {
         Image(
@@ -1367,10 +1062,10 @@ private fun ProfileAvatarView(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-    } else if (cleanUrl.isNotBlank()) {
+    } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(context)
-                .data(modelData)
+                .data(avatarUrl)
                 .crossfade(true)
                 .build(),
             contentDescription = "$username avatar",
@@ -1488,6 +1183,224 @@ private fun ProfileReelGridTile(
                     fontWeight = FontWeight.Medium
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileStoryViewer(
+    stories: List<ProfileStoryItem>,
+    username: String,
+    avatarUrl: String,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    var index by remember(stories.size) { mutableIntStateOf(0) }
+    val safeIndex = index.coerceIn(0, stories.lastIndex)
+    val current = stories[safeIndex]
+    val progress = remember(safeIndex) { Animatable(0f) }
+
+    LaunchedEffect(safeIndex) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(if (current.isVideo) 12000 else 5000, easing = LinearEasing))
+        if (safeIndex < stories.lastIndex) {
+            index = safeIndex + 1
+        } else {
+            onClose()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        if (current.isVideo) {
+            ReelVideoPreviewPlayer(
+                videoUrl = current.mediaUrl,
+                playWhenReady = true,
+                muted = false,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context).data(current.mediaUrl).crossfade(true).build(),
+                contentDescription = "Story",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(stories.size) {
+                    detectTapGestures { offset ->
+                        if (offset.x < size.width * 0.33f) {
+                            if (index > 0) index -= 1
+                        } else {
+                            if (index < stories.lastIndex) index += 1 else onClose()
+                        }
+                    }
+                }
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                stories.forEachIndexed { i, _ ->
+                    val frac = when {
+                        i < safeIndex -> 1f
+                        i == safeIndex -> progress.value
+                        else -> 0f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(frac)
+                                .height(3.dp)
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF281F3D)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ProfileAvatarView(avatarUrl = avatarUrl, username = username)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "@$username",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    val age = formatStoryAge(current.createdAt)
+                    if (age.isNotBlank()) {
+                        Text(text = age, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                    }
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+        }
+
+        if (current.caption.isNotBlank()) {
+            Text(
+                text = current.caption,
+                color = Color.White,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
+                    .padding(horizontal = 20.dp, vertical = 28.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileDpViewer(
+    avatarUrl: String,
+    username: String,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val decodedBmp = remember(avatarUrl) { decodeProfileBase64Safe(avatarUrl) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.95f))
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { if (scale <= 1.05f) onClose() },
+                    onDoubleTap = {
+                        scale = if (scale > 1f) 1f else 2.5f
+                        offset = Offset.Zero
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                )
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 5f)
+                        offset = if (scale > 1f) offset + pan else Offset.Zero
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (decodedBmp != null) {
+                Image(
+                    bitmap = decodedBmp.asImageBitmap(),
+                    contentDescription = "$username photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (avatarUrl.startsWith("http", ignoreCase = true)) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context).data(avatarUrl).crossfade(true).build(),
+                    contentDescription = "$username photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+            }
+            Text(
+                text = "@$username",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
         }
     }
 }
