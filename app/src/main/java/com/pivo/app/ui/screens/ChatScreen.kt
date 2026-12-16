@@ -186,6 +186,16 @@ fun ChatScreen(
     var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
     var isUploadingMedia by remember { mutableStateOf(false) }
 
+    // 1) Mark thread as SEEN whenever chat opens or new messages arrive while open
+    LaunchedEffect(chatId, currentUid, visibleMessages.size) {
+        if (chatId.isNotBlank() && currentUid.isNotBlank()) {
+            runCatching {
+                firestore.collection("pivo_chats").document(chatId)
+                    .set(mapOf("unreadCount_$currentUid" to 0), SetOptions.merge())
+            }
+        }
+    }
+
     // Peer's active 24h note
     var peerNoteBanner by remember { mutableStateOf("") }
     DisposableEffect(resolvedPeerUid) {
@@ -241,7 +251,52 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    var messageInput by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+
+    // 2) Live typing indicator sync to pivo_chats/{chatId} so ChatListScreen shows "typing..... <emoji>"
+    LaunchedEffect(messageInput, chatId, currentUid) {
+        if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
+        val chatRef = firestore.collection("pivo_chats").document(chatId)
+        val hasText = messageInput.isNotBlank()
+        if (hasText) {
+            val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "chatId" to chatId,
+                        "participants" to participants,
+                        "typingBy" to mapOf(currentUid to true),
+                        "typingUserId" to currentUid,
+                        "isTyping" to true
+                    ),
+                    SetOptions.merge()
+                )
+            }
+            delay(2500L)
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "typingBy" to mapOf(currentUid to false),
+                        "isTyping" to false
+                    ),
+                    SetOptions.merge()
+                )
+            }
+        } else {
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "typingBy" to mapOf(currentUid to false),
+                        "isTyping" to false
+                    ),
+                    SetOptions.merge()
+                )
+            }
+        }
+    }
+
+    DisposableEffect(chatId, currentUid) {
         onDispose {
             stopCurrentVoicePlayback()
             try {
@@ -249,16 +304,44 @@ fun ChatScreen(
                 activeRecorder?.release()
             } catch (_: Exception) {
             }
+            if (chatId.isNotBlank() && currentUid.isNotBlank()) {
+                firestore.collection("pivo_chats").document(chatId)
+                    .set(
+                        mapOf(
+                            "typingBy" to mapOf(currentUid to false),
+                            "isTyping" to false
+                        ),
+                        SetOptions.merge()
+                    )
+            }
         }
     }
-
-    var messageInput by remember { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
 
     LaunchedEffect(visibleMessages.size) {
         if (visibleMessages.isNotEmpty()) {
             listState.animateScrollToItem(visibleMessages.size - 1)
         }
+    }
+
+    suspend fun syncThreadMetadataOnSend(summaryText: String, now: Long) {
+        if (currentUid.isBlank() || chatId.isBlank()) return
+        val chatRef = firestore.collection("pivo_chats").document(chatId)
+        val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
+
+        val meta = HashMap<String, Any>()
+        meta["chatId"] = chatId
+        meta["participants"] = participants
+        meta["lastMessage"] = summaryText
+        meta["lastSenderId"] = currentUid
+        meta["updatedAt"] = now
+        meta["lastMessageTime"] = now
+        meta["unreadCount_$currentUid"] = 0
+        meta["typingBy"] = mapOf(currentUid to false)
+        meta["isTyping"] = false
+        if (resolvedPeerUid.isNotBlank() && resolvedPeerUid != currentUid) {
+            meta["unreadCount_$resolvedPeerUid"] = FieldValue.increment(1L)
+        }
+        chatRef.set(meta, SetOptions.merge()).await()
     }
 
     suspend fun pushStructuredMessage(
@@ -289,41 +372,45 @@ fun ChatScreen(
             "voice" -> "🎤 Voice message (${durationSec}s)"
             else -> text
         }
-        val participants = ArrayList<String>()
-        participants.add(currentUid)
-        if (resolvedPeerUid.isNotBlank()) participants.add(resolvedPeerUid)
-
-        val meta = HashMap<String, Any>()
-        meta["chatId"] = chatId
-        meta["participants"] = participants
-        meta["lastMessage"] = summaryText
-        meta["lastSenderId"] = currentUid
-        meta["updatedAt"] = now
-        if (resolvedPeerUid.isNotBlank()) {
-            meta["unreadCount_$resolvedPeerUid"] = FieldValue.increment(1L)
-        }
-        chatRef.set(meta, SetOptions.merge()).await()
+        syncThreadMetadataOnSend(summaryText = summaryText, now = now)
     }
 
+    // 3) Text message send: update thread metadata (updatedAt + unreadCount_$peerUid) so DM jumps to top & highlights!
     fun sendTextNow(rawText: String) {
         val trimmed: String = rawText.trim()
         if (trimmed.isNotEmpty() && !isSending) {
             isSending = true
             messageInput = ""
             scope.launch {
+                val now = System.currentTimeMillis()
                 val res = repository.sendChatMessage(
                     chatId = chatId,
                     peerUid = resolvedPeerUid,
                     text = trimmed
                 )
-                isSending = false
-                res.onFailure { err ->
-                    Toast.makeText(
-                        context,
-                        err.message ?: "Failed to send message",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                if (res.isSuccess) {
+                    runCatching {
+                        syncThreadMetadataOnSend(summaryText = trimmed, now = now)
+                    }
+                } else {
+                    // Fallback direct write if repository failed
+                    runCatching {
+                        pushStructuredMessage(
+                            text = trimmed,
+                            type = "text",
+                            mediaUrl = "",
+                            fileName = "",
+                            durationSec = 0
+                        )
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            err.message ?: "Failed to send message",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
+                isSending = false
             }
         }
     }
@@ -1414,7 +1501,6 @@ private fun ChatBubbleRow(
                 horizontalAlignment = alignment,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Reaction emojis
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1431,7 +1517,6 @@ private fun ChatBubbleRow(
                     }
                 }
 
-                // Delete options: My messages -> Delete + Delete for Me | Peer messages -> Delete for Me only
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
