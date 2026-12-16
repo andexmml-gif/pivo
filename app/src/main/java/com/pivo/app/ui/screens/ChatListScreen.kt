@@ -117,57 +117,55 @@ fun ChatListScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
-    val currentUid = remember {
-        FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
-    }
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
-    val usersFlow = remember {
-        repository.getAllUsersFlow().catch { emit(ArrayList()) }
-    }
-    val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(
-        initial = ArrayList()
-    )
+    val usersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
+    val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
 
-    var liveChatDocs by remember {
-        mutableStateOf(emptyList>())
-    }
-    var isLoadingChats by remember { mutableStateOf(true) }
-    var searchQuery by remember { mutableStateOf("") }
-    var localPinnedIds by remember { mutableStateOf(emptySet<String>()) }
-    var localDeletedIds by remember { mutableStateOf(emptySet<String>()) }
-    var selectedThreadForMenu by remember { mutableStateOf<ChatThreadUi?>(null) }
+    val liveChatDocsState = remember { mutableStateOf<List>>(emptyList()) }
+    val isLoadingChatsState = remember { mutableStateOf(true) }
+    val searchQueryState = remember { mutableStateOf("") }
+    val localPinnedIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val localDeletedIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectedThreadState = remember { mutableStateOf<ChatThreadUi?>(null) }
 
     DisposableEffect(currentUid) {
         if (currentUid.isBlank()) {
-            liveChatDocs = emptyList()
-            isLoadingChats = false
+            liveChatDocsState.value = emptyList()
+            isLoadingChatsState.value = false
             return@DisposableEffect onDispose {}
         }
 
-        isLoadingChats = true
+        isLoadingChatsState.value = true
 
         val sub = firestore.collection("pivo_chats")
             .whereArrayContains("participants", currentUid)
             .limit(80)
             .addSnapshotListener { snap, error ->
-                isLoadingChats = false
-
+                isLoadingChatsState.value = false
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = snap.documents.mapNotNull { doc ->
-                    val data = doc.data ?: return@mapNotNull null
+                val rows = ArrayList>()
+                for (doc in snap.documents) {
+                    val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
                     enriched["__docId"] = doc.id
-                    enriched as Map<String, Any>
+                    rows.add(enriched)
                 }
-
-                liveChatDocs = rows
+                liveChatDocsState.value = rows
             }
 
         onDispose { sub.remove() }
     }
 
-    val threadsList = remember(
+    val liveChatDocs = liveChatDocsState.value
+    val isLoadingChats = isLoadingChatsState.value
+    val searchQuery = searchQueryState.value
+    val localPinnedIds = localPinnedIdsState.value
+    val localDeletedIds = localDeletedIdsState.value
+    val menuTarget = selectedThreadState.value
+
+    val threadsList: List<ChatThreadUi> = remember(
         liveChatDocs,
         allUsers,
         currentUid,
@@ -178,43 +176,29 @@ fun ChatListScreen(
 
         for (doc in liveChatDocs) {
             val docId = doc["__docId"]?.toString().orEmpty()
-            val rawChatId = doc["chatId"]?.toString().orEmpty()
-                .ifBlank { docId }
-
+            val rawChatId = doc["chatId"]?.toString().orEmpty().ifBlank { docId }
             if (rawChatId.isBlank()) continue
 
             val deletedForList = doc["deletedFor"] as? List<*>
-            val isHiddenForUser = (deletedForList?.contains(currentUid) == true) ||
-                localDeletedIds.contains(rawChatId) ||
-                localDeletedIds.contains(docId)
-            if (isHiddenForUser) continue
+            val hiddenInDoc = deletedForList?.any { item -> item?.toString() == currentUid } == true
+            val hiddenLocally = localDeletedIds.contains(rawChatId) || localDeletedIds.contains(docId)
+            if (hiddenInDoc || hiddenLocally) continue
 
             val participants = (doc["participants"] as? List<*>)
-                ?.mapNotNull { it?.toString() }
+                ?.mapNotNull { item -> item?.toString() }
                 .orEmpty()
 
-            val peerUid = participants.firstOrNull {
-                it.isNotBlank() && it != currentUid
-            } ?: rawChatId.split("_").firstOrNull {
-                it.isNotBlank() && it != currentUid
-            }.orEmpty()
+            val peerUid = participants.firstOrNull { uid -> uid.isNotBlank() && uid != currentUid }
+                ?: rawChatId.split("_").firstOrNull { part -> part.isNotBlank() && part != currentUid }
+                .orEmpty()
 
-            val matchedUser = allUsers.find { it.uid == peerUid }
-
-            val peerName = matchedUser?.fullName?.ifBlank {
-                matchedUser.username
-            } ?: matchedUser?.username
-                ?: if (peerUid.isNotBlank()) {
-                    "pivo_${peerUid.take(5)}"
-                } else {
-                    "PIVO User"
-                }
-
-            val peerHandle = matchedUser?.username?.ifBlank {
-                peerName
-            } ?: peerName
-
+            val matchedUser = allUsers.find { user -> user.uid == peerUid }
+            val peerName = matchedUser?.fullName?.ifBlank { matchedUser.username }
+                ?: matchedUser?.username
+                ?: if (peerUid.isNotBlank()) "pivo_${peerUid.take(5)}" else "PIVO User"
+            val peerHandle = matchedUser?.username?.ifBlank { peerName } ?: peerName
             val peerAvatar = matchedUser?.avatarUrl.orEmpty()
+
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
             val lastMsg = doc["lastMessage"]?.toString()?.trim().orEmpty()
             val lastMsgType = doc["lastMessageType"]?.toString()?.trim().orEmpty()
@@ -224,51 +208,29 @@ fun ChatListScreen(
                 (doc["lastMessageTime"] as? Number)?.toLong() ?: 0L
             )
 
-            val rawUnread = (
-                doc["unreadCount_$currentUid"] as? Number
-            )?.toInt() ?: 0
-
-            val unread = if (
-                lastSenderId.isNotBlank() && lastSenderId == currentUid
-            ) {
-                0
-            } else {
-                rawUnread.coerceAtLeast(0)
-            }
+            val rawUnread = ((doc["unreadCount_$currentUid"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+            val unread = if (lastSenderId.isNotBlank() && lastSenderId == currentUid) 0 else rawUnread
 
             val typingByMap = doc["typingBy"] as? Map<*, *>
-
             val peerTypingFromMap = if (peerUid.isNotBlank()) {
                 typingByMap?.get(peerUid) as? Boolean ?: false
             } else {
-                typingByMap?.entries?.any {
-                    it.key?.toString() != currentUid &&
-                        it.value as? Boolean == true
+                typingByMap?.entries?.any { entry ->
+                    entry.key?.toString() != currentUid && (entry.value as? Boolean == true)
                 } ?: false
             }
-
-            val legacyTypingFlag =
-                (doc["isTyping"] as? Boolean == true) &&
-                    (
-                        doc["typingUserId"]?.toString()
-                            ?.let { it != currentUid } ?: true
-                    )
-
+            val legacyTypingFlag = (doc["isTyping"] as? Boolean == true) &&
+                (doc["typingUserId"]?.toString()?.let { typingUid -> typingUid != currentUid } ?: true)
             val isPeerTyping = peerTypingFromMap || legacyTypingFlag
 
             val pinnedByMap = doc["pinnedBy"] as? Map<*, *>
             val pinnedList = doc["pinnedFor"] as? List<*>
             val pinned = (pinnedByMap?.get(currentUid) as? Boolean == true) ||
-                (pinnedList?.contains(currentUid) == true) ||
+                (pinnedList?.any { item -> item?.toString() == currentUid } == true) ||
                 localPinnedIds.contains(rawChatId) ||
                 localPinnedIds.contains(docId)
 
-            val timeLabel = if (updatedAt > 0L) {
-                formatThreadTime(updatedAt)
-            } else {
-                ""
-            }
-
+            val timeLabel = if (updatedAt > 0L) formatThreadTime(updatedAt) else ""
             val key = if (peerUid.isNotBlank()) peerUid else rawChatId
 
             val candidate = ChatThreadUi(
@@ -287,24 +249,19 @@ fun ChatListScreen(
             )
 
             val existing = byPeerOrChat[key]
-
-            if (
-                existing == null ||
-                candidate.sortTimestamp >= existing.sortTimestamp
-            ) {
+            if (existing == null || candidate.sortTimestamp >= existing.sortTimestamp) {
                 byPeerOrChat[key] = candidate
             }
         }
 
         byPeerOrChat.values.sortedWith(
-            compareByDescending<ChatThreadUi> { it.isPinned }
-                .thenByDescending { it.sortTimestamp }
+            compareByDescending<ChatThreadUi> { thread -> thread.isPinned }
+                .thenByDescending { thread -> thread.sortTimestamp }
         )
     }
 
-    val filteredThreads = remember(threadsList, searchQuery) {
+    val filteredThreads: List<ChatThreadUi> = remember(threadsList, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
-
         if (q.isEmpty()) {
             threadsList
         } else {
@@ -320,23 +277,19 @@ fun ChatListScreen(
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
             firestore.collection("pivo_chats")
                 .document(thread.chatId)
-                .set(
-                    mapOf("unreadCount_$currentUid" to 0),
-                    SetOptions.merge()
-                )
+                .set(mapOf("unreadCount_$currentUid" to 0), SetOptions.merge())
         }
-
         onOpenChat(thread.chatId, thread.peerHandle)
     }
 
     fun togglePinThread(thread: ChatThreadUi) {
         val targetPinned = !thread.isPinned
-        localPinnedIds = if (targetPinned) {
-            localPinnedIds + thread.chatId
+        localPinnedIdsState.value = if (targetPinned) {
+            localPinnedIdsState.value + thread.chatId
         } else {
-            localPinnedIds - thread.chatId
+            localPinnedIdsState.value - thread.chatId
         }
-        selectedThreadForMenu = null
+        selectedThreadState.value = null
 
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
             scope.launch {
@@ -354,9 +307,9 @@ fun ChatListScreen(
     }
 
     fun deleteThreadForUser(thread: ChatThreadUi) {
-        localDeletedIds = localDeletedIds + thread.chatId
-        localPinnedIds = localPinnedIds - thread.chatId
-        selectedThreadForMenu = null
+        localDeletedIdsState.value = localDeletedIdsState.value + thread.chatId
+        localPinnedIdsState.value = localPinnedIdsState.value - thread.chatId
+        selectedThreadState.value = null
 
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
             scope.launch {
@@ -392,11 +345,7 @@ fun ChatListScreen(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.06f))
-                        .border(
-                            1.dp,
-                            Color.White.copy(alpha = 0.14f),
-                            CircleShape
-                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                         .clickable(onClick = onBackClick),
                     contentAlignment = Alignment.Center
                 ) {
@@ -431,11 +380,7 @@ fun ChatListScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(CosmicSurface.copy(alpha = 0.92f))
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = 0.11f),
-                        RoundedCornerShape(16.dp)
-                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -449,7 +394,7 @@ fun ChatListScreen(
 
                 BasicTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = { newText -> searchQueryState.value = newText },
                     singleLine = true,
                     textStyle = TextStyle(
                         color = TextPrimary,
@@ -476,7 +421,7 @@ fun ChatListScreen(
                         tint = TextSecondary,
                         modifier = Modifier
                             .size(18.dp)
-                            .clickable { searchQuery = "" }
+                            .clickable { searchQueryState.value = "" }
                     )
                 }
             }
@@ -506,11 +451,7 @@ fun ChatListScreen(
                             .size(60.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.06f))
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.14f),
-                                CircleShape
-                            ),
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -553,29 +494,24 @@ fun ChatListScreen(
                 ) {
                     items(
                         items = filteredThreads,
-                        key = { it.chatId }
+                        key = { thread -> thread.chatId }
                     ) { thread ->
                         ChatThreadCard(
                             thread = thread,
-                            onClick = {
-                                openThreadAndClearUnread(thread)
-                            },
-                            onLongClick = {
-                                selectedThreadForMenu = thread
-                            }
+                            onClick = { openThreadAndClearUnread(thread) },
+                            onLongClick = { selectedThreadState.value = thread }
                         )
                     }
                 }
             }
         }
 
-        val menuTarget = selectedThreadForMenu
         if (menuTarget != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.65f))
-                    .clickable { selectedThreadForMenu = null },
+                    .clickable { selectedThreadState.value = null },
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Column(
@@ -583,11 +519,7 @@ fun ChatListScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .background(Color(0xFF1A1525))
-                        .border(
-                            1.dp,
-                            Color.White.copy(alpha = 0.14f),
-                            RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .clickable(enabled = false) {}
                         .padding(16.dp)
                         .navigationBarsPadding(),
@@ -613,7 +545,7 @@ fun ChatListScreen(
                             tint = TextSecondary,
                             modifier = Modifier
                                 .size(20.dp)
-                                .clickable { selectedThreadForMenu = null }
+                                .clickable { selectedThreadState.value = null }
                         )
                     }
 
@@ -622,11 +554,7 @@ fun ChatListScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.06f))
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.10f),
-                                RoundedCornerShape(14.dp)
-                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                             .clickable { togglePinThread(menuTarget) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -655,11 +583,7 @@ fun ChatListScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFFEF4444).copy(alpha = 0.12f))
-                            .border(
-                                1.dp,
-                                Color(0xFFEF4444).copy(alpha = 0.28f),
-                                RoundedCornerShape(14.dp)
-                            )
+                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                             .clickable { deleteThreadForUser(menuTarget) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -725,18 +649,13 @@ private fun ChatThreadCard(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(
-        label = "unread_highlight"
-    )
+    val pulseTransition = rememberInfiniteTransition(label = "unread_highlight")
 
     val highlightScale by pulseTransition.animateFloat(
         initialValue = if (isHighlighted) 0.994f else 1f,
         targetValue = if (isHighlighted) 1.012f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 820,
-                easing = FastOutSlowInEasing
-            ),
+            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "highlight_scale"
@@ -802,17 +721,11 @@ private fun ChatThreadCard(
         modifier = Modifier
             .fillMaxWidth()
             .scale(if (isHighlighted) highlightScale else 1f)
-            .shadow(
-                if (isHighlighted) 10.dp else 2.dp,
-                RoundedCornerShape(18.dp)
-            )
+            .shadow(if (isHighlighted) 10.dp else 2.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
-                    colors = listOf(
-                        animatedCardBgStart,
-                        animatedCardBgEnd
-                    )
+                    colors = listOf(animatedCardBgStart, animatedCardBgEnd)
                 )
             )
             .border(
@@ -833,11 +746,7 @@ private fun ChatThreadCard(
                 .clip(CircleShape)
                 .border(
                     width = if (isHighlighted) 2.dp else 1.2.dp,
-                    color = if (isHighlighted) {
-                        badgeStartColor
-                    } else {
-                        Color(0xFFA855F7).copy(alpha = 0.45f)
-                    },
+                    color = if (isHighlighted) badgeStartColor else Color(0xFFA855F7).copy(alpha = 0.45f),
                     shape = CircleShape
                 )
                 .background(Color(0xFF2E2442)),
@@ -887,11 +796,7 @@ private fun ChatThreadCard(
                         text = thread.peerName,
                         color = TextPrimary,
                         fontSize = 15.sp,
-                        fontWeight = if (isHighlighted) {
-                            FontWeight.ExtraBold
-                        } else {
-                            FontWeight.SemiBold
-                        },
+                        fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -909,17 +814,9 @@ private fun ChatThreadCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = thread.timeLabel,
-                        color = if (isHighlighted) {
-                            Color(0xFFFF7EB6)
-                        } else {
-                            TextSecondary
-                        },
+                        color = if (isHighlighted) Color(0xFFFF7EB6) else TextSecondary,
                         fontSize = 11.sp,
-                        fontWeight = if (isHighlighted) {
-                            FontWeight.Bold
-                        } else {
-                            FontWeight.Normal
-                        }
+                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             }
@@ -927,41 +824,24 @@ private fun ChatThreadCard(
             Spacer(modifier = Modifier.height(3.dp))
 
             val msgType = thread.lastMessageType.lowercase(Locale.ROOT)
-
             val isPhotoMsg = msgType == "image" ||
                 msgType == "photo" ||
                 thread.lastMessage.contains("📷") ||
                 thread.lastMessage.contains("photo", ignoreCase = true)
-
             val isVoiceMsg = msgType == "voice" ||
                 msgType == "audio" ||
                 thread.lastMessage.contains("🎤") ||
                 thread.lastMessage.contains("voice", ignoreCase = true)
 
-            val photoEmojiList = remember {
-                listOf("📸", "🖼️", "✨", "🌅", "🔥")
-            }
-
-            val photoEmoji = photoEmojiList[
-                ((thread.sortTimestamp / 1000L).toInt()
-                    .mod(photoEmojiList.size))
-            ]
+            val photoEmojiList = remember { listOf("📸", "🖼️", "✨", "🌅", "🔥") }
+            val photoEmoji = photoEmojiList[((thread.sortTimestamp / 1000L).toInt()).mod(photoEmojiList.size)]
 
             val statusLabel = when {
-                thread.isPeerTyping ->
-                    "typing..... ${cuteAndCrazyEmojis[emojiIndex]}"
-
-                unread > 0 && isPhotoMsg ->
-                    "$unread photo $photoEmoji"
-
-                unread > 0 && isVoiceMsg ->
-                    "$unread voice message 🎤"
-
-                unread > 0 ->
-                    "$unread new message"
-
-                else ->
-                    "Tap to chat"
+                thread.isPeerTyping -> "typing..... ${cuteAndCrazyEmojis[emojiIndex]}"
+                unread > 0 && isPhotoMsg -> "$unread photo $photoEmoji"
+                unread > 0 && isVoiceMsg -> "$unread voice message 🎤"
+                unread > 0 -> "$unread new message"
+                else -> "Tap to chat"
             }
 
             Row(
@@ -984,10 +864,7 @@ private fun ChatThreadCard(
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(
-                                        badgeStartColor,
-                                        badgeEndColor
-                                    )
+                                    colors = listOf(badgeStartColor, badgeEndColor)
                                 )
                             )
                             .border(
@@ -995,10 +872,7 @@ private fun ChatThreadCard(
                                 color = Color.White.copy(alpha = 0.45f),
                                 shape = RoundedCornerShape(10.dp)
                             )
-                            .padding(
-                                horizontal = 9.dp,
-                                vertical = 2.5.dp
-                            )
+                            .padding(horizontal = 9.dp, vertical = 2.5.dp)
                     ) {
                         Text(
                             text = statusLabel,
@@ -1009,7 +883,6 @@ private fun ChatThreadCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
                     Spacer(modifier = Modifier.weight(1f))
                 } else {
                     Text(
@@ -1027,11 +900,8 @@ private fun ChatThreadCard(
     }
 }
 
-private fun decodeBase64ToBitmap(
-    dataUriOrBase64: String
-): Bitmap? {
+private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
     if (dataUriOrBase64.isBlank()) return null
-
     return try {
         val pureBase64 = if (dataUriOrBase64.contains("base64,")) {
             dataUriOrBase64.substringAfter("base64,")
@@ -1040,7 +910,6 @@ private fun decodeBase64ToBitmap(
         } else {
             return null
         }
-
         val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (_: Exception) {
@@ -1050,15 +919,11 @@ private fun decodeBase64ToBitmap(
 
 private fun formatThreadTime(timestamp: Long): String {
     if (timestamp <= 0L) return ""
-
     val now = System.currentTimeMillis()
     val diffHours = (now - timestamp) / (1000L * 60L * 60L)
-
     return if (diffHours < 24L) {
-        SimpleDateFormat("h:mm a", Locale.ENGLISH)
-            .format(Date(timestamp))
+        SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(timestamp))
     } else {
-        SimpleDateFormat("dd MMM", Locale.ENGLISH)
-            .format(Date(timestamp))
+        SimpleDateFormat("dd MMM", Locale.ENGLISH).format(Date(timestamp))
     }
 }
