@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -57,9 +58,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +92,7 @@ private data class ChatThreadUi(
     val peerHandle: String,
     val peerAvatarUrl: String,
     val lastMessage: String,
+    val lastMessageType: String = "text",
     val timeLabel: String,
     val sortTimestamp: Long,
     val unreadCount: Int,
@@ -109,7 +113,7 @@ fun ChatListScreen(
     val usersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
 
-    var liveChatDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var liveChatDocs by remember { mutableStateOf(emptyList>()) }
     var isLoadingChats by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var showNewDmSheet by remember { mutableStateOf(false) }
@@ -122,8 +126,6 @@ fun ChatListScreen(
             return@DisposableEffect onDispose {}
         }
         isLoadingChats = true
-        // Query without composite-index orderBy so live updates never fail on missing index;
-        // sorting is handled deterministically below by sortTimestamp descending.
         val sub = firestore.collection("pivo_chats")
             .whereArrayContains("participants", currentUid)
             .limit(80)
@@ -144,20 +146,20 @@ fun ChatListScreen(
     val threadsList = remember(liveChatDocs, allUsers, currentUid) {
         val byPeerOrChat = LinkedHashMap<String, ChatThreadUi>()
 
-        liveChatDocs.forEach { doc ->
+        for (doc in liveChatDocs) {
             val docId = doc["__docId"]?.toString().orEmpty()
             val rawChatId = doc["chatId"]?.toString().orEmpty().ifBlank { docId }
-            if (rawChatId.isBlank()) return@forEach
+            if (rawChatId.isBlank()) continue
 
             val participants = (doc["participants"] as? List<*>)
-                ?.mapNotNull { it?.toString() }
+                ?.mapNotNull { item -> item?.toString() }
                 .orEmpty()
 
-            val peerUid = participants.firstOrNull { it.isNotBlank() && it != currentUid }
-                ?: rawChatId.split("_").firstOrNull { it.isNotBlank() && it != currentUid }
+            val peerUid = participants.firstOrNull { uid -> uid.isNotBlank() && uid != currentUid }
+                ?: rawChatId.split("_").firstOrNull { part -> part.isNotBlank() && part != currentUid }
                 .orEmpty()
 
-            val matchedUser = allUsers.find { it.uid == peerUid }
+            val matchedUser = allUsers.find { user -> user.uid == peerUid }
             val peerName = matchedUser?.fullName?.ifBlank { matchedUser.username }
                 ?: matchedUser?.username
                 ?: if (peerUid.isNotBlank()) "pivo_${peerUid.take(5)}" else "PIVO User"
@@ -166,24 +168,24 @@ fun ChatListScreen(
 
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
             val lastMsg = doc["lastMessage"]?.toString()?.trim().orEmpty()
+            val lastMsgType = doc["lastMessageType"]?.toString()?.trim().orEmpty()
             val updatedAt = maxOf(
                 (doc["updatedAt"] as? Number)?.toLong() ?: 0L,
                 (doc["lastMessageTime"] as? Number)?.toLong() ?: 0L
             )
             val rawUnread = ((doc["unreadCount_$currentUid"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-            // Sender should not see their own outgoing message as an unread incoming highlight
             val unread = if (lastSenderId.isNotBlank() && lastSenderId == currentUid) 0 else rawUnread
 
             val typingByMap = doc["typingBy"] as? Map<*, *>
             val peerTypingFromMap = if (peerUid.isNotBlank()) {
                 typingByMap?.get(peerUid) as? Boolean ?: false
             } else {
-                typingByMap?.entries?.any { (k, v) ->
-                    k?.toString() != currentUid && (v as? Boolean == true)
+                typingByMap?.entries?.any { entry ->
+                    entry.key?.toString() != currentUid && (entry.value as? Boolean == true)
                 } ?: false
             }
             val legacyTypingFlag = (doc["isTyping"] as? Boolean == true) &&
-                (doc["typingUserId"]?.toString()?.let { it != currentUid } ?: true)
+                (doc["typingUserId"]?.toString()?.let { typingUid -> typingUid != currentUid } ?: true)
             val isPeerTyping = peerTypingFromMap || legacyTypingFlag
 
             val timeLabel = if (updatedAt > 0L) formatThreadTime(updatedAt) else ""
@@ -196,6 +198,7 @@ fun ChatListScreen(
                 peerHandle = peerHandle,
                 peerAvatarUrl = peerAvatar,
                 lastMessage = lastMsg,
+                lastMessageType = lastMsgType,
                 timeLabel = timeLabel,
                 sortTimestamp = updatedAt,
                 unreadCount = unread,
@@ -208,9 +211,7 @@ fun ChatListScreen(
             }
         }
 
-        val result = byPeerOrChat.values.toMutableList()
-        result.sortByDescending { it.sortTimestamp }
-        result
+        byPeerOrChat.values.sortedByDescending { thread -> thread.sortTimestamp }
     }
 
     val filteredThreads = remember(threadsList, searchQuery) {
@@ -218,10 +219,10 @@ fun ChatListScreen(
         if (q.isEmpty()) {
             threadsList
         } else {
-            threadsList.filter {
-                it.peerName.lowercase(Locale.ROOT).contains(q) ||
-                    it.peerHandle.lowercase(Locale.ROOT).contains(q) ||
-                    it.lastMessage.lowercase(Locale.ROOT).contains(q)
+            threadsList.filter { thread ->
+                thread.peerName.lowercase(Locale.ROOT).contains(q) ||
+                    thread.peerHandle.lowercase(Locale.ROOT).contains(q) ||
+                    thread.lastMessage.lowercase(Locale.ROOT).contains(q)
             }
         }
     }
@@ -229,11 +230,11 @@ fun ChatListScreen(
     val candidateUsers = remember(allUsers, currentUid, newDmSearch) {
         val q = newDmSearch.trim().lowercase(Locale.ROOT)
         allUsers
-            .filter { it.uid.isNotBlank() && it.uid != currentUid }
-            .filter {
+            .filter { user -> user.uid.isNotBlank() && user.uid != currentUid }
+            .filter { user ->
                 q.isEmpty() ||
-                    it.fullName.lowercase(Locale.ROOT).contains(q) ||
-                    it.username.lowercase(Locale.ROOT).contains(q)
+                    user.fullName.lowercase(Locale.ROOT).contains(q) ||
+                    user.username.lowercase(Locale.ROOT).contains(q)
             }
     }
 
@@ -355,15 +356,15 @@ fun ChatListScreen(
                     tint = TextSecondary,
                     modifier = Modifier.size(19.dp)
                 )
-                androidx.compose.foundation.text.BasicTextField(
+                BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
+                    textStyle = TextStyle(
                         color = TextPrimary,
                         fontSize = 14.sp
                     ),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(PivoViolet),
+                    cursorBrush = SolidColor(PivoViolet),
                     decorationBox = { innerTextField ->
                         if (searchQuery.isEmpty()) {
                             Text(
@@ -442,7 +443,7 @@ fun ChatListScreen(
                 ) {
                     items(
                         items = filteredThreads,
-                        key = { it.chatId }
+                        key = { thread -> thread.chatId }
                     ) { thread ->
                         ChatThreadCard(
                             thread = thread,
@@ -509,15 +510,15 @@ fun ChatListScreen(
                             tint = TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
-                        androidx.compose.foundation.text.BasicTextField(
+                        BasicTextField(
                             value = newDmSearch,
                             onValueChange = { newDmSearch = it },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(
+                            textStyle = TextStyle(
                                 color = TextPrimary,
                                 fontSize = 14.sp
                             ),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(PivoViolet),
+                            cursorBrush = SolidColor(PivoViolet),
                             decorationBox = { inner ->
                                 if (newDmSearch.isEmpty()) {
                                     Text("Search people...", color = TextSecondary, fontSize = 13.5.sp)
@@ -534,7 +535,7 @@ fun ChatListScreen(
                     ) {
                         items(
                             items = candidateUsers,
-                            key = { it.uid }
+                            key = { user -> user.uid }
                         ) { user ->
                             val dmChatId = remember(currentUid, user.uid) {
                                 listOf(currentUid, user.uid).sorted().joinToString("_")
@@ -632,9 +633,11 @@ private fun ChatThreadCard(
     val isHighlighted = unread > 0 || thread.isPeerTyping
 
     val cuteAndCrazyEmojis = remember {
-        listOf( "🌚", "🧐", "🙊", "🤔", "🤨", "🤫", "🫢", "🫣",
+        listOf(
+            "🌚", "🧐", "🙊", "🤔", "🤨", "🤫", "🫢", "🫣",
             "😈", "👿", "👽", "👻", "💀", "☠️", "🌝", "👾",
-            "🌛", "🙈", "🙉")
+            "🌛", "🙈", "🙉"
+        )
     }
     var emojiIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(thread.isPeerTyping) {
@@ -659,7 +662,6 @@ private fun ChatThreadCard(
         label = "highlight_scale"
     )
 
-    // Extreme / dramatic palette that escalates as unread count increases
     val badgeStartColor = when {
         unread >= 5 -> Color(0xFFFF003C)
         unread >= 3 -> Color(0xFFFF1E7A)
@@ -799,8 +801,23 @@ private fun ChatThreadCard(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            val msgType = thread.lastMessageType.lowercase(Locale.ROOT)
+            val isPhotoMsg = msgType == "image" || msgType == "photo" ||
+                thread.lastMessage.contains("📷") ||
+                thread.lastMessage.contains("photo", ignoreCase = true)
+            val isVoiceMsg = msgType == "voice" || msgType == "audio" ||
+                thread.lastMessage.contains("🎤") ||
+                thread.lastMessage.contains("voice", ignoreCase = true)
+
+            val photoEmojiList = remember { listOf("📸", "🖼️", "✨", "🌅", "🔥") }
+            val photoEmoji = photoEmojiList[
+                ((thread.sortTimestamp / 1000L).toInt().mod(photoEmojiList.size))
+            ]
+
             val statusLabel = when {
                 thread.isPeerTyping -> "typing..... ${cuteAndCrazyEmojis[emojiIndex]}"
+                unread > 0 && isPhotoMsg -> "$unread photo $photoEmoji"
+                unread > 0 && isVoiceMsg -> "$unread voice message 🎤"
                 unread > 0 -> "$unread new message"
                 else -> "Tap to chat"
             }
