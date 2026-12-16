@@ -1,35 +1,14 @@
+
 package com.pivo.app.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -38,6 +17,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PushPin
@@ -45,16 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
@@ -114,15 +86,23 @@ fun ChatListScreen(
     onOpenChat: (chatId: String, peerUsername: String) -> Unit = { _, _ -> },
     onStartNewChatClick: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
-    val usersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
-    val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
+    val usersFlow = remember {
+        repository.getAllUsersFlow().catch { emit(ArrayList()) }
+    }
 
-    val liveChatDocsState = remember { mutableStateOf<List>>(emptyList()) }
+    val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(
+        initial = ArrayList()
+    )
+
+    // Correctly typed Firestore state
+    val liveChatDocsState = remember {
+        mutableStateOf<List<Map<String, Any>>>(emptyList())
+    }
+
     val isLoadingChatsState = remember { mutableStateOf(true) }
     val searchQueryState = remember { mutableStateOf("") }
     val localPinnedIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -142,20 +122,27 @@ fun ChatListScreen(
             .whereArrayContains("participants", currentUid)
             .limit(80)
             .addSnapshotListener { snap, error ->
+
                 isLoadingChatsState.value = false
+
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = ArrayList>()
+                // Correct ArrayList generic type
+                val rows = ArrayList<Map<String, Any>>()
+
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
                     enriched["__docId"] = doc.id
                     rows.add(enriched)
                 }
+
                 liveChatDocsState.value = rows
             }
 
-        onDispose { sub.remove() }
+        onDispose {
+            sub.remove()
+        }
     }
 
     val liveChatDocs = liveChatDocsState.value
@@ -176,27 +163,47 @@ fun ChatListScreen(
 
         for (doc in liveChatDocs) {
             val docId = doc["__docId"]?.toString().orEmpty()
-            val rawChatId = doc["chatId"]?.toString().orEmpty().ifBlank { docId }
+            val rawChatId = doc["chatId"]?.toString().orEmpty()
+                .ifBlank { docId }
+
             if (rawChatId.isBlank()) continue
 
             val deletedForList = doc["deletedFor"] as? List<*>
-            val hiddenInDoc = deletedForList?.any { item -> item?.toString() == currentUid } == true
-            val hiddenLocally = localDeletedIds.contains(rawChatId) || localDeletedIds.contains(docId)
+
+            val hiddenInDoc = deletedForList?.any {
+                it?.toString() == currentUid
+            } == true
+
+            val hiddenLocally = localDeletedIds.contains(rawChatId) ||
+                localDeletedIds.contains(docId)
+
             if (hiddenInDoc || hiddenLocally) continue
 
             val participants = (doc["participants"] as? List<*>)
-                ?.mapNotNull { item -> item?.toString() }
+                ?.mapNotNull { it?.toString() }
                 .orEmpty()
 
-            val peerUid = participants.firstOrNull { uid -> uid.isNotBlank() && uid != currentUid }
-                ?: rawChatId.split("_").firstOrNull { part -> part.isNotBlank() && part != currentUid }
-                .orEmpty()
+            val peerUid = participants.firstOrNull {
+                it.isNotBlank() && it != currentUid
+            } ?: rawChatId.split("_").firstOrNull {
+                it.isNotBlank() && it != currentUid
+            }.orEmpty()
 
-            val matchedUser = allUsers.find { user -> user.uid == peerUid }
-            val peerName = matchedUser?.fullName?.ifBlank { matchedUser.username }
-                ?: matchedUser?.username
-                ?: if (peerUid.isNotBlank()) "pivo_${peerUid.take(5)}" else "PIVO User"
-            val peerHandle = matchedUser?.username?.ifBlank { peerName } ?: peerName
+            val matchedUser = allUsers.find { it.uid == peerUid }
+
+            val peerName = matchedUser?.fullName?.ifBlank {
+                matchedUser.username
+            } ?: matchedUser?.username
+                ?: if (peerUid.isNotBlank()) {
+                    "pivo_${peerUid.take(5)}"
+                } else {
+                    "PIVO User"
+                }
+
+            val peerHandle = matchedUser?.username?.ifBlank {
+                peerName
+            } ?: peerName
+
             val peerAvatar = matchedUser?.avatarUrl.orEmpty()
 
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
@@ -208,30 +215,44 @@ fun ChatListScreen(
                 (doc["lastMessageTime"] as? Number)?.toLong() ?: 0L
             )
 
-            val rawUnread = ((doc["unreadCount_$currentUid"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-            val unread = if (lastSenderId.isNotBlank() && lastSenderId == currentUid) 0 else rawUnread
+            val rawUnread = (
+                (doc["unreadCount_$currentUid"] as? Number)?.toInt() ?: 0
+            ).coerceAtLeast(0)
+
+            val unread = if (
+                lastSenderId.isNotBlank() && lastSenderId == currentUid
+            ) 0 else rawUnread
 
             val typingByMap = doc["typingBy"] as? Map<*, *>
+
             val peerTypingFromMap = if (peerUid.isNotBlank()) {
                 typingByMap?.get(peerUid) as? Boolean ?: false
             } else {
-                typingByMap?.entries?.any { entry ->
-                    entry.key?.toString() != currentUid && (entry.value as? Boolean == true)
+                typingByMap?.entries?.any {
+                    it.key?.toString() != currentUid &&
+                        it.value as? Boolean == true
                 } ?: false
             }
-            val legacyTypingFlag = (doc["isTyping"] as? Boolean == true) &&
-                (doc["typingUserId"]?.toString()?.let { typingUid -> typingUid != currentUid } ?: true)
+
+            val legacyTypingFlag =
+                (doc["isTyping"] as? Boolean == true) &&
+                    (
+                        doc["typingUserId"]?.toString()
+                            ?.let { it != currentUid } ?: true
+                    )
+
             val isPeerTyping = peerTypingFromMap || legacyTypingFlag
 
             val pinnedByMap = doc["pinnedBy"] as? Map<*, *>
             val pinnedList = doc["pinnedFor"] as? List<*>
-            val pinned = (pinnedByMap?.get(currentUid) as? Boolean == true) ||
-                (pinnedList?.any { item -> item?.toString() == currentUid } == true) ||
-                localPinnedIds.contains(rawChatId) ||
-                localPinnedIds.contains(docId)
 
-            val timeLabel = if (updatedAt > 0L) formatThreadTime(updatedAt) else ""
-            val key = if (peerUid.isNotBlank()) peerUid else rawChatId
+            val pinned =
+                pinnedByMap?.get(currentUid) as? Boolean == true ||
+                    pinnedList?.any {
+                        it?.toString() == currentUid
+                    } == true ||
+                    localPinnedIds.contains(rawChatId) ||
+                    localPinnedIds.contains(docId)
 
             val candidate = ChatThreadUi(
                 chatId = rawChatId,
@@ -241,34 +262,41 @@ fun ChatListScreen(
                 peerAvatarUrl = peerAvatar,
                 lastMessage = lastMsg,
                 lastMessageType = lastMsgType,
-                timeLabel = timeLabel,
+                timeLabel = if (updatedAt > 0L) {
+                    formatThreadTime(updatedAt)
+                } else "",
                 sortTimestamp = updatedAt,
                 unreadCount = unread,
                 isPeerTyping = isPeerTyping,
                 isPinned = pinned
             )
 
+            val key = if (peerUid.isNotBlank()) peerUid else rawChatId
             val existing = byPeerOrChat[key]
-            if (existing == null || candidate.sortTimestamp >= existing.sortTimestamp) {
+
+            if (existing == null ||
+                candidate.sortTimestamp >= existing.sortTimestamp
+            ) {
                 byPeerOrChat[key] = candidate
             }
         }
 
         byPeerOrChat.values.sortedWith(
-            compareByDescending<ChatThreadUi> { thread -> thread.isPinned }
-                .thenByDescending { thread -> thread.sortTimestamp }
+            compareByDescending<ChatThreadUi> { it.isPinned }
+                .thenByDescending { it.sortTimestamp }
         )
     }
 
-    val filteredThreads: List<ChatThreadUi> = remember(threadsList, searchQuery) {
+    val filteredThreads = remember(threadsList, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
+
         if (q.isEmpty()) {
             threadsList
         } else {
-            threadsList.filter { thread ->
-                thread.peerName.lowercase(Locale.ROOT).contains(q) ||
-                    thread.peerHandle.lowercase(Locale.ROOT).contains(q) ||
-                    thread.lastMessage.lowercase(Locale.ROOT).contains(q)
+            threadsList.filter {
+                it.peerName.lowercase(Locale.ROOT).contains(q) ||
+                    it.peerHandle.lowercase(Locale.ROOT).contains(q) ||
+                    it.lastMessage.lowercase(Locale.ROOT).contains(q)
             }
         }
     }
@@ -277,18 +305,24 @@ fun ChatListScreen(
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
             firestore.collection("pivo_chats")
                 .document(thread.chatId)
-                .set(mapOf("unreadCount_$currentUid" to 0), SetOptions.merge())
+                .set(
+                    mapOf("unreadCount_$currentUid" to 0),
+                    SetOptions.merge()
+                )
         }
+
         onOpenChat(thread.chatId, thread.peerHandle)
     }
 
     fun togglePinThread(thread: ChatThreadUi) {
         val targetPinned = !thread.isPinned
+
         localPinnedIdsState.value = if (targetPinned) {
             localPinnedIdsState.value + thread.chatId
         } else {
             localPinnedIdsState.value - thread.chatId
         }
+
         selectedThreadState.value = null
 
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
@@ -297,7 +331,11 @@ fun ChatListScreen(
                     firestore.collection("pivo_chats")
                         .document(thread.chatId)
                         .set(
-                            mapOf("pinnedBy" to mapOf(currentUid to targetPinned)),
+                            mapOf(
+                                "pinnedBy" to mapOf(
+                                    currentUid to targetPinned
+                                )
+                            ),
                             SetOptions.merge()
                         )
                         .await()
@@ -307,8 +345,12 @@ fun ChatListScreen(
     }
 
     fun deleteThreadForUser(thread: ChatThreadUi) {
-        localDeletedIdsState.value = localDeletedIdsState.value + thread.chatId
-        localPinnedIdsState.value = localPinnedIdsState.value - thread.chatId
+        localDeletedIdsState.value =
+            localDeletedIdsState.value + thread.chatId
+
+        localPinnedIdsState.value =
+            localPinnedIdsState.value - thread.chatId
+
         selectedThreadState.value = null
 
         if (currentUid.isNotBlank() && thread.chatId.isNotBlank()) {
@@ -316,7 +358,10 @@ fun ChatListScreen(
                 runCatching {
                     firestore.collection("pivo_chats")
                         .document(thread.chatId)
-                        .update("deletedFor", FieldValue.arrayUnion(currentUid))
+                        .update(
+                            "deletedFor",
+                            FieldValue.arrayUnion(currentUid)
+                        )
                         .await()
                 }
             }
@@ -328,109 +373,220 @@ fun ChatListScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
+
+            // PREMIUM HEADER
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
+                        .shadow(8.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF352044),
+                                    Color(0xFF1C1428)
+                                )
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            Color(0xFFC084FC).copy(alpha = 0.35f),
+                            CircleShape
+                        )
                         .clickable(onClick = onBackClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
                         tint = TextPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(Modifier.width(13.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Messages",
+                        "Messages",
                         color = TextPrimary,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.6).sp
                     )
+
+                    Spacer(Modifier.height(2.dp))
+
                     Text(
-                        text = "Direct chats & PIVO DMs",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
+                        "YOUR PRIVATE SPACE",
+                        color = Color(0xFFC084FC),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
                     )
+                }
+
+                if (onStartNewChatClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(43.dp)
+                            .shadow(8.dp, RoundedCornerShape(15.dp))
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF9333EA),
+                                        Color(0xFF6D28D9)
+                                    )
+                                )
+                            )
+                            .clickable { onStartNewChatClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "New chat",
+                            tint = Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
                 }
             }
 
+            // CONVERSATION COUNT
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CosmicSurface.copy(alpha = 0.92f))
-                    .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search chats",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    "CONVERSATIONS",
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
                 )
+
+                Spacer(Modifier.width(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF9333EA).copy(alpha = 0.18f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        "${threadsList.size}",
+                        color = Color(0xFFD8B4FE),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Text(
+                    "PIVO DM",
+                    color = Color(0xFFEC4899),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+            }
+
+            // SEARCH BAR
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF21182F),
+                                Color(0xFF17121F)
+                            )
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Color(0xFF9B5DE5).copy(alpha = 0.23f),
+                        RoundedCornerShape(17.dp)
+                    )
+                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = Color(0xFFC084FC),
+                    modifier = Modifier.size(20.dp)
+                )
+
+                Spacer(Modifier.width(11.dp))
 
                 BasicTextField(
                     value = searchQuery,
-                    onValueChange = { newText -> searchQueryState.value = newText },
+                    onValueChange = { searchQueryState.value = it },
                     singleLine = true,
                     textStyle = TextStyle(
                         color = TextPrimary,
                         fontSize = 14.sp
                     ),
                     cursorBrush = SolidColor(PivoViolet),
-                    decorationBox = { innerTextField ->
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search conversations...",
-                                color = TextSecondary,
-                                fontSize = 13.5.sp
-                            )
+                    decorationBox = { inner ->
+                        Box {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Search people or conversations...",
+                                    color = TextSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            inner()
                         }
-                        innerTextField()
                     },
                     modifier = Modifier.weight(1f)
                 )
 
                 if (searchQuery.isNotEmpty()) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search",
+                        Icons.Default.Close,
+                        contentDescription = "Clear",
                         tint = TextSecondary,
                         modifier = Modifier
-                            .size(18.dp)
-                            .clickable { searchQueryState.value = "" }
+                            .size(19.dp)
+                            .clickable {
+                                searchQueryState.value = ""
+                            }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
 
+            // CHAT LIST
             if (isLoadingChats && threadsList.isEmpty()) {
+
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -438,7 +594,9 @@ fun ChatListScreen(
                         strokeWidth = 2.5.dp
                     )
                 }
+
             } else if (filteredThreads.isEmpty()) {
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -446,157 +604,236 @@ fun ChatListScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
+
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(76.dp)
+                            .shadow(12.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF46205D),
+                                        Color(0xFF21152E)
+                                    )
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                Color(0xFFC084FC).copy(alpha = 0.4f),
+                                CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            Icons.AutoMirrored.Filled.Chat,
                             contentDescription = null,
-                            tint = Color(0xFFC084FC),
-                            modifier = Modifier.size(26.dp)
+                            tint = Color(0xFFD8B4FE),
+                            modifier = Modifier.size(32.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(Modifier.height(20.dp))
 
                     Text(
-                        text = if (searchQuery.isBlank()) {
-                            "No conversations yet"
+                        if (searchQuery.isBlank()) {
+                            "Your space is quiet..."
                         } else {
-                            "No matching chats"
+                            "No matching conversations"
                         },
                         color = TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(Modifier.height(7.dp))
 
                     Text(
-                        text = "Start a DM from any profile or search above.",
+                        "Start a conversation and make some memories.",
                         color = TextSecondary,
-                        fontSize = 12.5.sp
+                        fontSize = 12.sp
                     )
+
+                    if (onStartNewChatClick != null) {
+                        Spacer(Modifier.height(20.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFF9333EA),
+                                            Color(0xFF6D28D9)
+                                        )
+                                    )
+                                )
+                                .clickable { onStartNewChatClick() }
+                                .padding(
+                                    horizontal = 22.dp,
+                                    vertical = 12.dp
+                                )
+                        ) {
+                            Text(
+                                "Start a conversation",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
                 }
+
             } else {
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        horizontal = 16.dp,
-                        vertical = 6.dp
+                        horizontal = 15.dp,
+                        vertical = 5.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(
                         items = filteredThreads,
-                        key = { thread -> thread.chatId }
+                        key = { it.chatId }
                     ) { thread ->
+
                         ChatThreadCard(
                             thread = thread,
-                            onClick = { openThreadAndClearUnread(thread) },
-                            onLongClick = { selectedThreadState.value = thread }
+                            onClick = {
+                                openThreadAndClearUnread(thread)
+                            },
+                            onLongClick = {
+                                selectedThreadState.value = thread
+                            }
                         )
                     }
                 }
             }
         }
 
+        // MODERN CHAT OPTIONS
         if (menuTarget != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .clickable { selectedThreadState.value = null },
-                contentAlignment = Alignment.BottomCenter
+
+            Dialog(
+                onDismissRequest = {
+                    selectedThreadState.value = null
+                }
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF1A1525))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .clickable(enabled = false) {}
-                        .padding(16.dp)
-                        .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0xFF1C1527))
+                        .border(
+                            1.dp,
+                            Color(0xFFC084FC).copy(alpha = 0.30f),
+                            RoundedCornerShape(26.dp)
+                        )
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = menuTarget.peerName,
-                            color = TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Chat options",
+                                color = Color(0xFFC084FC),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.5.sp
+                            )
+
+                            Spacer(Modifier.height(5.dp))
+
+                            Text(
+                                menuTarget.peerName,
+                                color = TextPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            Icons.Default.Close,
                             contentDescription = "Close",
                             tint = TextSecondary,
                             modifier = Modifier
-                                .size(20.dp)
-                                .clickable { selectedThreadState.value = null }
+                                .size(22.dp)
+                                .clickable {
+                                    selectedThreadState.value = null
+                                }
                         )
                     }
 
+                    Spacer(Modifier.height(5.dp))
+
+                    // PIN
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                            .clickable { togglePinThread(menuTarget) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(Color(0xFF332440))
+                            .clickable {
+                                togglePinThread(menuTarget)
+                            }
+                            .padding(15.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PushPin,
+                            Icons.Default.PushPin,
                             contentDescription = null,
-                            tint = Color(0xFFC084FC),
-                            modifier = Modifier.size(19.dp)
+                            tint = Color(0xFFD8B4FE),
+                            modifier = Modifier.size(21.dp)
                         )
+
+                        Spacer(Modifier.width(13.dp))
+
                         Text(
-                            text = if (menuTarget.isPinned) {
+                            if (menuTarget.isPinned) {
                                 "Unpin conversation"
                             } else {
                                 "Pin conversation"
                             },
                             color = TextPrimary,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
+                    // DELETE
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(15.dp))
                             .background(Color(0xFFEF4444).copy(alpha = 0.12f))
-                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                            .clickable { deleteThreadForUser(menuTarget) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .border(
+                                1.dp,
+                                Color(0xFFEF4444).copy(alpha = 0.20f),
+                                RoundedCornerShape(15.dp)
+                            )
+                            .clickable {
+                                deleteThreadForUser(menuTarget)
+                            }
+                            .padding(15.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Delete,
+                            Icons.Default.Delete,
                             contentDescription = null,
                             tint = Color(0xFFF87171),
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(21.dp)
                         )
+
+                        Spacer(Modifier.width(13.dp))
+
                         Text(
-                            text = "Delete chat",
+                            "Delete chat",
                             color = Color(0xFFFCA5A5),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
@@ -616,6 +853,7 @@ private fun ChatThreadCard(
     onLongClick: () -> Unit
 ) {
     val context = LocalContext.current
+
     val initial = thread.peerName
         .take(1)
         .uppercase(Locale.ROOT)
@@ -628,40 +866,45 @@ private fun ChatThreadCard(
     val unread = thread.unreadCount.coerceAtLeast(0)
     val isHighlighted = unread > 0 || thread.isPeerTyping
 
-    val cuteAndCrazyEmojis = remember {
+    val emojis = remember {
         listOf(
-            "🌚", "🧐", "🙊", "🤔", "🤨", "🤫", "🫢", "🫣",
-            "😈", "👿", "👽", "👻", "💀", "☠️", "🌝", "👾",
-            "🌛", "🙈", "🙉"
+            "🌚", "🧐", "🙊", "🤔", "🤨",
+            "🤫", "🫢", "🫣", "😈", "👽",
+            "👻", "💀", "👾", "🌛", "🙈"
         )
     }
 
-    var emojiIndex by remember { mutableIntStateOf(0) }
+    var emojiIndex by remember {
+        mutableIntStateOf(0)
+    }
 
     LaunchedEffect(thread.isPeerTyping) {
         if (thread.isPeerTyping) {
             while (true) {
                 delay(700L)
-                emojiIndex = (emojiIndex + 1) % cuteAndCrazyEmojis.size
+                emojiIndex = (emojiIndex + 1) % emojis.size
             }
         } else {
             emojiIndex = 0
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "unread_highlight")
+    val pulse = rememberInfiniteTransition(label = "chat_pulse")
 
-    val highlightScale by pulseTransition.animateFloat(
+    val highlightScale by pulse.animateFloat(
         initialValue = if (isHighlighted) 0.994f else 1f,
-        targetValue = if (isHighlighted) 1.012f else 1f,
+        targetValue = if (isHighlighted) 1.008f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+            animation = tween(
+                850,
+                easing = FastOutSlowInEasing
+            ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "highlight_scale"
+        label = "scale"
     )
 
-    val badgeStartColor = when {
+    val badgeStart = when {
         unread >= 5 -> Color(0xFFFF003C)
         unread >= 3 -> Color(0xFFFF1E7A)
         unread >= 2 -> Color(0xFFFF4D00)
@@ -669,7 +912,7 @@ private fun ChatThreadCard(
         else -> Color(0xFF9333EA)
     }
 
-    val badgeEndColor = when {
+    val badgeEnd = when {
         unread >= 5 -> Color(0xFFFF7A00)
         unread >= 3 -> Color(0xFFFF6A00)
         unread >= 2 -> Color(0xFFFF006E)
@@ -677,81 +920,89 @@ private fun ChatThreadCard(
         else -> Color(0xFFEC4899)
     }
 
-    val animatedBorderColor by animateColorAsState(
+    val borderColor by animateColorAsState(
         targetValue = when {
             unread >= 5 -> Color(0xFFFF2A55)
             unread >= 3 -> Color(0xFFFF5E1A)
             unread >= 2 -> Color(0xFFFF3B8D)
             unread == 1 -> Color(0xFFF472B6)
             thread.isPeerTyping -> Color(0xFF38BDF8)
-            thread.isPinned -> Color(0xFFC084FC).copy(alpha = 0.40f)
+            thread.isPinned -> Color(0xFFC084FC).copy(alpha = 0.55f)
             else -> Color.White.copy(alpha = 0.10f)
         },
-        animationSpec = tween(durationMillis = 260),
-        label = "card_border_color"
+        animationSpec = tween(300),
+        label = "border"
     )
 
-    val animatedCardBgStart by animateColorAsState(
+    val bgStart by animateColorAsState(
         targetValue = when {
-            unread >= 5 -> Color(0xFF470C1E).copy(alpha = 0.96f)
-            unread >= 3 -> Color(0xFF3F1326).copy(alpha = 0.95f)
-            unread >= 2 -> Color(0xFF3A1230).copy(alpha = 0.94f)
-            unread == 1 -> Color(0xFF311638).copy(alpha = 0.92f)
-            thread.isPeerTyping -> Color(0xFF16273B).copy(alpha = 0.90f)
-            thread.isPinned -> Color(0xFF241B35).copy(alpha = 0.92f)
-            else -> Color(0xFF1B1626).copy(alpha = 0.90f)
+            unread >= 5 -> Color(0xFF470C1E)
+            unread >= 3 -> Color(0xFF3F1326)
+            unread >= 2 -> Color(0xFF3A1230)
+            unread == 1 -> Color(0xFF311638)
+            thread.isPeerTyping -> Color(0xFF16273B)
+            thread.isPinned -> Color(0xFF241B35)
+            else -> Color(0xFF21192C)
         },
-        animationSpec = tween(durationMillis = 260),
-        label = "card_bg_start"
+        animationSpec = tween(300),
+        label = "bg"
     )
 
-    val animatedCardBgEnd by animateColorAsState(
+    val bgEnd by animateColorAsState(
         targetValue = when {
-            unread >= 5 -> Color(0xFF2A0913).copy(alpha = 0.96f)
-            unread >= 3 -> Color(0xFF260D17).copy(alpha = 0.95f)
-            unread >= 2 -> Color(0xFF230C1E).copy(alpha = 0.94f)
-            unread == 1 -> Color(0xFF1D1024).copy(alpha = 0.92f)
-            else -> Color(0xFF14101C).copy(alpha = 0.90f)
+            unread >= 5 -> Color(0xFF2A0913)
+            unread >= 3 -> Color(0xFF260D17)
+            unread >= 2 -> Color(0xFF230C1E)
+            unread == 1 -> Color(0xFF1D1024)
+            else -> Color(0xFF14101C)
         },
-        animationSpec = tween(durationMillis = 260),
-        label = "card_bg_end"
+        animationSpec = tween(300),
+        label = "bg_end"
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .scale(if (isHighlighted) highlightScale else 1f)
-            .shadow(if (isHighlighted) 10.dp else 2.dp, RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp))
+            .shadow(
+                if (isHighlighted) 9.dp else 3.dp,
+                RoundedCornerShape(20.dp)
+            )
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.horizontalGradient(
-                    colors = listOf(animatedCardBgStart, animatedCardBgEnd)
+                    listOf(bgStart, bgEnd)
                 )
             )
             .border(
-                width = if (isHighlighted || thread.isPinned) 1.5.dp else 1.dp,
-                color = animatedBorderColor,
-                shape = RoundedCornerShape(18.dp)
+                if (isHighlighted || thread.isPinned) 1.5.dp else 1.dp,
+                borderColor,
+                RoundedCornerShape(20.dp)
             )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 13.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+
+        // AVATAR
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(51.dp)
                 .clip(CircleShape)
+                .background(Color(0xFF30233F))
                 .border(
-                    width = if (isHighlighted) 2.dp else 1.2.dp,
-                    color = if (isHighlighted) badgeStartColor else Color(0xFFA855F7).copy(alpha = 0.45f),
-                    shape = CircleShape
+                    if (isHighlighted) 2.dp else 1.dp,
+                    if (isHighlighted) badgeStart else Color(0xFFA855F7),
+                    CircleShape
                 )
-                .background(Color(0xFF2E2442)),
+                .padding(2.dp)
+                .clip(CircleShape),
             contentAlignment = Alignment.Center
         ) {
+
             if (avatarBmp != null) {
                 Image(
                     bitmap = avatarBmp.asImageBitmap(),
@@ -771,125 +1022,164 @@ private fun ChatThreadCard(
                 )
             } else {
                 Text(
-                    text = initial,
+                    initial,
                     color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(Modifier.width(12.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f)
+        ) {
+
+            // NAME AND TIME
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = thread.peerName,
+                        thread.peerName,
                         color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (isHighlighted) {
+                            FontWeight.ExtraBold
+                        } else {
+                            FontWeight.SemiBold
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+
                     if (thread.isPinned) {
                         Icon(
-                            imageVector = Icons.Default.PushPin,
+                            Icons.Default.PushPin,
                             contentDescription = "Pinned",
                             tint = Color(0xFFC084FC),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
 
                 if (thread.timeLabel.isNotBlank()) {
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = thread.timeLabel,
-                        color = if (isHighlighted) Color(0xFFFF7EB6) else TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal
+                        thread.timeLabel,
+                        color = if (isHighlighted) {
+                            Color(0xFFFF7EB6)
+                        } else {
+                            TextSecondary
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
 
             val msgType = thread.lastMessageType.lowercase(Locale.ROOT)
-            val isPhotoMsg = msgType == "image" ||
+
+            val isPhoto = msgType == "image" ||
                 msgType == "photo" ||
                 thread.lastMessage.contains("📷") ||
                 thread.lastMessage.contains("photo", ignoreCase = true)
-            val isVoiceMsg = msgType == "voice" ||
+
+            val isVoice = msgType == "voice" ||
                 msgType == "audio" ||
                 thread.lastMessage.contains("🎤") ||
                 thread.lastMessage.contains("voice", ignoreCase = true)
 
-            val photoEmojiList = remember { listOf("📸", "🖼️", "✨", "🌅", "🔥") }
-            val photoEmoji = photoEmojiList[((thread.sortTimestamp / 1000L).toInt()).mod(photoEmojiList.size)]
+            val photoEmojis = remember {
+                listOf("📸", "🖼️", "✨", "🌅", "🔥")
+            }
 
-            val statusLabel = when {
-                thread.isPeerTyping -> "typing..... ${cuteAndCrazyEmojis[emojiIndex]}"
-                unread > 0 && isPhotoMsg -> "$unread photo $photoEmoji"
-                unread > 0 && isVoiceMsg -> "$unread voice message 🎤"
-                unread > 0 -> "$unread new message"
-                else -> "Tap to chat"
+            val photoEmoji = photoEmojis[
+                (thread.sortTimestamp / 1000L)
+                    .toInt()
+                    .mod(photoEmojis.size)
+            ]
+
+            val status = when {
+                thread.isPeerTyping ->
+                    "typing..... ${emojis[emojiIndex]}"
+
+                unread > 0 && isPhoto ->
+                    "$unread photo $photoEmoji"
+
+                unread > 0 && isVoice ->
+                    "$unread voice message 🎤"
+
+                unread > 0 ->
+                    "$unread new message"
+
+                thread.lastMessage.isNotBlank() ->
+                    thread.lastMessage
+
+                else ->
+                    "Tap to chat"
             }
 
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
+
                 if (thread.isPeerTyping) {
+
                     Text(
-                        text = statusLabel,
+                        status,
                         color = Color(0xFF7DD3FC),
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+
                 } else if (unread > 0) {
+
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(badgeStartColor, badgeEndColor)
+                                    listOf(badgeStart, badgeEnd)
                                 )
                             )
                             .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(10.dp)
+                                1.dp,
+                                Color.White.copy(alpha = 0.30f),
+                                RoundedCornerShape(9.dp)
                             )
-                            .padding(horizontal = 9.dp, vertical = 2.5.dp)
+                            .padding(
+                                horizontal = 9.dp,
+                                vertical = 4.dp
+                            )
                     ) {
                         Text(
-                            text = statusLabel,
+                            status,
                             color = Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.weight(1f))
+
                 } else {
+
                     Text(
-                        text = statusLabel,
+                        status,
                         color = TextSecondary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -902,6 +1192,7 @@ private fun ChatThreadCard(
 
 private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
     if (dataUriOrBase64.isBlank()) return null
+
     return try {
         val pureBase64 = if (dataUriOrBase64.contains("base64,")) {
             dataUriOrBase64.substringAfter("base64,")
@@ -910,8 +1201,14 @@ private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
         } else {
             return null
         }
+
         val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+
+        BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size
+        )
     } catch (_: Exception) {
         null
     }
@@ -919,11 +1216,19 @@ private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
 
 private fun formatThreadTime(timestamp: Long): String {
     if (timestamp <= 0L) return ""
+
     val now = System.currentTimeMillis()
     val diffHours = (now - timestamp) / (1000L * 60L * 60L)
+
     return if (diffHours < 24L) {
-        SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(timestamp))
+        SimpleDateFormat(
+            "h:mm a",
+            Locale.ENGLISH
+        ).format(Date(timestamp))
     } else {
-        SimpleDateFormat("dd MMM", Locale.ENGLISH).format(Date(timestamp))
+        SimpleDateFormat(
+            "dd MMM",
+            Locale.ENGLISH
+        ).format(Date(timestamp))
     }
 }
