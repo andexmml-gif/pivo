@@ -1,3 +1,4 @@
+
 package com.pivo.app
 
 import android.content.Context
@@ -91,19 +92,15 @@ private fun PivoRootApp(repository: PivoRepository) {
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
 
-    // Other creator's profile opened from Explore or Reels
     var visitedUserProfile by remember { mutableStateOf<PivoUser?>(null) }
     var visitedUserReels by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
 
-    // Track tab stack so back returns where user came from and settles on HOME
     val tabHistory = remember { mutableStateListOf<MainTab>() }
 
-    // Post & Reel Studio Editor State ("post" or "reel")
     var showStudioEditor by remember { mutableStateOf(false) }
     var studioInitialMode by remember { mutableStateOf("post") }
     var studioOriginTab by remember { mutableStateOf(MainTab.HOME) }
 
-    // Dedicated Customizable Story Page State
     var showStoryStudio by remember { mutableStateOf(false) }
     var storyOriginTab by remember { mutableStateOf(MainTab.HOME) }
 
@@ -176,7 +173,6 @@ private fun PivoRootApp(repository: PivoRepository) {
         }
     }
 
-    // System Back Handling for overlays & nested screens (never closes app unintentionally)
     BackHandler(enabled = !showAuth && visitedUserProfile != null) {
         visitedUserProfile = null
     }
@@ -413,12 +409,11 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.CHATS -> ChatListScreen(
                     repository = repository,
-                    onBack = { stepBackInTabs() },
-                    onOpenChatThread = { chatId: String, _: String, peerName: String ->
+                    onBackClick = { stepBackInTabs() },
+                    onOpenChat = { chatId: String, peerUsername: String ->
                         activeChatId = chatId
-                        activeChatPeer = peerName
-                    },
-                    onOpenCoins = { showSpinAndSettings = true }
+                        activeChatPeer = peerUsername
+                    }
                 )
 
                 MainTab.PROFILE -> ProfileScreen(
