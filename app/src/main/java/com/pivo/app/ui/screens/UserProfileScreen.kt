@@ -10,18 +10,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.SetOptions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -66,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +71,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -93,11 +92,13 @@ import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.PivoViolet
@@ -107,6 +108,8 @@ import com.pivo.app.ui.theme.VoidBlack
 import java.util.Locale
 import kotlin.random.Random
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private val ProfileLilac = Color(0xFFB57BFF)
 private val ProfileHashtag = Color(0xFFA66BFF)
@@ -274,6 +277,51 @@ private fun resolveAvatar(
     return cleanAvatarValue(postAvatar)
 }
 
+private suspend fun resolveDirectChatId(
+    firestore: FirebaseFirestore,
+    myUid: String,
+    peerUid: String
+): String {
+    val cleanMy = myUid.trim()
+    val cleanPeer = peerUid.trim()
+    val sorted = listOf(cleanMy, cleanPeer).sorted().joinToString("_")
+    val candidates = listOf(sorted, "${cleanMy}_$cleanPeer", "${cleanPeer}_$cleanMy").distinct()
+
+    for (id in candidates) {
+        if (id.isBlank()) continue
+        val snap = runCatching {
+            firestore.collection("pivo_chats").document(id).get().await()
+        }.getOrNull()
+        if (snap != null && snap.exists()) return id
+    }
+
+    val byParticipants = runCatching {
+        firestore.collection("pivo_chats")
+            .whereArrayContains("participants", cleanMy)
+            .get()
+            .await()
+    }.getOrNull()
+
+    val match = byParticipants?.documents?.firstOrNull { doc ->
+        val participants = doc.get("participants") as? List<*>
+        participants?.any { it?.toString()?.trim() == cleanPeer } == true
+    }
+    if (match != null) return match.id
+
+    // Agar chat document abhi exist nahi karta, toh deterministic ID par create/merge karke return karo
+    runCatching {
+        firestore.collection("pivo_chats").document(sorted).set(
+            mapOf(
+                "participants" to listOf(cleanMy, cleanPeer),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    return sorted
+}
+
 private fun parseStoryFromDoc(doc: DocumentSnapshot, now: Long): ProfileStoryItem? {
     val data = doc.data ?: return null
     val media = (data["mediaUrl"]?.toString()
@@ -323,9 +371,7 @@ private fun parseReelFromDoc(doc: DocumentSnapshot): ProfileReelItem? {
     val thumbUrl = explicitThumb.ifBlank { profileThumbFromVideo(videoUrl) }
     if (!isProfileMediaSupported(videoUrl) && !isProfileMediaSupported(thumbUrl)) return null
 
-    val createdAt = (data["createdAt"] as? Number)?.toLong()
-        ?: (data["timestamp"] as? Number)?.toLong()
-        ?: 0L
+    val createdAt = anyToMillis(data["createdAt"]).takeIf { it > 0L } ?: anyToMillis(data["timestamp"])
 
     val views = ((data["views"] as? Number)
         ?: (data["viewCount"] as? Number)
@@ -357,9 +403,11 @@ fun UserProfileScreen(
     initialUser: PivoUser? = null,
     preloadedReels: List<ProfileReelItem> = emptyList()
 ) {
+    val cleanTargetUserId = remember(targetUserId) { targetUserId.trim() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
-    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid?.trim().orEmpty() }
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
@@ -367,48 +415,56 @@ fun UserProfileScreen(
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
 
-    var pivoDocSnap by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
-    var usersDocSnap by remember(targetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
-    var postAvatar by remember(targetUserId) { mutableStateOf("") }
+    var pivoDocSnap by remember(cleanTargetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
+    var usersDocSnap by remember(cleanTargetUserId) { mutableStateOf<DocumentSnapshot?>(null) }
+    var postAvatar by remember(cleanTargetUserId) { mutableStateOf("") }
     val targetDocSnapshot: DocumentSnapshot? = pivoDocSnap ?: usersDocSnap
-    var isLoadingUser by remember(targetUserId) { mutableStateOf(initialUser == null) }
-    var userReels by remember(targetUserId, preloadedReels) {
+    var isLoadingUser by remember(cleanTargetUserId) { mutableStateOf(initialUser == null && cleanTargetUserId.isNotBlank()) }
+    var userReels by remember(cleanTargetUserId, preloadedReels) {
         mutableStateOf<List<ProfileReelItem>>(preloadedReels)
     }
-    var likedReels by remember(targetUserId) { mutableStateOf<List<ProfileReelItem>>(emptyList()) }
-    var selectedTab by remember(targetUserId) { mutableIntStateOf(0) }
+    var likedReels by remember(cleanTargetUserId) { mutableStateOf<List<ProfileReelItem>>(emptyList()) }
+    var selectedTab by remember(cleanTargetUserId) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var userStories by remember(targetUserId) { mutableStateOf<List<ProfileStoryItem>>(emptyList()) }
-    var showStory by remember(targetUserId) { mutableStateOf(false) }
-    var showDp by remember(targetUserId) { mutableStateOf(false) }
+    var userStories by remember(cleanTargetUserId) { mutableStateOf<List<ProfileStoryItem>>(emptyList()) }
+    var showStory by remember(cleanTargetUserId) { mutableStateOf(false) }
+    var showDp by remember(cleanTargetUserId) { mutableStateOf(false) }
+    var openChatId by remember(cleanTargetUserId) { mutableStateOf<String?>(null) }
+    var resolvingChat by remember(cleanTargetUserId) { mutableStateOf(false) }
 
-    val fallbackUser = remember(allUsers, targetUserId, initialUser) {
-        allUsers.find { it.uid == targetUserId } ?: initialUser
+    val fallbackUser = remember(allUsers, cleanTargetUserId, initialUser) {
+        allUsers.find { it.uid.trim() == cleanTargetUserId } ?: initialUser
     }
 
-    DisposableEffect(targetUserId) {
+    DisposableEffect(cleanTargetUserId) {
         val regs = mutableListOf<ListenerRegistration>()
-        val collected = mutableListOf<ProfileReelItem>()
-        collected.addAll(preloadedReels)
+        val reelBuckets = HashMap<String, List<ProfileReelItem>>()
+        reelBuckets["preloaded"] = preloadedReels
 
         fun syncReels() {
             val unique = LinkedHashMap<String, ProfileReelItem>()
-            collected.sortedByDescending { item -> item.createdAt }.forEach { item ->
-                val key = "${item.videoUrl.take(60)}_${item.createdAt}"
-                if (!unique.containsKey(key)) {
-                    unique[key] = item
+            reelBuckets.values.flatten()
+                .sortedByDescending { item -> item.createdAt }
+                .forEach { item ->
+                    val key = if (item.videoUrl.isNotBlank()) {
+                        "${item.id}_${item.videoUrl}"
+                    } else {
+                        item.id
+                    }
+                    if (!unique.containsKey(key)) {
+                        unique[key] = item
+                    }
                 }
-            }
             userReels = unique.values.toList()
         }
 
-        if (targetUserId.isNotBlank()) {
-            regs += firestore.collection("pivo_users").document(targetUserId)
+        if (cleanTargetUserId.isNotBlank()) {
+            regs += firestore.collection("pivo_users").document(cleanTargetUserId)
                 .addSnapshotListener { snap, _ ->
                     pivoDocSnap = if (snap != null && snap.exists()) snap else null
                     isLoadingUser = false
                 }
-            regs += firestore.collection("users").document(targetUserId)
+            regs += firestore.collection("users").document(cleanTargetUserId)
                 .addSnapshotListener { snap, _ ->
                     usersDocSnap = if (snap != null && snap.exists()) snap else null
                     isLoadingUser = false
@@ -418,25 +474,23 @@ fun UserProfileScreen(
             val ownerFields = listOf("userId", "authorUid", "uid", "ownerId", "authorId", "creatorId")
             for (col in reelCollections) {
                 for (field in ownerFields) {
+                    val bucketKey = "${col}_$field"
                     regs += firestore.collection(col)
-                        .whereEqualTo(field, targetUserId)
+                        .whereEqualTo(field, cleanTargetUserId)
                         .limit(40)
                         .addSnapshotListener { snap, _ ->
                             val foundAvatar = snap?.documents
                                 ?.firstNotNullOfOrNull { d -> scanAvatar(d.data, strict = true).ifBlank { null } }
                             if (!foundAvatar.isNullOrBlank() && postAvatar.isBlank()) postAvatar = foundAvatar
                             val parsed = snap?.documents?.mapNotNull { doc -> parseReelFromDoc(doc) }.orEmpty()
-                            collected.removeAll { existing ->
-                                parsed.any { p -> p.id == existing.id && p.videoUrl == existing.videoUrl }
-                            }
-                            collected.addAll(parsed)
+                            reelBuckets[bucketKey] = parsed
                             syncReels()
                         }
                 }
             }
 
             regs += firestore.collection("pivo_posts")
-                .whereArrayContains("likedBy", targetUserId)
+                .whereArrayContains("likedBy", cleanTargetUserId)
                 .limit(40)
                 .addSnapshotListener { snap, _ ->
                     likedReels = snap?.documents
@@ -451,7 +505,7 @@ fun UserProfileScreen(
             for (col in storyCollections) {
                 for (field in storyOwnerFields) {
                     regs += firestore.collection(col)
-                        .whereEqualTo(field, targetUserId)
+                        .whereEqualTo(field, cleanTargetUserId)
                         .limit(30)
                         .addSnapshotListener { snap, _ ->
                             val storyAvatar = snap?.documents
@@ -521,17 +575,18 @@ fun UserProfileScreen(
     }
 
     val myFollowingSet = remember(currentUser) {
-        currentUser?.followingList?.toSet() ?: emptySet()
+        currentUser?.followingList?.map { it.trim() }?.toSet() ?: emptySet()
     }
 
-    val isFollowing = currentUid.isNotBlank() && myFollowingSet.contains(targetUserId)
-    val isSelf = currentUid.isNotBlank() && currentUid == targetUserId
-    val targetFollowsMe = currentUid.isNotBlank() && followingList.contains(currentUid)
+    val isFollowing = currentUid.isNotBlank() && myFollowingSet.contains(cleanTargetUserId)
+    val isSelf = currentUid.isNotBlank() && currentUid == cleanTargetUserId
+    val targetFollowsMe = currentUid.isNotBlank() && followingList.any { it.trim() == currentUid }
     val hasStory = userStories.isNotEmpty()
     val hasAvatar = avatarUrl.isNotBlank()
 
     BackHandler {
         when {
+            openChatId != null -> openChatId = null
             showStory -> showStory = false
             showDp -> showDp = false
             else -> onBack()
@@ -656,14 +711,14 @@ fun UserProfileScreen(
                                     onOpenReels(userReels.firstOrNull()?.id)
                                 }
                             )
-                            if (!isSelf && targetUserId.isNotBlank()) {
+                            if (!isSelf && cleanTargetUserId.isNotBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Report Account", color = Color(0xFFF87171)) },
                                     onClick = {
                                         menuExpanded = false
                                         firestore.collection("pivo_reports").add(
                                             hashMapOf(
-                                                "reportedUserId" to targetUserId,
+                                                "reportedUserId" to cleanTargetUserId,
                                                 "reportedBy" to currentUid,
                                                 "createdAt" to System.currentTimeMillis()
                                             )
@@ -822,7 +877,7 @@ fun UserProfileScreen(
                 }
             }
 
-            if (!isSelf && targetUserId.isNotBlank()) {
+            if (!isSelf && cleanTargetUserId.isNotBlank()) {
                 item(key = "profile_action_buttons") {
                     Row(
                         modifier = Modifier
@@ -849,12 +904,12 @@ fun UserProfileScreen(
                                     if (currentUid.isBlank()) return@clickable
                                     for (colName in listOf("pivo_users", "users")) {
                                         val myRef = firestore.collection(colName).document(currentUid)
-                                        val theirRef = firestore.collection(colName).document(targetUserId)
+                                        val theirRef = firestore.collection(colName).document(cleanTargetUserId)
                                         if (isFollowing) {
-                                            myRef.set(mapOf("followingList" to FieldValue.arrayRemove(targetUserId)), SetOptions.merge())
+                                            myRef.set(mapOf("followingList" to FieldValue.arrayRemove(cleanTargetUserId)), SetOptions.merge())
                                             theirRef.set(mapOf("followersList" to FieldValue.arrayRemove(currentUid)), SetOptions.merge())
                                         } else {
-                                            myRef.set(mapOf("followingList" to FieldValue.arrayUnion(targetUserId)), SetOptions.merge())
+                                            myRef.set(mapOf("followingList" to FieldValue.arrayUnion(cleanTargetUserId)), SetOptions.merge())
                                             theirRef.set(mapOf("followersList" to FieldValue.arrayUnion(currentUid)), SetOptions.merge())
                                         }
                                     }
@@ -881,7 +936,24 @@ fun UserProfileScreen(
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(Color.White.copy(alpha = 0.07f))
                                 .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(15.dp))
-                                .clickable { onOpenChatWithUser(targetUserId) },
+                                .clickable {
+                                    if (currentUid.isBlank() || cleanTargetUserId.isBlank()) {
+                                        Toast.makeText(context, "Chat unavailable", Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
+                                    if (currentUid == cleanTargetUserId) {
+                                        Toast.makeText(context, "Khud ko message nahi bhej sakte", Toast.LENGTH_SHORT).show()
+                                        return@clickable
+                                    }
+                                    if (resolvingChat) return@clickable
+                                    resolvingChat = true
+                                    onOpenChatWithUser(cleanTargetUserId)
+                                    scope.launch {
+                                        val resolvedId = resolveDirectChatId(firestore, currentUid, cleanTargetUserId)
+                                        resolvingChat = false
+                                        openChatId = resolvedId
+                                    }
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -1022,6 +1094,23 @@ fun UserProfileScreen(
                 username = username,
                 onClose = { showDp = false }
             )
+        }
+
+        val activeChatId = openChatId
+        if (activeChatId != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(VoidBlack)
+            ) {
+                ChatScreen(
+                    repository = repository,
+                    chatId = activeChatId,
+                    peerUsername = username,
+                    onBackClick = { openChatId = null },
+                    onOpenPeerProfile = { openChatId = null }
+                )
+            }
         }
     }
 }
