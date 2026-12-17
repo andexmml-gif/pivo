@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,9 +59,12 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +73,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -101,7 +107,6 @@ import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
@@ -123,7 +128,6 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private val NeonPurpleAccent = Color(0xFFB026FF)
-private val NeonPurpleBright = Color(0xFFD580FF)
 
 @Immutable
 data class ChatBackgroundConfig(
@@ -136,7 +140,7 @@ data class ChatBackgroundConfig(
     val peerBubbleStart: Color = Color(0xFF1A1229),
     val peerBubbleEnd: Color = Color(0xFF110B1C),
     val wallpaperImageUrl: String = "",
-    val dimOverlayAlpha: Float = 0.25f
+    val dimOverlayAlpha: Float = 0.35f
 )
 
 private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = listOf(
@@ -242,19 +246,38 @@ private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = list
     )
 )
 
-private fun resolveSavedChatTheme(context: Context, chatId: String, fallback: ChatBackgroundConfig): ChatBackgroundConfig {
+private fun resolveSavedChatTheme(
+    context: Context,
+    chatId: String,
+    fallback: ChatBackgroundConfig
+): ChatBackgroundConfig {
     val prefs = context.getSharedPreferences("pivo_chat_themes", Context.MODE_PRIVATE)
     val savedId = prefs.getString("theme_$chatId", null)
         ?: prefs.getString("default_theme", null)
-        ?: return fallback
-    return KhatarnakChatThemes.firstOrNull { it.second.themeId == savedId }?.second ?: fallback
+    val base = KhatarnakChatThemes.firstOrNull { it.second.themeId == savedId }?.second ?: fallback
+    val savedWallpaper = prefs.getString("wallpaper_$chatId", null)
+        ?: prefs.getString("default_wallpaper", "")
+        ?: ""
+    val savedDim = prefs.getFloat("dim_$chatId", prefs.getFloat("default_dim", 0.35f))
+    return base.copy(
+        wallpaperImageUrl = savedWallpaper,
+        dimOverlayAlpha = savedDim.coerceIn(0.05f, 0.85f)
+    )
 }
 
-private fun persistChatTheme(context: Context, chatId: String, config: ChatBackgroundConfig) {
+private fun persistChatTheme(
+    context: Context,
+    chatId: String,
+    config: ChatBackgroundConfig
+) {
     val prefs = context.getSharedPreferences("pivo_chat_themes", Context.MODE_PRIVATE)
     prefs.edit()
         .putString("theme_$chatId", config.themeId)
         .putString("default_theme", config.themeId)
+        .putString("wallpaper_$chatId", config.wallpaperImageUrl)
+        .putString("default_wallpaper", config.wallpaperImageUrl)
+        .putFloat("dim_$chatId", config.dimOverlayAlpha)
+        .putFloat("default_dim", config.dimOverlayAlpha)
         .apply()
 }
 
@@ -315,6 +338,29 @@ fun ChatScreen(
     var actionMenuMessageId by remember { mutableStateOf<String?>(null) }
     var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
     var isUploadingMedia by remember { mutableStateOf(false) }
+
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isUploadingMedia = true
+            scope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    compressImageToJpegBytes(context, uri, null, maxDim = 960, quality = 78)
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val updated = activeBgConfig.copy(wallpaperImageUrl = dataUri)
+                    activeBgConfig = updated
+                    persistChatTheme(context, chatId, updated)
+                    Toast.makeText(context, "Custom background applied!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Could not load photo", Toast.LENGTH_SHORT).show()
+                }
+                isUploadingMedia = false
+            }
+        }
+    }
 
     LaunchedEffect(chatId, currentUid, visibleMessages.size) {
         if (chatId.isNotBlank() && currentUid.isNotBlank()) {
@@ -381,42 +427,44 @@ fun ChatScreen(
     var isSending by remember { mutableStateOf(false) }
 
     LaunchedEffect(messageInput, chatId, currentUid) {
-        if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
-        val chatRef = firestore.collection("pivo_chats").document(chatId)
-        val hasText = messageInput.isNotBlank()
-        if (hasText) {
-            val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
-            runCatching {
-                chatRef.set(
-                    mapOf(
-                        "chatId" to chatId,
-                        "participants" to participants,
-                        "typingBy" to mapOf(currentUid to true),
-                        "typingUserId" to currentUid,
-                        "isTyping" to true
-                    ),
-                    SetOptions.merge()
-                )
-            }
-            delay(2500L)
-            runCatching {
-                chatRef.set(
-                    mapOf(
-                        "typingBy" to mapOf(currentUid to false),
-                        "isTyping" to false
-                    ),
-                    SetOptions.merge()
-                )
-            }
-        } else {
-            runCatching {
-                chatRef.set(
-                    mapOf(
-                        "typingBy" to mapOf(currentUid to false),
-                        "isTyping" to false
-                    ),
-                    SetOptions.merge()
-                )
+        if (chatId.isNotBlank() || currentUid.isNotBlank()) {
+            if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
+            val chatRef = firestore.collection("pivo_chats").document(chatId)
+            val hasText = messageInput.isNotBlank()
+            if (hasText) {
+                val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
+                runCatching {
+                    chatRef.set(
+                        mapOf(
+                            "chatId" to chatId,
+                            "participants" to participants,
+                            "typingBy" to mapOf(currentUid to true),
+                            "typingUserId" to currentUid,
+                            "isTyping" to true
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+                delay(2500L)
+                runCatching {
+                    chatRef.set(
+                        mapOf(
+                            "typingBy" to mapOf(currentUid to false),
+                            "isTyping" to false
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+            } else {
+                runCatching {
+                    chatRef.set(
+                        mapOf(
+                            "typingBy" to mapOf(currentUid to false),
+                            "isTyping" to false
+                        ),
+                        SetOptions.merge()
+                    )
+                }
             }
         }
     }
@@ -812,7 +860,7 @@ fun ChatScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Sending media...",
+                        text = "Updating chat canvas...",
                         color = TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -1315,78 +1363,169 @@ fun ChatScreen(
         }
 
         if (showBgCustomizerDialog) {
+            var tempDim by remember(activeBgConfig.dimOverlayAlpha) {
+                mutableFloatStateOf(activeBgConfig.dimOverlayAlpha)
+            }
+
             AlertDialog(
                 onDismissRequest = { showBgCustomizerDialog = false },
                 containerColor = CosmicSurface,
                 title = {
                     Text(
-                        text = "Khatarnaak Chat Themes",
+                        text = "Khatarnak Studio & Themes",
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 17.sp
                     )
                 },
                 text = {
-                    LazyColumn(
-                        modifier = Modifier.height(360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(KhatarnakChatThemes) { _, (label, preset) ->
-                            val isSelected = activeBgConfig.themeId == preset.themeId
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            preset.accentColor.copy(alpha = 0.18f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.05f)
-                                        }
-                                    )
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) {
-                                            preset.accentColor
-                                        } else {
-                                            Color.White.copy(alpha = 0.12f)
-                                        },
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
+                                    .background(activeBgConfig.accentColor.copy(alpha = 0.20f))
+                                    .border(1.dp, activeBgConfig.accentColor, RoundedCornerShape(14.dp))
                                     .clickable {
-                                        activeBgConfig = preset
-                                        persistChatTheme(context, chatId, preset)
                                         showBgCustomizerDialog = false
+                                        wallpaperPickerLauncher.launch("image/*")
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(preset.mineBubbleStart, preset.accentColor)
-                                            )
-                                        )
-                                        .border(1.dp, Color.White.copy(alpha = 0.40f), CircleShape)
+                                Icon(
+                                    imageVector = Icons.Default.Wallpaper,
+                                    contentDescription = "Pick Photo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = label,
-                                    color = TextPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.weight(1f)
+                                    text = "Custom Photo",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Active",
-                                        tint = preset.accentColor,
-                                        modifier = Modifier.size(18.dp)
+                            }
+
+                            if (activeBgConfig.wallpaperImageUrl.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            val cleared = activeBgConfig.copy(wallpaperImageUrl = "")
+                                            activeBgConfig = cleared
+                                            persistChatTheme(context, chatId, cleared)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Remove Photo",
+                                        color = TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                            }
+                        }
+
+                        if (activeBgConfig.wallpaperImageUrl.isNotBlank()) {
+                            Column {
+                                Text(
+                                    text = "Overlay Darkness: ${(tempDim * 100).toInt()}%",
+                                    color = TextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                                Slider(
+                                    value = tempDim,
+                                    onValueChange = { tempDim = it },
+                                    onValueChangeFinished = {
+                                        val updated = activeBgConfig.copy(dimOverlayAlpha = tempDim)
+                                        activeBgConfig = updated
+                                        persistChatTheme(context, chatId, updated)
+                                    },
+                                    valueRange = 0.05f..0.85f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = activeBgConfig.accentColor,
+                                        activeTrackColor = activeBgConfig.accentColor
+                                    )
+                                )
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.height(260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(KhatarnakChatThemes) { _, (label, preset) ->
+                                val isSelected = activeBgConfig.themeId == preset.themeId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (isSelected) {
+                                                preset.accentColor.copy(alpha = 0.18f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.05f)
+                                            }
+                                        )
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) {
+                                                preset.accentColor
+                                            } else {
+                                                Color.White.copy(alpha = 0.12f)
+                                            },
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            val merged = preset.copy(
+                                                wallpaperImageUrl = activeBgConfig.wallpaperImageUrl,
+                                                dimOverlayAlpha = activeBgConfig.dimOverlayAlpha
+                                            )
+                                            activeBgConfig = merged
+                                            persistChatTheme(context, chatId, merged)
+                                            showBgCustomizerDialog = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(preset.mineBubbleStart, preset.accentColor)
+                                                )
+                                            )
+                                            .border(1.dp, Color.White.copy(alpha = 0.40f), CircleShape)
+                                    )
+                                    Text(
+                                        text = label,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Active",
+                                            tint = preset.accentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1405,8 +1544,24 @@ fun ChatScreen(
 @Composable
 private fun CustomizableChatBackgroundLayer(config: ChatBackgroundConfig) {
     val context = LocalContext.current
+    val customBitmap = remember(config.wallpaperImageUrl) {
+        if (config.wallpaperImageUrl.isNotBlank()) decodeBase64ToBitmap(config.wallpaperImageUrl) else null
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        if (config.wallpaperImageUrl.isNotBlank()) {
+        if (customBitmap != null) {
+            Image(
+                bitmap = customBitmap.asImageBitmap(),
+                contentDescription = "Custom chat wallpaper",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = config.dimOverlayAlpha))
+            )
+        } else if (config.wallpaperImageUrl.startsWith("http")) {
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(config.wallpaperImageUrl)
@@ -1421,18 +1576,60 @@ private fun CustomizableChatBackgroundLayer(config: ChatBackgroundConfig) {
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = config.dimOverlayAlpha))
             )
-        } else if (config.gradientColors.size >= 2) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(colors = config.gradientColors))
-            )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(config.solidColor)
-            )
+            if (config.gradientColors.size >= 2) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(colors = config.gradientColors))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(config.solidColor)
+                )
+            }
+
+            // Creative ambient glow orbs & diagonal cyber sweep so themes have depth
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            config.accentColor.copy(alpha = 0.24f),
+                            config.mineBubbleStart.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.85f, h * 0.16f),
+                        radius = w * 0.72f
+                    ),
+                    radius = w * 0.72f,
+                    center = Offset(w * 0.85f, h * 0.16f)
+                )
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            config.mineBubbleEnd.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.15f, h * 0.72f),
+                        radius = w * 0.65f
+                    ),
+                    radius = w * 0.65f,
+                    center = Offset(w * 0.15f, h * 0.72f)
+                )
+
+                drawLine(
+                    color = config.accentColor.copy(alpha = 0.09f),
+                    start = Offset(0f, h * 0.28f),
+                    end = Offset(w, h * 0.56f),
+                    strokeWidth = 2f
+                )
+            }
         }
     }
 }
@@ -2205,7 +2402,9 @@ private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
 private fun compressImageToJpegBytes(
     context: Context,
     uri: Uri?,
-    bitmap: Bitmap?
+    bitmap: Bitmap?,
+    maxDim: Int = 820,
+    quality: Int = 70
 ): ByteArray? {
     return try {
         val rawBmp: Bitmap? = when {
@@ -2217,7 +2416,6 @@ private fun compressImageToJpegBytes(
         }
         if (rawBmp == null) return null
 
-        val maxDim = 820
         val ratio = minOf(
             maxDim.toFloat() / rawBmp.width.coerceAtLeast(1),
             maxDim.toFloat() / rawBmp.height.coerceAtLeast(1),
@@ -2235,7 +2433,7 @@ private fun compressImageToJpegBytes(
         }
 
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(25, 95), out)
         out.toByteArray()
     } catch (_: Exception) {
         null
