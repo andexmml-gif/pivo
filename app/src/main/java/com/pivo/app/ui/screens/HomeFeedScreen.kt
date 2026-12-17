@@ -392,7 +392,8 @@ fun HomeFeedScreen(
     onOpenReels: (String?) -> Unit = {},
     onOpenMessages: () -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
-    onOpenUserProfile: (String) -> Unit = {}
+    onOpenUserProfile: (String) -> Unit = {},
+    onSelectBottomRoute: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -873,182 +874,264 @@ fun HomeFeedScreen(
                 )
             }
     ) {
-        LazyColumn(
-            state = feedListState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item(key = "top_header", contentType = "top_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = feedListState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "top_header", contentType = "top_header") {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .shadow(8.dp, RoundedCornerShape(10.dp), ambientColor = pinkMagenta)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(
-                                            Color(0xFFF472B6),
-                                            Color(0xFFA855F7),
-                                            Color(0xFF6366F1)
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .shadow(8.dp, RoundedCornerShape(10.dp), ambientColor = pinkMagenta)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xFFF472B6),
+                                                Color(0xFFA855F7),
+                                                Color(0xFF6366F1)
+                                            )
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "P",
+                                    color = Color.White,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+
                             Text(
-                                text = "P",
-                                color = Color.White,
-                                fontSize = 19.sp,
+                                text = "PIVO",
+                                color = TextPrimary,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
-                        }
 
-                        Text(
-                            text = "PIVO",
-                            color = TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF1D172B))
-                                .border(1.dp, borderSubtle, CircleShape)
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(forYouLabel, followingLabel).forEachIndexed { idx, label ->
-                                val isSelected = selectedTab == idx
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) {
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(Color(0xFFEC4899), Color(0xFF9333EA))
-                                                )
-                                            } else {
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(Color.Transparent, Color.Transparent)
-                                                )
-                                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1D172B))
+                                    .border(1.dp, borderSubtle, CircleShape)
+                                    .padding(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf(forYouLabel, followingLabel).forEachIndexed { idx, label ->
+                                    val isSelected = selectedTab == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) {
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(Color(0xFFEC4899), Color(0xFF9333EA))
+                                                    )
+                                                } else {
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(Color.Transparent, Color.Transparent)
+                                                    )
+                                                }
+                                            )
+                                            .clickable { selectedTab = idx }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (isSelected) Color.White else TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
                                         )
-                                        .clickable { selectedTab = idx }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (isSelected) Color.White else TextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                editorInitialMode = "post"
-                                showStudioEditor = true
-                            },
-                            modifier = Modifier.size(36.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Create Post or Reel",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                Toast.makeText(context, "Notifications", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Notifications",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenMessages,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MapsUgc,
-                                contentDescription = "Chats",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            IconButton(
+                                onClick = {
+                                    editorInitialMode = "post"
+                                    showStudioEditor = true
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Create Post or Reel",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    Toast.makeText(context, "Notifications", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Notifications",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenMessages,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MapsUgc,
+                                    contentDescription = "Chats",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            item(key = "stories_bar", contentType = "stories_bar") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item(key = "your_story_slot") {
-                        val hasActiveStory = myActiveStories.isNotEmpty()
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                if (hasActiveStory) {
-                                    viewerStories = myActiveStories
-                                    viewerStartIndex = 0
-                                    showStoryViewer = true
-                                } else {
-                                    onOpenCreateStory()
+                item(key = "stories_bar", contentType = "stories_bar") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "your_story_slot") {
+                            val hasActiveStory = myActiveStories.isNotEmpty()
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    if (hasActiveStory) {
+                                        viewerStories = myActiveStories
+                                        viewerStartIndex = 0
+                                        showStoryViewer = true
+                                    } else {
+                                        onOpenCreateStory()
+                                    }
                                 }
+                            ) {
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(66.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (hasActiveStory) {
+                                                    Modifier.border(
+                                                        width = 2.dp,
+                                                        brush = Brush.linearGradient(
+                                                            colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
+                                                        ),
+                                                        shape = CircleShape
+                                                    )
+                                                } else {
+                                                    Modifier.border(
+                                                        width = 1.dp,
+                                                        color = Color.White.copy(alpha = 0.16f),
+                                                        shape = CircleShape
+                                                    )
+                                                }
+                                            )
+                                            .padding(3.5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF272235)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        UniversalAvatarImage(
+                                            imageUrl = effectiveCurrentAvatar,
+                                            contentDescription = yourStoryLabel,
+                                            fallbackInitial = currentUser?.username?.take(1)?.uppercase(Locale.ROOT)
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(Color(0xFFF472B6), Color(0xFF9333EA))
+                                                )
+                                            )
+                                            .border(1.5.dp, VoidBlack, CircleShape)
+                                            .clickable { onOpenCreateStory() },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Add Story",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = yourStoryLabel,
+                                    color = TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        ) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
+                        }
+
+                        itemsIndexed(
+                            followingStoryRingItems,
+                            key = { _, story -> story.userId }
+                        ) { _, friendStory ->
+                            val uname = friendStory.username.ifBlank { "friend" }
+                            val avatar = friendStory.avatarUrl.ifBlank { friendStory.mediaUrl }
+                            val letter = uname.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .clickable {
+                                        val startIdx = allFollowingStories.indexOfFirst { it.userId == friendStory.userId }
+                                            .coerceAtLeast(0)
+                                        viewerStories = allFollowingStories
+                                        viewerStartIndex = startIdx
+                                        showStoryViewer = true
+                                    }
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(66.dp)
                                         .clip(CircleShape)
-                                        .then(
-                                            if (hasActiveStory) {
-                                                Modifier.border(
-                                                    width = 2.dp,
-                                                    brush = Brush.linearGradient(
-                                                        colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
-                                                    ),
-                                                    shape = CircleShape
+                                        .border(
+                                            width = 2.dp,
+                                            brush = Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color(0xFFF472B6),
+                                                    Color(0xFFC084FC),
+                                                    Color(0xFF8B5CF6)
                                                 )
-                                            } else {
-                                                Modifier.border(
-                                                    width = 1.dp,
-                                                    color = Color.White.copy(alpha = 0.16f),
-                                                    shape = CircleShape
-                                                )
-                                            }
+                                            ),
+                                            shape = CircleShape
                                         )
                                         .padding(3.5.dp)
                                         .clip(CircleShape)
@@ -1056,523 +1139,462 @@ fun HomeFeedScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     UniversalAvatarImage(
-                                        imageUrl = effectiveCurrentAvatar,
-                                        contentDescription = yourStoryLabel,
-                                        fallbackInitial = currentUser?.username?.take(1)?.uppercase(Locale.ROOT)
+                                        imageUrl = avatar,
+                                        contentDescription = uname,
+                                        fallbackInitial = letter
                                     )
                                 }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(Color(0xFFF472B6), Color(0xFF9333EA))
-                                            )
-                                        )
-                                        .border(1.5.dp, VoidBlack, CircleShape)
-                                        .clickable { onOpenCreateStory() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Add Story",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = uname,
+                                    color = TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = yourStoryLabel,
-                                color = TextPrimary,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
+                }
 
+                if (unifiedFeedEntries.isEmpty()) {
+                    item(key = "empty_feed_card", contentType = "empty_feed") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 20.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(cardSurface)
+                                .border(1.dp, borderSubtle, RoundedCornerShape(18.dp))
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = if (selectedTab == 1) {
+                                    "No posts or reels from people you follow yet."
+                                } else {
+                                    "Share your first moment on PIVO"
+                                },
+                                color = TextSecondary,
+                                fontSize = 13.5.sp
+                            )
+                            Button(
+                                onClick = {
+                                    editorInitialMode = "post"
+                                    showStudioEditor = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = neonPurple),
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Create Post / Reel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else {
                     itemsIndexed(
-                        followingStoryRingItems,
-                        key = { _, story -> story.userId }
-                    ) { _, friendStory ->
-                        val uname = friendStory.username.ifBlank { "friend" }
-                        val avatar = friendStory.avatarUrl.ifBlank { friendStory.mediaUrl }
-                        val letter = uname.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+                        unifiedFeedEntries,
+                        key = { _, item -> "${item.collectionName}_${item.docId}" },
+                        contentType = { _, item -> if (item.isReelVideo) "video_post" else "photo_post" }
+                    ) { index, item ->
+
+                        if (index == 1 && showSuggestedUsersCard && suggestedUsersList.isNotEmpty()) {
+                            SuggestedForYouCarousel(
+                                users = suggestedUsersList,
+                                onDismiss = { showSuggestedUsersCard = false },
+                                onOpenProfile = { targetUid -> onOpenUserProfile(targetUid) },
+                                onFollowUser = { targetUser ->
+                                    if (currentUid.isNotBlank()) {
+                                        firestore.collection("pivo_users").document(currentUid)
+                                            .update("followingList", FieldValue.arrayUnion(targetUser.uid))
+                                        firestore.collection("pivo_users").document(targetUser.uid)
+                                            .update("followersList", FieldValue.arrayUnion(currentUid))
+                                        Toast.makeText(context, "Following @${targetUser.username}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
+
+                        val isLiked = currentUid.isNotBlank() && item.likedByList.contains(currentUid)
+                        val isSaved = savedPostIds.contains(item.docId)
+                        val isMine = item.authorUid == currentUid && currentUid.isNotBlank()
+                        val isFollowingAuthor = myFollowingSet.contains(item.authorUid)
+                        val isCenteredVideo = item.isReelVideo && (activeAutoPlayIndex == index)
+                        var cardSwipeX by remember(item.docId) { mutableFloatStateOf(0f) }
 
                         Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clickable {
-                                    val startIdx = allFollowingStories.indexOfFirst { it.userId == friendStory.userId }
-                                        .coerceAtLeast(0)
-                                    viewerStories = allFollowingStories
-                                    viewerStartIndex = startIdx
-                                    showStoryViewer = true
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(66.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = 2.dp,
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0xFFF472B6),
-                                                Color(0xFFC084FC),
-                                                Color(0xFF8B5CF6)
-                                            )
-                                        ),
-                                        shape = CircleShape
-                                    )
-                                    .padding(3.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF272235)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                UniversalAvatarImage(
-                                    imageUrl = avatar,
-                                    contentDescription = uname,
-                                    fallbackInitial = letter
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = uname,
-                                color = TextPrimary,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (unifiedFeedEntries.isEmpty()) {
-                item(key = "empty_feed_card", contentType = "empty_feed") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 20.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(cardSurface)
-                            .border(1.dp, borderSubtle, RoundedCornerShape(18.dp))
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = if (selectedTab == 1) {
-                                "No posts or reels from people you follow yet."
-                            } else {
-                                "Share your first moment on PIVO"
-                            },
-                            color = TextSecondary,
-                            fontSize = 13.5.sp
-                        )
-                        Button(
-                            onClick = {
-                                editorInitialMode = "post"
-                                showStudioEditor = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = neonPurple),
-                            shape = CircleShape
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Create Post / Reel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            } else {
-                itemsIndexed(
-                    unifiedFeedEntries,
-                    key = { _, item -> "${item.collectionName}_${item.docId}" },
-                    contentType = { _, item -> if (item.isReelVideo) "video_post" else "photo_post" }
-                ) { index, item ->
-
-                    if (index == 1 && showSuggestedUsersCard && suggestedUsersList.isNotEmpty()) {
-                        SuggestedForYouCarousel(
-                            users = suggestedUsersList,
-                            onDismiss = { showSuggestedUsersCard = false },
-                            onOpenProfile = { targetUid -> onOpenUserProfile(targetUid) },
-                            onFollowUser = { targetUser ->
-                                if (currentUid.isNotBlank()) {
-                                    firestore.collection("pivo_users").document(currentUid)
-                                        .update("followingList", FieldValue.arrayUnion(targetUser.uid))
-                                    firestore.collection("pivo_users").document(targetUser.uid)
-                                        .update("followersList", FieldValue.arrayUnion(currentUid))
-                                    Toast.makeText(context, "Following @${targetUser.username}", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                    }
-
-                    val isLiked = currentUid.isNotBlank() && item.likedByList.contains(currentUid)
-                    val isSaved = savedPostIds.contains(item.docId)
-                    val isMine = item.authorUid == currentUid && currentUid.isNotBlank()
-                    val isFollowingAuthor = myFollowingSet.contains(item.authorUid)
-                    val isCenteredVideo = item.isReelVideo && (activeAutoPlayIndex == index)
-                    var cardSwipeX by remember(item.docId) { mutableFloatStateOf(0f) }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(cardSurface)
-                            .border(1.dp, borderSubtle, RoundedCornerShape(20.dp))
-                            .pointerInput(item.authorUid) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { cardSwipeX = 0f },
-                                    onHorizontalDrag = { _, dragAmount -> cardSwipeX += dragAmount },
-                                    onDragEnd = {
-                                        if (cardSwipeX < -110f && item.authorUid.isNotBlank()) {
-                                            onOpenUserProfile(item.authorUid)
-                                        }
-                                        cardSwipeX = 0f
-                                    }
-                                )
-                            }
-                            .padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 8.dp, top = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(horizontal = 12.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(cardSurface)
+                                .border(1.dp, borderSubtle, RoundedCornerShape(20.dp))
+                                .pointerInput(item.authorUid) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { cardSwipeX = 0f },
+                                        onHorizontalDrag = { _, dragAmount -> cardSwipeX += dragAmount },
+                                        onDragEnd = {
+                                            if (cardSwipeX < -110f && item.authorUid.isNotBlank()) {
+                                                onOpenUserProfile(item.authorUid)
+                                            }
+                                            cardSwipeX = 0f
+                                        }
+                                    )
+                                }
+                                .padding(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 8.dp, top = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        if (item.authorUid.isNotBlank()) onOpenUserProfile(item.authorUid)
-                                    }
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Box(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .border(1.5.dp, pinkMagenta, CircleShape)
-                                        .background(PivoViolet.copy(alpha = 0.25f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    UniversalAvatarImage(
-                                        imageUrl = item.authorAvatar,
-                                        contentDescription = item.authorUsername,
-                                        fallbackInitial = item.authorUsername.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = item.authorUsername,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (item.isVerified) {
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Icon(
-                                                imageVector = Icons.Default.CheckCircle,
-                                                contentDescription = "Verified",
-                                                tint = PivoViolet,
-                                                modifier = Modifier.size(15.dp)
-                                            )
+                                        .weight(1f)
+                                        .clickable {
+                                            if (item.authorUid.isNotBlank()) onOpenUserProfile(item.authorUid)
                                         }
-                                    }
-                                    Text(
-                                        text = item.subMetaLabel,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!isMine && !isFollowingAuthor && item.authorUid.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (currentUid.isNotBlank()) {
-                                                firestore.collection("pivo_users").document(currentUid)
-                                                    .update("followingList", FieldValue.arrayUnion(item.authorUid))
-                                                firestore.collection("pivo_users").document(item.authorUid)
-                                                    .update("followersList", FieldValue.arrayUnion(currentUid))
-                                                Toast.makeText(context, "Following @${item.authorUsername}", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(30.dp)
-                                    ) {
-                                        Text("Follow", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        activePostMenu = SelectedPostMenuData(
-                                            postId = item.docId,
-                                            collectionName = item.collectionName,
-                                            authorUid = item.authorUid,
-                                            authorUsername = item.authorUsername,
-                                            caption = item.caption,
-                                            canDeleteOrEdit = isMine,
-                                            isSaved = isSaved,
-                                            isFollowingAuthor = isFollowingAuthor
-                                        )
-                                    },
-                                    modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MoreHoriz,
-                                        contentDescription = "Post Options",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.Black)
-                                    .clickable {
-                                        onOpenReels(item.docId)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                FeedInlineVideoPlayer(
-                                    videoUrl = item.mediaUrl,
-                                    thumbnailUrl = item.thumbnailUrl,
-                                    shouldPlay = isCenteredVideo,
-                                    isMuted = isFeedMuted
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(10.dp)
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.6f))
-                                        .clickable { isFeedMuted = !isFeedMuted },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isFeedMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                                        contentDescription = "Mute toggle",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        } else if (isSupportedMediaUrl(item.mediaUrl)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 180.dp, max = 440.dp)
-                                    .background(Color.Black.copy(alpha = 0.35f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val base64Bmp = remember(item.mediaUrl) { decodeBase64BitmapSafe(item.mediaUrl) }
-                                if (base64Bmp != null) {
-                                    Image(
-                                        bitmap = base64Bmp.asImageBitmap(),
-                                        contentDescription = item.caption,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else {
-                                    SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(item.mediaUrl)
-                                            .crossfade(false)
-                                            .build(),
-                                        contentDescription = item.caption,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        success = {
-                                            SubcomposeAsyncImageContent(
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        },
-                                        error = {}
-                                    )
-                                }
-
-                                if (item.overlayText.isNotBlank()) {
                                     Box(
                                         modifier = Modifier
-                                            .offset {
-                                                IntOffset(
-                                                    (item.overlayOffsetX * 0.7f).roundToInt(),
-                                                    (item.overlayOffsetY * 0.7f).roundToInt()
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .border(1.5.dp, pinkMagenta, CircleShape)
+                                            .background(PivoViolet.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        UniversalAvatarImage(
+                                            imageUrl = item.authorAvatar,
+                                            contentDescription = item.authorUsername,
+                                            fallbackInitial = item.authorUsername.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = item.authorUsername,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (item.isVerified) {
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = "Verified",
+                                                    tint = PivoViolet,
+                                                    modifier = Modifier.size(15.dp)
                                                 )
                                             }
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.Black.copy(alpha = 0.42f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
+                                        }
                                         Text(
-                                            text = item.overlayText,
-                                            color = item.overlayColor,
-                                            fontSize = item.overlaySizeSp.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center
+                                            text = item.subMetaLabel,
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!isMine && !isFollowingAuthor && item.authorUid.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (currentUid.isNotBlank()) {
+                                                    firestore.collection("pivo_users").document(currentUid)
+                                                        .update("followingList", FieldValue.arrayUnion(item.authorUid))
+                                                    firestore.collection("pivo_users").document(item.authorUid)
+                                                        .update("followersList", FieldValue.arrayUnion(currentUid))
+                                                    Toast.makeText(context, "Following @${item.authorUsername}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Follow", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            activePostMenu = SelectedPostMenuData(
+                                                postId = item.docId,
+                                                collectionName = item.collectionName,
+                                                authorUid = item.authorUid,
+                                                authorUsername = item.authorUsername,
+                                                caption = item.caption,
+                                                canDeleteOrEdit = isMine,
+                                                isSaved = isSaved,
+                                                isFollowingAuthor = isFollowingAuthor
+                                            )
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreHoriz,
+                                            contentDescription = "Post Options",
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Like",
-                                    tint = if (isLiked) pinkMagenta else TextPrimary,
+                            if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
+                                Box(
                                     modifier = Modifier
-                                        .size(25.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black)
                                         .clickable {
-                                            if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
-                                            scope.launch {
-                                                try {
-                                                    val docRef = firestore.collection(item.collectionName).document(item.docId)
-                                                    if (isLiked) {
-                                                        docRef.update(
-                                                            "likes", FieldValue.arrayRemove(currentUid),
-                                                            "likesCount", FieldValue.increment(-1L)
-                                                        ).await()
-                                                    } else {
-                                                        docRef.update(
-                                                            "likes", FieldValue.arrayUnion(currentUid),
-                                                            "likesCount", FieldValue.increment(1L)
-                                                        ).await()
+                                            onOpenReels(item.docId)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    FeedInlineVideoPlayer(
+                                        videoUrl = item.mediaUrl,
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        shouldPlay = isCenteredVideo,
+                                        isMuted = isFeedMuted
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clickable { isFeedMuted = !isFeedMuted },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isFeedMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                            contentDescription = "Mute toggle",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            } else if (isSupportedMediaUrl(item.mediaUrl)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 180.dp, max = 440.dp)
+                                        .background(Color.Black.copy(alpha = 0.35f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val base64Bmp = remember(item.mediaUrl) { decodeBase64BitmapSafe(item.mediaUrl) }
+                                    if (base64Bmp != null) {
+                                        Image(
+                                            bitmap = base64Bmp.asImageBitmap(),
+                                            contentDescription = item.caption,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        SubcomposeAsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(item.mediaUrl)
+                                                .crossfade(false)
+                                                .build(),
+                                            contentDescription = item.caption,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            success = {
+                                                SubcomposeAsyncImageContent(
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            },
+                                            error = {}
+                                        )
+                                    }
+
+                                    if (item.overlayText.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset {
+                                                    IntOffset(
+                                                        (item.overlayOffsetX * 0.7f).roundToInt(),
+                                                        (item.overlayOffsetY * 0.7f).roundToInt()
+                                                    )
+                                                }
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.Black.copy(alpha = 0.42f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = item.overlayText,
+                                                color = item.overlayColor,
+                                                fontSize = item.overlaySizeSp.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Like",
+                                        tint = if (isLiked) pinkMagenta else TextPrimary,
+                                        modifier = Modifier
+                                            .size(25.dp)
+                                            .clickable {
+                                                if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
+                                                scope.launch {
+                                                    try {
+                                                        val docRef = firestore.collection(item.collectionName).document(item.docId)
+                                                        if (isLiked) {
+                                                            docRef.update(
+                                                                "likes", FieldValue.arrayRemove(currentUid),
+                                                                "likesCount", FieldValue.increment(-1L)
+                                                            ).await()
+                                                        } else {
+                                                            docRef.update(
+                                                                "likes", FieldValue.arrayUnion(currentUid),
+                                                                "likesCount", FieldValue.increment(1L)
+                                                            ).await()
+                                                        }
+                                                    } catch (e: Exception) {
+                                                        Toast.makeText(context, e.message ?: "Like failed", Toast.LENGTH_SHORT).show()
                                                     }
-                                                } catch (e: Exception) {
-                                                    Toast.makeText(context, e.message ?: "Like failed", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                    )
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.clickable {
+                                            activeCommentEntry = item
+                                            comments.clear()
+                                            item.rawComments.forEachIndexed { idx, cItem ->
+                                                val mapItem = cItem as? Map<*, *>
+                                                if (mapItem != null) {
+                                                    comments.add(
+                                                        FeedCommentItem(
+                                                            id = "c_$idx",
+                                                            authorUsername = mapItem["username"]?.toString() ?: "user",
+                                                            text = mapItem["text"]?.toString() ?: "",
+                                                            timestampLabel = formatPostTimeAgo(
+                                                                (mapItem["timestamp"] as? Number)?.toLong() ?: 0L
+                                                            )
+                                                        )
+                                                    )
                                                 }
                                             }
                                         }
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.clickable {
-                                        activeCommentEntry = item
-                                        comments.clear()
-                                        item.rawComments.forEachIndexed { idx, cItem ->
-                                            val mapItem = cItem as? Map<*, *>
-                                            if (mapItem != null) {
-                                                comments.add(
-                                                    FeedCommentItem(
-                                                        id = "c_$idx",
-                                                        authorUsername = mapItem["username"]?.toString() ?: "user",
-                                                        text = mapItem["text"]?.toString() ?: "",
-                                                        timestampLabel = formatPostTimeAgo(
-                                                            (mapItem["timestamp"] as? Number)?.toLong() ?: 0L
-                                                        )
-                                                    )
-                                                )
-                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                                            contentDescription = "Comments",
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        if (item.rawComments.isNotEmpty()) {
+                                            Text(
+                                                text = "${item.rawComments.size}",
+                                                color = TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
                                     }
-                                ) {
+
                                     Icon(
-                                        imageVector = Icons.Outlined.ChatBubbleOutline,
-                                        contentDescription = "Comments",
+                                        imageVector = Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = "Share to Following",
                                         tint = TextPrimary,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clickable {
+                                                sentToUids = emptySet()
+                                                activeShareEntry = item
+                                            }
                                     )
-                                    if (item.rawComments.isNotEmpty()) {
-                                        Text(
-                                            text = "${item.rawComments.size}",
-                                            color = TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
                                 }
 
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = "Share to Following",
-                                    tint = TextPrimary,
+                                    imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    contentDescription = "Save",
+                                    tint = if (isSaved) Color(0xFFD8B4FE) else TextPrimary,
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clickable {
-                                            sentToUids = emptySet()
-                                            activeShareEntry = item
+                                            if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
+                                            val userRef = firestore.collection("pivo_users").document(currentUid)
+                                            if (isSaved) {
+                                                userRef.update("savedPosts", FieldValue.arrayRemove(item.docId))
+                                                Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                userRef.update("savedPosts", FieldValue.arrayUnion(item.docId))
+                                                Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                 )
                             }
 
-                            Icon(
-                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = "Save",
-                                tint = if (isSaved) Color(0xFFD8B4FE) else TextPrimary,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clickable {
-                                        if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
-                                        val userRef = firestore.collection("pivo_users").document(currentUid)
-                                        if (isSaved) {
-                                            userRef.update("savedPosts", FieldValue.arrayRemove(item.docId))
-                                            Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            userRef.update("savedPosts", FieldValue.arrayUnion(item.docId))
-                                            Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                            )
-                        }
-
-                        Text(
-                            text = item.likesLabel,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-
-                        if (item.caption.isNotBlank()) {
                             Text(
-                                text = item.styledCaption,
-                                lineHeight = 17.sp,
+                                text = item.likesLabel,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
+
+                            if (item.caption.isNotBlank()) {
+                                Text(
+                                    text = item.styledCaption,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            ModernPivoBottomBar(
+                selectedRoute = "home",
+                accentColor = Color(0xFFB026FF),
+                onSelectRoute = { route ->
+                    when (route) {
+                        "home" -> scope.launch { feedListState.animateScrollToItem(0) }
+                        "create" -> {
+                            editorInitialMode = "post"
+                            showStudioEditor = true
+                        }
+                        "reels" -> onOpenReels(null)
+                        "chats" -> onOpenMessages()
+                        else -> onSelectBottomRoute(route)
+                    }
+                }
+            )
         }
 
         val commentTarget = activeCommentEntry
