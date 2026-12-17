@@ -434,6 +434,10 @@ fun HomeFeedScreen(
         authUid.ifBlank { currentUser?.uid.orEmpty() }
     }
 
+    var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isFeedMuted by remember { mutableStateOf(false) }
+
     fun triggerRealTimeRefresh() {
         if (isRefreshingFeed) return
         scope.launch {
@@ -557,10 +561,6 @@ fun HomeFeedScreen(
     val effectiveCurrentAvatar = remember(liveDirectAvatarUrl, currentUser) {
         liveDirectAvatarUrl.ifBlank { currentUser?.avatarUrl.orEmpty() }.trim()
     }
-
-    var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var hiddenPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isFeedMuted by remember { mutableStateOf(false) }
 
     var showSuggestedUsersCard by remember {
         mutableStateOf(SuggestionCooldownManager.shouldShowSuggestions(context))
