@@ -1,4 +1,3 @@
-
 package com.pivo.app.ui.screens
 
 import android.graphics.Bitmap
@@ -84,7 +83,8 @@ fun ChatListScreen(
     repository: PivoRepository,
     onBackClick: () -> Unit = {},
     onOpenChat: (chatId: String, peerUsername: String) -> Unit = { _, _ -> },
-    onStartNewChatClick: (() -> Unit)? = null
+    onStartNewChatClick: (() -> Unit)? = null,
+    onSelectBottomRoute: (String) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
@@ -98,9 +98,8 @@ fun ChatListScreen(
         initial = ArrayList()
     )
 
-    // Correctly typed Firestore state
     val liveChatDocsState = remember {
-        mutableStateOf<List<Map<String, Any>>>(emptyList())
+        mutableStateOf<List>>(emptyList())
     }
 
     val isLoadingChatsState = remember { mutableStateOf(true) }
@@ -108,6 +107,11 @@ fun ChatListScreen(
     val localPinnedIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
     val localDeletedIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectedThreadState = remember { mutableStateOf<ChatThreadUi?>(null) }
+    var showStudioEditor by remember { mutableStateOf(false) }
+
+    val currentUser = remember(allUsers, currentUid) {
+        allUsers.find { it.uid == currentUid }
+    }
 
     DisposableEffect(currentUid) {
         if (currentUid.isBlank()) {
@@ -127,8 +131,7 @@ fun ChatListScreen(
 
                 if (error != null || snap == null) return@addSnapshotListener
 
-                // Correct ArrayList generic type
-                val rows = ArrayList<Map<String, Any>>()
+                val rows = ArrayList>()
 
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
@@ -378,7 +381,6 @@ fun ChatListScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
 
             // PREMIUM HEADER
@@ -586,7 +588,9 @@ fun ChatListScreen(
             if (isLoadingChats && threadsList.isEmpty()) {
 
                 Box(
-                    Modifier.fillMaxSize(),
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -599,7 +603,8 @@ fun ChatListScreen(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .weight(1f)
                         .padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -687,7 +692,9 @@ fun ChatListScreen(
             } else {
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     contentPadding = PaddingValues(
                         horizontal = 15.dp,
                         vertical = 5.dp
@@ -711,6 +718,27 @@ fun ChatListScreen(
                     }
                 }
             }
+
+            ModernPivoBottomBar(
+                selectedRoute = "chats",
+                onSelectRoute = { route ->
+                    when (route) {
+                        "chats" -> Unit
+                        "create" -> showStudioEditor = true
+                        else -> onSelectBottomRoute(route)
+                    }
+                }
+            )
+        }
+
+        if (showStudioEditor) {
+            PivoStudioEditorScreen(
+                initialMode = "post",
+                username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
+                avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                onClose = { showStudioEditor = false },
+                onPublished = { showStudioEditor = false }
+            )
         }
 
         // MODERN CHAT OPTIONS
