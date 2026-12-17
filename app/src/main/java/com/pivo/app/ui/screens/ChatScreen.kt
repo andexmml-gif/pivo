@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
@@ -123,11 +124,116 @@ import kotlinx.coroutines.withContext
 
 @Immutable
 data class ChatBackgroundConfig(
+    val themeId: String = "void_cyber",
     val solidColor: Color = VoidBlack,
     val gradientColors: List<Color> = emptyList(),
+    val accentColor: Color = Color(0xFFA855F7),
+    val mineBubbleStart: Color = Color(0xFF7C4DFF),
+    val mineBubbleEnd: Color = Color(0xFFA855F7),
+    val peerBubbleStart: Color = Color(0xFF2E273D),
+    val peerBubbleEnd: Color = Color(0xFF231E2E),
     val wallpaperImageUrl: String = "",
     val dimOverlayAlpha: Float = 0.25f
 )
+
+private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = listOf(
+    "Neon Abyss" to ChatBackgroundConfig(
+        themeId = "neon_abyss",
+        solidColor = Color(0xFF070510),
+        gradientColors = listOf(Color(0xFF1A0633), Color(0xFF090514), Color(0xFF05040A)),
+        accentColor = Color(0xFFC026D3),
+        mineBubbleStart = Color(0xFF9333EA),
+        mineBubbleEnd = Color(0xFFD946EF),
+        peerBubbleStart = Color(0xFF1E1030),
+        peerBubbleEnd = Color(0xFF120A1E)
+    ),
+    "Crimson Bloodline" to ChatBackgroundConfig(
+        themeId = "crimson_bloodline",
+        solidColor = Color(0xFF0B0305),
+        gradientColors = listOf(Color(0xFF33050E), Color(0xFF120307), Color(0xFF070203)),
+        accentColor = Color(0xFFFF1E42),
+        mineBubbleStart = Color(0xFFDC2626),
+        mineBubbleEnd = Color(0xFFFF1E56),
+        peerBubbleStart = Color(0xFF2B0B12),
+        peerBubbleEnd = Color(0xFF160609)
+    ),
+    "Toxic Acid" to ChatBackgroundConfig(
+        themeId = "toxic_acid",
+        solidColor = Color(0xFF050A06),
+        gradientColors = listOf(Color(0xFF0D2812), Color(0xFF061108), Color(0xFF040705)),
+        accentColor = Color(0xFF22FF66),
+        mineBubbleStart = Color(0xFF15803D),
+        mineBubbleEnd = Color(0xFF16A34A),
+        peerBubbleStart = Color(0xFF102415),
+        peerBubbleEnd = Color(0xFF09140C)
+    ),
+    "Solar Flare" to ChatBackgroundConfig(
+        themeId = "solar_flare",
+        solidColor = Color(0xFF0C0502),
+        gradientColors = listOf(Color(0xFF3A1204), Color(0xFF180702), Color(0xFF090301)),
+        accentColor = Color(0xFFFF6A00),
+        mineBubbleStart = Color(0xFFEA580C),
+        mineBubbleEnd = Color(0xFFFF3D00),
+        peerBubbleStart = Color(0xFF2C140A),
+        peerBubbleEnd = Color(0xFF170A05)
+    ),
+    "Void Cyber" to ChatBackgroundConfig(
+        themeId = "void_cyber",
+        solidColor = VoidBlack,
+        gradientColors = listOf(Color(0xFF120D1D), VoidBlack),
+        accentColor = Color(0xFFA855F7),
+        mineBubbleStart = Color(0xFF7C4DFF),
+        mineBubbleEnd = Color(0xFFA855F7),
+        peerBubbleStart = Color(0xFF2E273D),
+        peerBubbleEnd = Color(0xFF231E2E)
+    ),
+    "Midnight Slate" to ChatBackgroundConfig(
+        themeId = "midnight_slate",
+        solidColor = Color(0xFF0F172A),
+        gradientColors = listOf(Color(0xFF0F172A), Color(0xFF1E293B)),
+        accentColor = Color(0xFF38BDF8),
+        mineBubbleStart = Color(0xFF0284C7),
+        mineBubbleEnd = Color(0xFF2563EB),
+        peerBubbleStart = Color(0xFF1E293B),
+        peerBubbleEnd = Color(0xFF131C2B)
+    ),
+    "Emerald Night" to ChatBackgroundConfig(
+        themeId = "emerald_night",
+        solidColor = Color(0xFF06201B),
+        gradientColors = listOf(Color(0xFF06201B), Color(0xFF0B2E26)),
+        accentColor = Color(0xFF10B981),
+        mineBubbleStart = Color(0xFF059669),
+        mineBubbleEnd = Color(0xFF0D9488),
+        peerBubbleStart = Color(0xFF0E2B24),
+        peerBubbleEnd = Color(0xFF081A16)
+    ),
+    "Velvet Dusk" to ChatBackgroundConfig(
+        themeId = "velvet_dusk",
+        solidColor = Color(0xFF1E132B),
+        gradientColors = listOf(Color(0xFF1E132B), Color(0xFF2D1B42)),
+        accentColor = Color(0xFFE879F9),
+        mineBubbleStart = Color(0xFFC026D3),
+        mineBubbleEnd = Color(0xFF9333EA),
+        peerBubbleStart = Color(0xFF2D1B42),
+        peerBubbleEnd = Color(0xFF1A1026)
+    )
+)
+
+private fun resolveSavedChatTheme(context: Context, chatId: String, fallback: ChatBackgroundConfig): ChatBackgroundConfig {
+    val prefs = context.getSharedPreferences("pivo_chat_themes", Context.MODE_PRIVATE)
+    val savedId = prefs.getString("theme_$chatId", null)
+        ?: prefs.getString("default_theme", null)
+        ?: return fallback
+    return KhatarnakChatThemes.firstOrNull { it.second.themeId == savedId }?.second ?: fallback
+}
+
+private fun persistChatTheme(context: Context, chatId: String, config: ChatBackgroundConfig) {
+    val prefs = context.getSharedPreferences("pivo_chat_themes", Context.MODE_PRIVATE)
+    prefs.edit()
+        .putString("theme_$chatId", config.themeId)
+        .putString("default_theme", config.themeId)
+        .apply()
+}
 
 @Composable
 fun ChatScreen(
@@ -149,7 +255,6 @@ fun ChatScreen(
     }
     val rawMessages: ArrayList<HashMap<String, Any>> by messagesFlow.collectAsState(initial = ArrayList())
 
-    // Filter out messages deleted for current user ("Delete for Me")
     val visibleMessages = remember(rawMessages, currentUid) {
         rawMessages.filter { msgMap ->
             val deletedForList = msgMap["deletedFor"] as? List<*>
@@ -178,7 +283,9 @@ fun ChatScreen(
     val peerAvatarUrl = peerUser?.avatarUrl.orEmpty()
     val peerBio = peerUser?.bio.orEmpty()
 
-    var activeBgConfig by remember(backgroundConfig) { mutableStateOf(backgroundConfig) }
+    var activeBgConfig by remember(chatId, backgroundConfig) {
+        mutableStateOf(resolveSavedChatTheme(context, chatId, backgroundConfig))
+    }
     var showBgCustomizerDialog by remember { mutableStateOf(false) }
     var showStickersDialog by remember { mutableStateOf(false) }
     var showPeerProfileCard by remember { mutableStateOf(false) }
@@ -186,7 +293,6 @@ fun ChatScreen(
     var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
     var isUploadingMedia by remember { mutableStateOf(false) }
 
-    // 1) Mark thread as SEEN whenever chat opens or new messages arrive while open
     LaunchedEffect(chatId, currentUid, visibleMessages.size) {
         if (chatId.isNotBlank() && currentUid.isNotBlank()) {
             runCatching {
@@ -196,7 +302,6 @@ fun ChatScreen(
         }
     }
 
-    // Peer's active 24h note
     var peerNoteBanner by remember { mutableStateOf("") }
     DisposableEffect(resolvedPeerUid) {
         if (resolvedPeerUid.isBlank()) return@DisposableEffect onDispose {}
@@ -219,7 +324,6 @@ fun ChatScreen(
         onDispose { sub.remove() }
     }
 
-    // Voice Playback State
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -235,7 +339,6 @@ fun ChatScreen(
         playingMsgId = null
     }
 
-    // Voice Recording State
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -254,7 +357,6 @@ fun ChatScreen(
     var messageInput by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
-    // 2) Live typing indicator sync to pivo_chats/{chatId} so ChatListScreen shows "typing..... <emoji>"
     LaunchedEffect(messageInput, chatId, currentUid) {
         if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
         val chatRef = firestore.collection("pivo_chats").document(chatId)
@@ -323,7 +425,7 @@ fun ChatScreen(
         }
     }
 
-    suspend fun syncThreadMetadataOnSend(summaryText: String, now: Long) {
+    suspend fun syncThreadMetadataOnSend(summaryText: String, msgType: String, now: Long) {
         if (currentUid.isBlank() || chatId.isBlank()) return
         val chatRef = firestore.collection("pivo_chats").document(chatId)
         val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
@@ -332,6 +434,7 @@ fun ChatScreen(
         meta["chatId"] = chatId
         meta["participants"] = participants
         meta["lastMessage"] = summaryText
+        meta["lastMessageType"] = msgType
         meta["lastSenderId"] = currentUid
         meta["updatedAt"] = now
         meta["lastMessageTime"] = now
@@ -372,10 +475,9 @@ fun ChatScreen(
             "voice" -> "🎤 Voice message (${durationSec}s)"
             else -> text
         }
-        syncThreadMetadataOnSend(summaryText = summaryText, now = now)
+        syncThreadMetadataOnSend(summaryText = summaryText, msgType = type, now = now)
     }
 
-    // 3) Text message send: update thread metadata (updatedAt + unreadCount_$peerUid) so DM jumps to top & highlights!
     fun sendTextNow(rawText: String) {
         val trimmed: String = rawText.trim()
         if (trimmed.isNotEmpty() && !isSending) {
@@ -390,10 +492,9 @@ fun ChatScreen(
                 )
                 if (res.isSuccess) {
                     runCatching {
-                        syncThreadMetadataOnSend(summaryText = trimmed, now = now)
+                        syncThreadMetadataOnSend(summaryText = trimmed, msgType = "text", now = now)
                     }
                 } else {
-                    // Fallback direct write if repository failed
                     runCatching {
                         pushStructuredMessage(
                             text = trimmed,
@@ -561,7 +662,6 @@ fun ChatScreen(
         }
     }
 
-    // Delete message: forEveryone = true (my messages) OR false (Delete for Me)
     fun deleteChatMessage(messageDocId: String, msgTimestamp: Long, forEveryone: Boolean) {
         if (currentUid.isBlank() || chatId.isBlank()) return
         actionMenuMessageId = null
@@ -661,6 +761,7 @@ fun ChatScreen(
             ChatTopCapsuleHeader(
                 peerName = displayPeerName,
                 avatarUrl = peerAvatarUrl,
+                accentColor = activeBgConfig.accentColor,
                 isActiveNow = true,
                 onBackClick = onBackClick,
                 onProfileClick = {
@@ -682,7 +783,7 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CircularProgressIndicator(
-                        color = PivoViolet,
+                        color = activeBgConfig.accentColor,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(14.dp)
                     )
@@ -718,10 +819,10 @@ fun ChatScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0xFF282136).copy(alpha = 0.85f))
+                                    .background(activeBgConfig.peerBubbleStart.copy(alpha = 0.88f))
                                     .border(
                                         width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.16f),
+                                        color = activeBgConfig.accentColor.copy(alpha = 0.35f),
                                         shape = RoundedCornerShape(18.dp)
                                     )
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -732,7 +833,7 @@ fun ChatScreen(
                                     modifier = Modifier
                                         .size(18.dp)
                                         .clip(RoundedCornerShape(5.dp))
-                                        .background(Color(0xFFA78BFA).copy(alpha = 0.30f)),
+                                        .background(activeBgConfig.accentColor.copy(alpha = 0.28f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -826,10 +927,10 @@ fun ChatScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFF282236).copy(alpha = 0.78f))
+                                                .background(activeBgConfig.peerBubbleEnd.copy(alpha = 0.85f))
                                                 .border(
                                                     width = 1.dp,
-                                                    color = Color.White.copy(alpha = 0.14f),
+                                                    color = activeBgConfig.accentColor.copy(alpha = 0.25f),
                                                     shape = RoundedCornerShape(14.dp)
                                                 )
                                                 .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -852,6 +953,7 @@ fun ChatScreen(
                                     durationSec = durationSec,
                                     timestamp = timestamp,
                                     isMine = isMine,
+                                    themeConfig = activeBgConfig,
                                     reactions = reactionsMap,
                                     showActionMenu = actionMenuMessageId == msgId,
                                     onOpenActionMenu = {
@@ -930,6 +1032,8 @@ fun ChatScreen(
             ChatBottomCapsuleInput(
                 value = messageInput,
                 onValueChange = { messageInput = it },
+                accentColor = activeBgConfig.accentColor,
+                bubbleColor = activeBgConfig.peerBubbleStart,
                 isRecordingVoice = isRecordingVoice,
                 recordingSeconds = recordingSeconds,
                 onStartRecording = {
@@ -953,7 +1057,6 @@ fun ChatScreen(
             )
         }
 
-        // Built-in Peer Profile Sheet / Dialog when tapping top header name or avatar
         if (showPeerProfileCard) {
             val profileBmp = remember(peerAvatarUrl) { decodeBase64ToBitmap(peerAvatarUrl) }
             val initial = displayPeerName.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
@@ -968,7 +1071,7 @@ fun ChatScreen(
                                 colors = listOf(Color(0xFF281F3B), Color(0xFF161122))
                             )
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+                        .border(1.dp, activeBgConfig.accentColor.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -998,7 +1101,7 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(88.dp)
                             .clip(CircleShape)
-                            .border(2.dp, Color(0xFFA855F7), CircleShape)
+                            .border(2.dp, activeBgConfig.accentColor, CircleShape)
                             .background(Color(0xFF33284A)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1039,7 +1142,7 @@ fun ChatScreen(
                     if (displayPeerHandle.isNotBlank()) {
                         Text(
                             text = "@${displayPeerHandle.removePrefix("@")}",
-                            color = Color(0xFFC084FC),
+                            color = activeBgConfig.accentColor,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -1082,7 +1185,6 @@ fun ChatScreen(
             }
         }
 
-        // Full-Screen Photo Viewer
         val previewPhoto = fullScreenPhotoUrl
         if (previewPhoto != null) {
             val decodedPreviewBmp = remember(previewPhoto) { decodeBase64ToBitmap(previewPhoto) }
@@ -1142,7 +1244,6 @@ fun ChatScreen(
             }
         }
 
-        // Stickers "Coming Soon" Dialog
         if (showStickersDialog) {
             AlertDialog(
                 onDismissRequest = { showStickersDialog = false },
@@ -1169,7 +1270,7 @@ fun ChatScreen(
                         )
                         Text(
                             text = "Coming Soon",
-                            color = Color(0xFFE879F9),
+                            color = activeBgConfig.accentColor,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
                             textAlign = TextAlign.Center
@@ -1184,83 +1285,97 @@ fun ChatScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showStickersDialog = false }) {
-                        Text("OK", color = PivoViolet, fontWeight = FontWeight.Bold)
+                        Text("OK", color = activeBgConfig.accentColor, fontWeight = FontWeight.Bold)
                     }
                 }
             )
         }
 
-        // Background Customizer Dialog
         if (showBgCustomizerDialog) {
             AlertDialog(
                 onDismissRequest = { showBgCustomizerDialog = false },
                 containerColor = CosmicSurface,
                 title = {
                     Text(
-                        text = "Customize Chat Background",
+                        text = "Khatarnaak Chat Themes",
                         color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Select background theme:",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
-                        BgPresetOptionRow("Pure Dark (Default)") {
-                            activeBgConfig = ChatBackgroundConfig(solidColor = VoidBlack)
-                            showBgCustomizerDialog = false
-                        }
-                        BgPresetOptionRow("Midnight Slate") {
-                            activeBgConfig = ChatBackgroundConfig(
-                                gradientColors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
-                            )
-                            showBgCustomizerDialog = false
-                        }
-                        BgPresetOptionRow("Emerald Night") {
-                            activeBgConfig = ChatBackgroundConfig(
-                                gradientColors = listOf(Color(0xFF06201B), Color(0xFF0B2E26))
-                            )
-                            showBgCustomizerDialog = false
-                        }
-                        BgPresetOptionRow("Velvet Dusk") {
-                            activeBgConfig = ChatBackgroundConfig(
-                                gradientColors = listOf(Color(0xFF1E132B), Color(0xFF2D1B42))
-                            )
-                            showBgCustomizerDialog = false
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(KhatarnakChatThemes) { _, (label, preset) ->
+                            val isSelected = activeBgConfig.themeId == preset.themeId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            preset.accentColor.copy(alpha = 0.18f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.05f)
+                                        }
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            preset.accentColor
+                                        } else {
+                                            Color.White.copy(alpha = 0.12f)
+                                        },
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        activeBgConfig = preset
+                                        persistChatTheme(context, chatId, preset)
+                                        showBgCustomizerDialog = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(preset.mineBubbleStart, preset.accentColor)
+                                            )
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                )
+                                Text(
+                                    text = label,
+                                    color = TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Active",
+                                        tint = preset.accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = { showBgCustomizerDialog = false }) {
-                        Text("Close", color = PivoViolet, fontWeight = FontWeight.Bold)
+                        Text("Close", color = activeBgConfig.accentColor, fontWeight = FontWeight.Bold)
                     }
                 }
             )
         }
-    }
-}
-
-@Composable
-private fun BgPresetOptionRow(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = label,
-            color = TextPrimary,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Medium
-        )
     }
 }
 
@@ -1303,6 +1418,7 @@ private fun CustomizableChatBackgroundLayer(config: ChatBackgroundConfig) {
 private fun ChatTopCapsuleHeader(
     peerName: String,
     avatarUrl: String,
+    accentColor: Color,
     isActiveNow: Boolean,
     onBackClick: () -> Unit,
     onProfileClick: () -> Unit,
@@ -1328,7 +1444,7 @@ private fun ChatTopCapsuleHeader(
             )
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = 0.22f),
+                color = accentColor.copy(alpha = 0.35f),
                 shape = RoundedCornerShape(32.dp)
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1366,7 +1482,7 @@ private fun ChatTopCapsuleHeader(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .border(1.5.dp, Color(0xFFA855F7).copy(alpha = 0.65f), CircleShape)
+                        .border(1.5.dp, accentColor.copy(alpha = 0.75f), CircleShape)
                         .background(Color(0xFF33284A)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1445,14 +1561,14 @@ private fun ChatTopCapsuleHeader(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                .background(accentColor.copy(alpha = 0.14f))
+                .border(1.dp, accentColor.copy(alpha = 0.40f), CircleShape)
                 .clickable(onClick = onInfoClick),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.Info,
-                contentDescription = "Chat background settings",
+                contentDescription = "Chat themes",
                 tint = TextPrimary,
                 modifier = Modifier.size(20.dp)
             )
@@ -1470,6 +1586,7 @@ private fun ChatBubbleRow(
     durationSec: Int,
     timestamp: Long,
     isMine: Boolean,
+    themeConfig: ChatBackgroundConfig,
     reactions: Map<String, String>,
     showActionMenu: Boolean,
     onOpenActionMenu: () -> Unit,
@@ -1496,7 +1613,7 @@ private fun ChatBubbleRow(
                     .shadow(10.dp, RoundedCornerShape(20.dp))
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xFF2A213B))
-                    .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(20.dp))
+                    .border(1.dp, themeConfig.accentColor.copy(alpha = 0.40f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 horizontalAlignment = alignment,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1598,15 +1715,15 @@ private fun ChatBubbleRow(
                             .background(
                                 if (isMine) {
                                     Brush.horizontalGradient(
-                                        colors = listOf(Color(0xFF6D4AFF), Color(0xFF9366FF))
+                                        colors = listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)
                                     )
                                 } else {
                                     Brush.horizontalGradient(
-                                        colors = listOf(Color(0xFF2D263B), Color(0xFF241E30))
+                                        colors = listOf(themeConfig.peerBubbleStart, themeConfig.peerBubbleEnd)
                                     )
                                 }
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                            .border(1.dp, themeConfig.accentColor.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
                             .combinedClickable(
                                 onClick = onToggleVoice,
                                 onLongClick = onOpenActionMenu
@@ -1676,14 +1793,14 @@ private fun ChatBubbleRow(
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (isMine) {
-                                Color(0xFF33234F).copy(alpha = 0.94f)
+                                themeConfig.mineBubbleStart.copy(alpha = 0.35f)
                             } else {
-                                Color(0xFF262033).copy(alpha = 0.94f)
+                                themeConfig.peerBubbleStart.copy(alpha = 0.94f)
                             }
                         )
                         .border(
                             width = 1.dp,
-                            color = if (isMine) Color(0xFFA855F7).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.22f),
+                            color = if (isMine) themeConfig.accentColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
                             shape = RoundedCornerShape(20.dp)
                         )
                         .combinedClickable(
@@ -1773,20 +1890,20 @@ private fun ChatBubbleRow(
                         .background(
                             if (isMine) {
                                 Brush.horizontalGradient(
-                                    colors = listOf(Color(0xFF7C4DFF), Color(0xFFA855F7))
+                                    colors = listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)
                                 )
                             } else {
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xFF2E273D).copy(alpha = 0.92f),
-                                        Color(0xFF231E2E).copy(alpha = 0.92f)
+                                        themeConfig.peerBubbleStart.copy(alpha = 0.94f),
+                                        themeConfig.peerBubbleEnd.copy(alpha = 0.94f)
                                     )
                                 )
                             }
                         )
                         .border(
                             width = 1.dp,
-                            color = Color.White.copy(alpha = if (isMine) 0.28f else 0.16f),
+                            color = if (isMine) themeConfig.accentColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f),
                             shape = bubbleShape
                         )
                         .combinedClickable(
@@ -1835,7 +1952,7 @@ private fun ChatBubbleRow(
                     .padding(top = 3.dp, start = 6.dp, end = 6.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF261E36))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                    .border(1.dp, themeConfig.accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenActionMenu)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1857,6 +1974,8 @@ private fun ChatBubbleRow(
 private fun ChatBottomCapsuleInput(
     value: String,
     onValueChange: (String) -> Unit,
+    accentColor: Color,
+    bubbleColor: Color,
     isRecordingVoice: Boolean,
     recordingSeconds: Int,
     onStartRecording: () -> Unit,
@@ -1877,7 +1996,7 @@ private fun ChatBottomCapsuleInput(
                 .shadow(10.dp, RoundedCornerShape(32.dp))
                 .clip(RoundedCornerShape(32.dp))
                 .background(Color(0xFF2E1A36).copy(alpha = 0.96f))
-                .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.55f), RoundedCornerShape(32.dp))
+                .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(32.dp))
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1919,7 +2038,7 @@ private fun ChatBottomCapsuleInput(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF9333EA), Color(0xFFEC4899))
+                            colors = listOf(accentColor, Color(0xFFEC4899))
                         )
                     )
                     .clickable(onClick = onSendRecording),
@@ -1944,8 +2063,8 @@ private fun ChatBottomCapsuleInput(
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .shadow(10.dp, RoundedCornerShape(32.dp))
             .clip(RoundedCornerShape(32.dp))
-            .background(Color(0xFF262033).copy(alpha = 0.94f))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(32.dp))
+            .background(bubbleColor.copy(alpha = 0.95f))
+            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(32.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1987,7 +2106,7 @@ private fun ChatBottomCapsuleInput(
                     color = TextPrimary,
                     fontSize = 14.5.sp
                 ),
-                cursorBrush = SolidColor(PivoViolet),
+                cursorBrush = SolidColor(accentColor),
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1996,7 +2115,7 @@ private fun ChatBottomCapsuleInput(
         Icon(
             imageVector = Icons.Default.AutoAwesome,
             contentDescription = "Stickers",
-            tint = Color(0xFFE879F9),
+            tint = accentColor,
             modifier = Modifier
                 .size(22.dp)
                 .clickable(onClick = onStickersClick)
@@ -2026,7 +2145,7 @@ private fun ChatBottomCapsuleInput(
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(Color(0xFF9333EA), Color(0xFFC084FC))
+                        colors = listOf(accentColor, Color(0xFFC084FC))
                     )
                 )
                 .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
