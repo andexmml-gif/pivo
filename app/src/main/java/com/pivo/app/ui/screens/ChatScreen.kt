@@ -122,70 +122,93 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+private val NeonPurpleAccent = Color(0xFFB026FF)
+private val NeonPurpleBright = Color(0xFFD580FF)
+
 @Immutable
 data class ChatBackgroundConfig(
-    val themeId: String = "void_cyber",
+    val themeId: String = "cyber_void",
     val solidColor: Color = VoidBlack,
     val gradientColors: List<Color> = emptyList(),
-    val accentColor: Color = Color(0xFFA855F7),
-    val mineBubbleStart: Color = Color(0xFF7C4DFF),
-    val mineBubbleEnd: Color = Color(0xFFA855F7),
-    val peerBubbleStart: Color = Color(0xFF2E273D),
-    val peerBubbleEnd: Color = Color(0xFF231E2E),
+    val accentColor: Color = NeonPurpleAccent,
+    val mineBubbleStart: Color = Color(0xFF7E1FFF),
+    val mineBubbleEnd: Color = NeonPurpleAccent,
+    val peerBubbleStart: Color = Color(0xFF1A1229),
+    val peerBubbleEnd: Color = Color(0xFF110B1C),
     val wallpaperImageUrl: String = "",
     val dimOverlayAlpha: Float = 0.25f
 )
 
 private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = listOf(
-    "Neon Abyss" to ChatBackgroundConfig(
-        themeId = "neon_abyss",
-        solidColor = Color(0xFF070510),
-        gradientColors = listOf(Color(0xFF1A0633), Color(0xFF090514), Color(0xFF05040A)),
-        accentColor = Color(0xFFC026D3),
-        mineBubbleStart = Color(0xFF9333EA),
-        mineBubbleEnd = Color(0xFFD946EF),
-        peerBubbleStart = Color(0xFF1E1030),
-        peerBubbleEnd = Color(0xFF120A1E)
-    ),
-    "Crimson Bloodline" to ChatBackgroundConfig(
-        themeId = "crimson_bloodline",
-        solidColor = Color(0xFF0B0305),
-        gradientColors = listOf(Color(0xFF33050E), Color(0xFF120307), Color(0xFF070203)),
-        accentColor = Color(0xFFFF1E42),
-        mineBubbleStart = Color(0xFFDC2626),
-        mineBubbleEnd = Color(0xFFFF1E56),
-        peerBubbleStart = Color(0xFF2B0B12),
-        peerBubbleEnd = Color(0xFF160609)
-    ),
-    "Toxic Acid" to ChatBackgroundConfig(
-        themeId = "toxic_acid",
-        solidColor = Color(0xFF050A06),
-        gradientColors = listOf(Color(0xFF0D2812), Color(0xFF061108), Color(0xFF040705)),
-        accentColor = Color(0xFF22FF66),
-        mineBubbleStart = Color(0xFF15803D),
-        mineBubbleEnd = Color(0xFF16A34A),
-        peerBubbleStart = Color(0xFF102415),
-        peerBubbleEnd = Color(0xFF09140C)
-    ),
-    "Solar Flare" to ChatBackgroundConfig(
-        themeId = "solar_flare",
-        solidColor = Color(0xFF0C0502),
-        gradientColors = listOf(Color(0xFF3A1204), Color(0xFF180702), Color(0xFF090301)),
-        accentColor = Color(0xFFFF6A00),
-        mineBubbleStart = Color(0xFFEA580C),
-        mineBubbleEnd = Color(0xFFFF3D00),
-        peerBubbleStart = Color(0xFF2C140A),
-        peerBubbleEnd = Color(0xFF170A05)
-    ),
-    "Void Cyber" to ChatBackgroundConfig(
-        themeId = "void_cyber",
+    "Cyber Void" to ChatBackgroundConfig(
+        themeId = "cyber_void",
         solidColor = VoidBlack,
-        gradientColors = listOf(Color(0xFF120D1D), VoidBlack),
-        accentColor = Color(0xFFA855F7),
-        mineBubbleStart = Color(0xFF7C4DFF),
-        mineBubbleEnd = Color(0xFFA855F7),
-        peerBubbleStart = Color(0xFF2E273D),
-        peerBubbleEnd = Color(0xFF231E2E)
+        gradientColors = listOf(Color(0xFF140724), VoidBlack, Color(0xFF040307)),
+        accentColor = NeonPurpleAccent,
+        mineBubbleStart = Color(0xFF7E1FFF),
+        mineBubbleEnd = NeonPurpleAccent,
+        peerBubbleStart = Color(0xFF1A1229),
+        peerBubbleEnd = Color(0xFF110B1C)
+    ),
+    "Hyper Plasma" to ChatBackgroundConfig(
+        themeId = "hyper_plasma",
+        solidColor = Color(0xFF05040C),
+        gradientColors = listOf(Color(0xFF240642), Color(0xFF100421), Color(0xFF05030A)),
+        accentColor = Color(0xFFE040FB),
+        mineBubbleStart = Color(0xFF9C27B0),
+        mineBubbleEnd = Color(0xFFFF2A85),
+        peerBubbleStart = Color(0xFF210B36),
+        peerBubbleEnd = Color(0xFF12051E)
+    ),
+    "Inferno Core" to ChatBackgroundConfig(
+        themeId = "inferno_core",
+        solidColor = Color(0xFF090204),
+        gradientColors = listOf(Color(0xFF3B0511), Color(0xFF160307), Color(0xFF060102)),
+        accentColor = Color(0xFFFF1744),
+        mineBubbleStart = Color(0xFFD50000),
+        mineBubbleEnd = Color(0xFFFF5252),
+        peerBubbleStart = Color(0xFF2E0911),
+        peerBubbleEnd = Color(0xFF180408)
+    ),
+    "Acid Volt" to ChatBackgroundConfig(
+        themeId = "acid_volt",
+        solidColor = Color(0xFF040A05),
+        gradientColors = listOf(Color(0xFF0D3316), Color(0xFF061509), Color(0xFF030704)),
+        accentColor = Color(0xFF00E676),
+        mineBubbleStart = Color(0xFF00A152),
+        mineBubbleEnd = Color(0xFF00E676),
+        peerBubbleStart = Color(0xFF0E2914),
+        peerBubbleEnd = Color(0xFF07160B)
+    ),
+    "Cyber Cyan" to ChatBackgroundConfig(
+        themeId = "cyber_cyan",
+        solidColor = Color(0xFF030912),
+        gradientColors = listOf(Color(0xFF062742), Color(0xFF041221), Color(0xFF02070D)),
+        accentColor = Color(0xFF00E5FF),
+        mineBubbleStart = Color(0xFF0091EA),
+        mineBubbleEnd = Color(0xFF00E5FF),
+        peerBubbleStart = Color(0xFF0A2238),
+        peerBubbleEnd = Color(0xFF05121F)
+    ),
+    "Supernova Gold" to ChatBackgroundConfig(
+        themeId = "supernova_gold",
+        solidColor = Color(0xFF0B0601),
+        gradientColors = listOf(Color(0xFF3D2103), Color(0xFF1A0D02), Color(0xFF080401)),
+        accentColor = Color(0xFFFFAB00),
+        mineBubbleStart = Color(0xFFFF6D00),
+        mineBubbleEnd = Color(0xFFFFC400),
+        peerBubbleStart = Color(0xFF2E1B07),
+        peerBubbleEnd = Color(0xFF180D03)
+    ),
+    "Phantom Rose" to ChatBackgroundConfig(
+        themeId = "phantom_rose",
+        solidColor = Color(0xFF0C030A),
+        gradientColors = listOf(Color(0xFF38072A), Color(0xFF170312), Color(0xFF080206)),
+        accentColor = Color(0xFFFF4081),
+        mineBubbleStart = Color(0xFFC51162),
+        mineBubbleEnd = Color(0xFFFF4081),
+        peerBubbleStart = Color(0xFF2B0A21),
+        peerBubbleEnd = Color(0xFF170412)
     ),
     "Midnight Slate" to ChatBackgroundConfig(
         themeId = "midnight_slate",
@@ -1305,7 +1328,7 @@ fun ChatScreen(
                 },
                 text = {
                     LazyColumn(
-                        modifier = Modifier.height(340.dp),
+                        modifier = Modifier.height(360.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         itemsIndexed(KhatarnakChatThemes) { _, (label, preset) ->
@@ -1341,14 +1364,14 @@ fun ChatScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(26.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
                                         .background(
                                             Brush.linearGradient(
                                                 colors = listOf(preset.mineBubbleStart, preset.accentColor)
                                             )
                                         )
-                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                        .border(1.dp, Color.White.copy(alpha = 0.40f), CircleShape)
                                 )
                                 Text(
                                     text = label,
