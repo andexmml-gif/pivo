@@ -369,9 +369,7 @@ fun ExploreSearchScreen(
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
-    val cachedDps = remember(context) {
-        loadCachedAccountDps(context)
-    }
+    val cachedDps = remember(context) { loadCachedAccountDps(context) }
     val initialUidDps: Map<String, String> = remember(cachedDps) { cachedDps.first }
     val initialUnameDps: Map<String, String> = remember(cachedDps) { cachedDps.second }
 
