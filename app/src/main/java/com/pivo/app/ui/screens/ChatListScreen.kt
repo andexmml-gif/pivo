@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -153,7 +152,7 @@ fun ChatListScreen(
                 isLoadingChats = false
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = ArrayList>()
+                val rows = mutableListOf>()
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
@@ -258,10 +257,13 @@ fun ChatListScreen(
             }
         }
 
-        byPeerOrChat.values.sortedWith(
-            compareByDescending<ChatThreadUi> { it.isPinned }
-                .thenByDescending { it.sortTimestamp }
-        )
+        byPeerOrChat.values.sortedWith { a, b ->
+            if (a.isPinned != b.isPinned) {
+                if (a.isPinned) -1 else 1
+            } else {
+                b.sortTimestamp.compareTo(a.sortTimestamp)
+            }
+        }
     }
 
     val filteredThreads = remember(threadsList, searchQuery) {
