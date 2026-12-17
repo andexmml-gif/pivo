@@ -221,7 +221,7 @@ private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): Stri
     return cleanImageCandidate(fallback)
 }
 
-private fun loadCachedAccountDps(context: Context): Pair<Map<String, String>, Map<String, String>> {
+private fun loadCachedAccountDps(context: Context): Pair, Map<String, String>> {
     val byUid = HashMap<String, String>()
     val byUname = HashMap<String, String>()
     try {
@@ -362,13 +362,14 @@ fun ExploreSearchScreen(
     onOpenUserProfile: (PivoUser) -> Unit = {},
     onOpenUserProfileById: (String) -> Unit = {},
     onOpenVideo: (videoId: String, mediaUrl: String, caption: String) -> Unit = { _, _, _ -> },
-    onOpenReelsFeed: (startVideoId: String) -> Unit = {}
+    onOpenReelsFeed: (startVideoId: String) -> Unit = {},
+    onSelectBottomRoute: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
-    val cachedDps: Pair<Map<String, String>, Map<String, String>> = remember(context) {
+    val cachedDps: Pair, Map<String, String>> = remember(context) {
         loadCachedAccountDps(context)
     }
     val initialUidDps: Map<String, String> = remember(cachedDps) { cachedDps.first }
@@ -394,6 +395,7 @@ fun ExploreSearchScreen(
     var selectedFilterTab by remember { mutableStateOf("All") }
     var selectedCreator by remember { mutableStateOf<PivoUser?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var showStudioEditor by remember { mutableStateOf(false) }
 
     var firestoreUsers by remember { mutableStateOf<List<PivoUser>>(emptyList()) }
     var dpByUid by remember(initialUidDps) { mutableStateOf(initialUidDps) }
@@ -1116,6 +1118,29 @@ fun ExploreSearchScreen(
                     }
                 }
             }
+
+            ModernPivoBottomBar(
+                selectedRoute = "explore",
+                accentColor = GlowViolet,
+                onSelectRoute = { route ->
+                    when (route) {
+                        "explore" -> refreshTrigger += 1
+                        "create" -> showStudioEditor = true
+                        "reels" -> onOpenReelsFeed("")
+                        else -> onSelectBottomRoute(route)
+                    }
+                }
+            )
+        }
+
+        if (showStudioEditor) {
+            PivoStudioEditorScreen(
+                initialMode = "post",
+                username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
+                avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                onClose = { showStudioEditor = false },
+                onPublished = { showStudioEditor = false }
+            )
         }
 
         val activeCreator = selectedCreator
