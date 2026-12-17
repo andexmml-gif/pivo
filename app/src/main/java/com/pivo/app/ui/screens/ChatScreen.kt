@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -246,6 +248,20 @@ private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = list
     )
 )
 
+private fun buildConfigFromThemeAndWallpaper(
+    themeId: String?,
+    wallpaperUrl: String?,
+    dimOverlayAlpha: Float?,
+    fallback: ChatBackgroundConfig
+): ChatBackgroundConfig {
+    val base = KhatarnakChatThemes.firstOrNull { it.second.themeId == themeId }?.second ?: fallback
+    val safeDim = (dimOverlayAlpha ?: base.dimOverlayAlpha).coerceIn(0.05f, 0.85f)
+    return base.copy(
+        wallpaperImageUrl = wallpaperUrl.orEmpty(),
+        dimOverlayAlpha = safeDim
+    )
+}
+
 private fun resolveSavedChatTheme(
     context: Context,
     chatId: String,
@@ -254,14 +270,15 @@ private fun resolveSavedChatTheme(
     val prefs = context.getSharedPreferences("pivo_chat_themes", Context.MODE_PRIVATE)
     val savedId = prefs.getString("theme_$chatId", null)
         ?: prefs.getString("default_theme", null)
-    val base = KhatarnakChatThemes.firstOrNull { it.second.themeId == savedId }?.second ?: fallback
     val savedWallpaper = prefs.getString("wallpaper_$chatId", null)
         ?: prefs.getString("default_wallpaper", "")
         ?: ""
     val savedDim = prefs.getFloat("dim_$chatId", prefs.getFloat("default_dim", 0.35f))
-    return base.copy(
-        wallpaperImageUrl = savedWallpaper,
-        dimOverlayAlpha = savedDim.coerceIn(0.05f, 0.85f)
+    return buildConfigFromThemeAndWallpaper(
+        themeId = savedId,
+        wallpaperUrl = savedWallpaper,
+        dimOverlayAlpha = savedDim,
+        fallback = fallback
     )
 }
 
@@ -279,6 +296,40 @@ private fun persistChatTheme(
         .putFloat("dim_$chatId", config.dimOverlayAlpha)
         .putFloat("default_dim", config.dimOverlayAlpha)
         .apply()
+}
+
+private fun syncChatThemeToFirestore(
+    firestore: FirebaseFirestore,
+    chatId: String,
+    config: ChatBackgroundConfig,
+    onError: ((String) -> Unit)? = null
+) {
+    if (chatId.isBlank()) return
+    val payload = mapOf(
+        "chatTheme" to mapOf(
+            "themeId" to config.themeId,
+            "wallpaperImageUrl" to config.wallpaperImageUrl,
+            "dimOverlayAlpha" to config.dimOverlayAlpha,
+            "updatedAt" to System.currentTimeMillis()
+        )
+    )
+    firestore.collection("pivo_chats")
+        .document(chatId)
+        .set(payload, SetOptions.merge())
+        .addOnFailureListener { e ->
+            onError?.invoke(e.message ?: "Cloud sync failed")
+        }
+}
+
+private fun hasAccountDp(avatarUrl: String?): Boolean {
+    val v = avatarUrl?.trim().orEmpty()
+    if (v.isBlank() || v.equals("null", ignoreCase = true) || v.equals("none", ignoreCase = true)) {
+        return false
+    }
+    return v.startsWith("http://") ||
+        v.startsWith("https://") ||
+        v.startsWith("data:image") ||
+        v.length > 40
 }
 
 @Composable
@@ -311,6 +362,12 @@ fun ChatScreen(
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers: ArrayList<PivoUser> by allUsersFlow.collectAsState(initial = ArrayList())
 
+    val accountsWithDp = remember(allUsers, currentUid) {
+        allUsers.filter { user ->
+            user.uid.isNotBlank() && user.uid != currentUid && hasAccountDp(user.avatarUrl)
+        }
+    }
+
     val peerUid = remember(chatId, currentUid) {
         chatId.removePrefix("preview_").split("_").firstOrNull { it.isNotBlank() && it != currentUid }.orEmpty()
     }
@@ -332,6 +389,46 @@ fun ChatScreen(
     var activeBgConfig by remember(chatId, backgroundConfig) {
         mutableStateOf(resolveSavedChatTheme(context, chatId, backgroundConfig))
     }
+
+    fun applyThemeEverywhere(updated: ChatBackgroundConfig, showCloudToast: Boolean = false) {
+        activeBgConfig = updated
+        persistChatTheme(context, chatId, updated)
+        syncChatThemeToFirestore(
+            firestore = firestore,
+            chatId = chatId,
+            config = updated,
+            onError = { errMsg ->
+                Toast.makeText(context, "Saved locally ($errMsg)", Toast.LENGTH_SHORT).show()
+            }
+        )
+        if (showCloudToast) {
+            Toast.makeText(context, "Synced across devices!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(chatId) {
+        if (chatId.isBlank()) return@DisposableEffect onDispose {}
+        val sub = firestore.collection("pivo_chats")
+            .document(chatId)
+            .addSnapshotListener { doc, _ ->
+                val themeMap = doc?.get("chatTheme") as? Map<*, *> ?: return@addSnapshotListener
+                val remoteThemeId = themeMap["themeId"]?.toString()
+                val remoteWallpaper = themeMap["wallpaperImageUrl"]?.toString().orEmpty()
+                val remoteDim = (themeMap["dimOverlayAlpha"] as? Number)?.toFloat()
+                if (!remoteThemeId.isNullOrBlank() || remoteWallpaper.isNotBlank() || remoteDim != null) {
+                    val synced = buildConfigFromThemeAndWallpaper(
+                        themeId = remoteThemeId,
+                        wallpaperUrl = remoteWallpaper,
+                        dimOverlayAlpha = remoteDim,
+                        fallback = backgroundConfig
+                    )
+                    activeBgConfig = synced
+                    persistChatTheme(context, chatId, synced)
+                }
+            }
+        onDispose { sub.remove() }
+    }
+
     var showBgCustomizerDialog by remember { mutableStateOf(false) }
     var showStickersDialog by remember { mutableStateOf(false) }
     var showPeerProfileCard by remember { mutableStateOf(false) }
@@ -346,14 +443,12 @@ fun ChatScreen(
             isUploadingMedia = true
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) {
-                    compressImageToJpegBytes(context, uri, null, maxDim = 960, quality = 78)
+                    compressImageToJpegBytes(context, uri, null, maxDim = 640, quality = 62)
                 }
                 if (bytes != null && bytes.isNotEmpty()) {
                     val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
                     val updated = activeBgConfig.copy(wallpaperImageUrl = dataUri)
-                    activeBgConfig = updated
-                    persistChatTheme(context, chatId, updated)
-                    Toast.makeText(context, "Custom background applied!", Toast.LENGTH_SHORT).show()
+                    applyThemeEverywhere(updated, showCloudToast = true)
                 } else {
                     Toast.makeText(context, "Could not load photo", Toast.LENGTH_SHORT).show()
                 }
@@ -427,44 +522,42 @@ fun ChatScreen(
     var isSending by remember { mutableStateOf(false) }
 
     LaunchedEffect(messageInput, chatId, currentUid) {
-        if (chatId.isNotBlank() || currentUid.isNotBlank()) {
-            if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
-            val chatRef = firestore.collection("pivo_chats").document(chatId)
-            val hasText = messageInput.isNotBlank()
-            if (hasText) {
-                val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
-                runCatching {
-                    chatRef.set(
-                        mapOf(
-                            "chatId" to chatId,
-                            "participants" to participants,
-                            "typingBy" to mapOf(currentUid to true),
-                            "typingUserId" to currentUid,
-                            "isTyping" to true
-                        ),
-                        SetOptions.merge()
-                    )
-                }
-                delay(2500L)
-                runCatching {
-                    chatRef.set(
-                        mapOf(
-                            "typingBy" to mapOf(currentUid to false),
-                            "isTyping" to false
-                        ),
-                        SetOptions.merge()
-                    )
-                }
-            } else {
-                runCatching {
-                    chatRef.set(
-                        mapOf(
-                            "typingBy" to mapOf(currentUid to false),
-                            "isTyping" to false
-                        ),
-                        SetOptions.merge()
-                    )
-                }
+        if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
+        val chatRef = firestore.collection("pivo_chats").document(chatId)
+        val hasText = messageInput.isNotBlank()
+        if (hasText) {
+            val participants = listOf(currentUid, resolvedPeerUid).filter { it.isNotBlank() }.distinct()
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "chatId" to chatId,
+                        "participants" to participants,
+                        "typingBy" to mapOf(currentUid to true),
+                        "typingUserId" to currentUid,
+                        "isTyping" to true
+                    ),
+                    SetOptions.merge()
+                )
+            }
+            delay(2500L)
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "typingBy" to mapOf(currentUid to false),
+                        "isTyping" to false
+                    ),
+                    SetOptions.merge()
+                )
+            }
+        } else {
+            runCatching {
+                chatRef.set(
+                    mapOf(
+                        "typingBy" to mapOf(currentUid to false),
+                        "isTyping" to false
+                    ),
+                    SetOptions.merge()
+                )
             }
         }
     }
@@ -845,6 +938,16 @@ fun ChatScreen(
                 onInfoClick = { showBgCustomizerDialog = true }
             )
 
+            PivoDpAccountsRow(
+                usersWithDp = accountsWithDp,
+                accentColor = activeBgConfig.accentColor,
+                onUserClick = { clickedUser ->
+                    if (onOpenPeerProfile != null && clickedUser.uid.isNotBlank()) {
+                        onOpenPeerProfile(clickedUser.uid)
+                    }
+                }
+            )
+
             AnimatedVisibility(visible = isUploadingMedia) {
                 Row(
                     modifier = Modifier
@@ -860,7 +963,7 @@ fun ChatScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Updating chat canvas...",
+                        text = "Syncing chat canvas...",
                         color = TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -1372,7 +1475,7 @@ fun ChatScreen(
                 containerColor = CosmicSurface,
                 title = {
                     Text(
-                        text = "Khatarnak Studio & Themes",
+                        text = "Khatarnak Studio & Cloud Sync",
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 17.sp
@@ -1421,8 +1524,7 @@ fun ChatScreen(
                                         .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
                                         .clickable {
                                             val cleared = activeBgConfig.copy(wallpaperImageUrl = "")
-                                            activeBgConfig = cleared
-                                            persistChatTheme(context, chatId, cleared)
+                                            applyThemeEverywhere(cleared)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1449,8 +1551,7 @@ fun ChatScreen(
                                     onValueChange = { tempDim = it },
                                     onValueChangeFinished = {
                                         val updated = activeBgConfig.copy(dimOverlayAlpha = tempDim)
-                                        activeBgConfig = updated
-                                        persistChatTheme(context, chatId, updated)
+                                        applyThemeEverywhere(updated)
                                     },
                                     valueRange = 0.05f..0.85f,
                                     colors = SliderDefaults.colors(
@@ -1492,8 +1593,7 @@ fun ChatScreen(
                                                 wallpaperImageUrl = activeBgConfig.wallpaperImageUrl,
                                                 dimOverlayAlpha = activeBgConfig.dimOverlayAlpha
                                             )
-                                            activeBgConfig = merged
-                                            persistChatTheme(context, chatId, merged)
+                                            applyThemeEverywhere(merged)
                                             showBgCustomizerDialog = false
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1537,6 +1637,88 @@ fun ChatScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun PivoDpAccountsRow(
+    usersWithDp: List<PivoUser>,
+    accentColor: Color,
+    onUserClick: (PivoUser) -> Unit
+) {
+    if (usersWithDp.isEmpty()) return
+    val context = LocalContext.current
+
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(
+            items = usersWithDp,
+            key = { it.uid }
+        ) { user ->
+            val dpUrl = user.avatarUrl.trim()
+            val bmp = remember(dpUrl) { decodeBase64ToBitmap(dpUrl) }
+            val name = user.fullName.ifBlank { user.username }.substringBefore(" ")
+
+            Column(
+                modifier = Modifier
+                    .width(62.dp)
+                    .clickable { onUserClick(user) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(accentColor, Color(0xFF7E1FFF))
+                            )
+                        )
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1229)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else if (dpUrl.startsWith("http")) {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(dpUrl)
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+
+                Text(
+                    text = name,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -1591,7 +1773,6 @@ private fun CustomizableChatBackgroundLayer(config: ChatBackgroundConfig) {
                 )
             }
 
-            // Creative ambient glow orbs & diagonal cyber sweep so themes have depth
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
