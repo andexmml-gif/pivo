@@ -390,6 +390,8 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                 MainTab.REELS -> ReelsScreen(
                     repository = repository,
+                    initialReelTarget = selectedReelTarget,
+                    onConsumeReelTarget = { selectedReelTarget = null },
                     onOpenSpinAndSettings = { showSpinAndSettings = true }
                 )
 
