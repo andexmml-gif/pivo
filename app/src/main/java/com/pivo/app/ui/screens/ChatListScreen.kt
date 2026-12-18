@@ -124,7 +124,7 @@ fun ChatListScreen(
     }
     val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
 
-    var liveChatDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var liveChatDocs by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
     var isLoadingChats by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var localPinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -152,7 +152,7 @@ fun ChatListScreen(
                 isLoadingChats = false
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = mutableListOf>()
+                val rows = mutableListOf<Map<String, Any>>()
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
@@ -257,13 +257,10 @@ fun ChatListScreen(
             }
         }
 
-        byPeerOrChat.values.sortedWith { a, b ->
-            if (a.isPinned != b.isPinned) {
-                if (a.isPinned) -1 else 1
-            } else {
-                b.sortTimestamp.compareTo(a.sortTimestamp)
-            }
-        }
+        byPeerOrChat.values.sortedWith(
+            compareByDescending<ChatThreadUi> { it.isPinned }
+                .thenByDescending { it.sortTimestamp }
+        )
     }
 
     val filteredThreads = remember(threadsList, searchQuery) {
