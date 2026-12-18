@@ -42,6 +42,7 @@ import com.pivo.app.ui.screens.ChatListScreen
 import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
+import com.pivo.app.ui.screens.ModernPivoBottomBar
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
 import com.pivo.app.ui.screens.ProfileNavGestureBox
@@ -59,13 +60,13 @@ import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 
-private enum class MainTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Default.Home),
-    EXPLORE("Explore", Icons.Default.Search),
-    CREATE("Create", Icons.Default.AddCircle),
-    REELS("Reels", Icons.Default.Movie),
-    CHATS("Chats", Icons.AutoMirrored.Filled.Chat),
-    PROFILE("Profile", Icons.Default.Person)
+private enum class MainTab(val label: String, val icon: ImageVector, val route: String) {
+    HOME("Home", Icons.Default.Home, "home"),
+    EXPLORE("Explore", Icons.Default.Search, "explore"),
+    CREATE("Create", Icons.Default.AddCircle, "create"),
+    REELS("Reels", Icons.Default.Movie, "reels"),
+    CHATS("Chats", Icons.AutoMirrored.Filled.Chat, "chats"),
+    PROFILE("Profile", Icons.Default.Person, "profile")
 }
 
 // Un tabs ki screens apna khud ka ModernPivoBottomBar dikhati hain,
@@ -322,48 +323,13 @@ private fun PivoRootApp(repository: PivoRepository) {
         containerColor = VoidBlack,
         bottomBar = {
             if (!hideGlobalBar) {
-                NavigationBar(
-                    containerColor = CosmicSurface,
-                    contentColor = TextPrimary
-                ) {
-                    MainTab.entries.forEach { tab: MainTab ->
-                        val selected: Boolean = currentTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { switchTab(tab) },
-                            icon = {
-                                if (tab == MainTab.PROFILE) {
-                                    ProfileNavGestureBox(
-                                        onSingleTap = { switchTab(MainTab.PROFILE) },
-                                        onDoubleTap = { switchToSecondaryAccountIfLoggedIn() },
-                                        onLongPress = { switchTab(MainTab.PROFILE) }
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.icon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    color = if (selected) TextPrimary else TextSecondary
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = PivoViolet,
-                                unselectedIconColor = TextSecondary,
-                                indicatorColor = DividerSoft.copy(alpha = 0.25f)
-                            )
-                        )
-                    }
-                }
+                ModernPivoBottomBar(
+                    selectedRoute = currentTab.route,
+                    onSelectRoute = { route ->
+                        MainTab.entries.firstOrNull { it.route == route }?.let { switchTab(it) }
+                    },
+                    onProfileDoubleTap = { switchToSecondaryAccountIfLoggedIn() }
+                )
             }
         }
     ) { innerPadding ->
