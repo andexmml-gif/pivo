@@ -221,7 +221,7 @@ private fun extractDpFromDoc(doc: DocumentSnapshot, fallback: String = ""): Stri
     return cleanImageCandidate(fallback)
 }
 
-private fun loadCachedAccountDps(context: Context): Pair, Map<String, String>> {
+private fun loadCachedAccountDps(context: Context): Pair<Map<String, String>, Map<String, String>> {
     val byUid = HashMap<String, String>()
     val byUname = HashMap<String, String>()
     try {
