@@ -1,5 +1,6 @@
 package com.pivo.app.data.algorithm
 
+import android.content.Context
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -27,6 +28,45 @@ data class ReelInteractionSignal(
     val shared: Boolean = false,
     val skippedFast: Boolean = false
 )
+
+class ReelsSeenStore(context: Context) {
+    private val prefs = context.getSharedPreferences("pivo_reels_seen_v1", Context.MODE_PRIVATE)
+
+    fun getRecentSeenMap(ttlMillis: Long = 48L * 60L * 60L * 1000L): Map<String, Long> {
+        val now = System.currentTimeMillis()
+        val raw = prefs.getString("seen_entries", "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+
+        val result = LinkedHashMap<String, Long>()
+        for (line in raw.lines()) {
+            val parts = line.split("|", limit = 2)
+            val key = parts.getOrNull(0)?.trim().orEmpty()
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            if (key.isNotBlank() && ts > 0L && (now - ts) <= ttlMillis) {
+                result[key] = ts
+            }
+        }
+        return result
+    }
+
+    fun markSeen(keys: Collection<String>, maxEntries: Int = 500) {
+        if (keys.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val merged = LinkedHashMap(getRecentSeenMap(ttlMillis = 7L * 24L * 60L * 60L * 1000L))
+        for (k in keys) {
+            val clean = k.trim().lowercase(Locale.ROOT)
+            if (clean.isNotBlank()) {
+                merged[clean] = now
+            }
+        }
+        val trimmed = merged.entries
+            .sortedByDescending { it.value }
+            .take(maxEntries)
+            .joinToString("\n") { "${it.key}|${it.value}" }
+
+        prefs.edit().putString("seen_entries", trimmed).apply()
+    }
+}
 
 class UserTasteProfile {
     private val creatorAffinity = HashMap<String, Double>()
