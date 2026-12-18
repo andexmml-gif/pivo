@@ -1,8 +1,10 @@
 package com.pivo.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +44,13 @@ data class PivoBottomNavItem(
     val isCreateButton: Boolean = false
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ModernPivoBottomBar(
     selectedRoute: String = "profile",
     accentColor: Color = Color(0xFFB026FF),
-    onSelectRoute: (String) -> Unit = {}
+    onSelectRoute: (String) -> Unit = {},
+    onProfileDoubleTap: (() -> Unit)? = null
 ) {
     val navItems = listOf(
         PivoBottomNavItem("home", "Home", Icons.Default.Home),
@@ -112,7 +116,10 @@ fun ModernPivoBottomBar(
                             .background(
                                 if (isSelected) accentColor.copy(alpha = 0.16f) else Color.Transparent
                             )
-                            .clickable { onSelectRoute(item.route) }
+                            .combinedClickable(
+                                onClick = { onSelectRoute(item.route) },
+                                onDoubleClick = if (item.route == "profile") onProfileDoubleTap else null
+                            )
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         Icon(
