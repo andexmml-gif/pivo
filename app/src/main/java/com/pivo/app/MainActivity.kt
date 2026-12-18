@@ -16,12 +16,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.ui.components.PivoLaunchOverlay
 import com.pivo.app.ui.screens.AuthScreen
 import com.pivo.app.ui.screens.ChatListScreen
 import com.pivo.app.ui.screens.ChatScreen
@@ -45,18 +41,12 @@ import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.ModernPivoBottomBar
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
-import com.pivo.app.ui.screens.ProfileNavGestureBox
 import com.pivo.app.ui.screens.ProfileScreen
 import com.pivo.app.ui.screens.ReelsScreen
 import com.pivo.app.ui.screens.SpinAndSettingsView
 import com.pivo.app.ui.screens.UploadedVideoEntry
 import com.pivo.app.ui.screens.UserProfileScreen
-import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.DividerSoft
 import com.pivo.app.ui.theme.PivoTheme
-import com.pivo.app.ui.theme.PivoViolet
-import com.pivo.app.ui.theme.TextPrimary
-import com.pivo.app.ui.theme.TextSecondary
 import com.pivo.app.ui.theme.VoidBlack
 import kotlinx.coroutines.flow.catch
 
@@ -81,7 +71,17 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             PivoTheme {
-                PivoRootApp(repository = repository)
+                var showLaunchAnim by remember { mutableStateOf(true) }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PivoRootApp(repository = repository)
+
+                    if (showLaunchAnim) {
+                        PivoLaunchOverlay(
+                            onFinished = { showLaunchAnim = false }
+                        )
+                    }
+                }
             }
         }
     }
