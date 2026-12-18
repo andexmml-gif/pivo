@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,18 +23,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
@@ -41,6 +47,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +62,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,7 +77,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -82,6 +90,12 @@ import coil.compose.SubcomposeAsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import com.pivo.app.data.algorithm.ReelInteractionSignal
+import com.pivo.app.data.algorithm.ReelsSeenStore
+import com.pivo.app.data.algorithm.SmartReelItem
+import com.pivo.app.data.algorithm.SmartReelsAlgorithm
+import com.pivo.app.data.algorithm.UserTasteProfile
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.remote.PivoMediaEngine
 import com.pivo.app.data.repository.PivoRepository
@@ -99,6 +113,30 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+
+private data class ReelSharePayload(
+    val reelId: String,
+    val authorUsername: String,
+    val caption: String,
+    val videoUrl: String,
+    val thumbnailUrl: String
+)
+
+private fun extractHashtagsFromMap(reelMap: HashMap<String, Any>, caption: String): List<String> {
+    val fromList = (reelMap["hashtags"] as? List<*>)
+        ?.mapNotNull { it?.toString()?.trim()?.lowercase(Locale.ROOT) }
+        ?.map { if (it.startsWith("#")) it else "#$it" }
+        .orEmpty()
+    val fromCaption = Regex("#([A-Za-z0-9_]+)")
+        .findAll(caption)
+        .map { "#" + it.groupValues[1].lowercase(Locale.ROOT) }
+        .toList()
+    return (fromList + fromCaption).distinct()
+}
+
+private fun buildDirectChatId(uidA: String, uidB: String): String {
+    return listOf(uidA.trim(), uidB.trim()).sorted().joinToString("_")
+}
 
 @OptIn(ExperimentalFoundationApi::class, UnstableApi::class)
 @Composable
@@ -121,11 +159,86 @@ fun ReelsScreen(
 
     val currentUserFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser: PivoUser? by currentUserFlow.collectAsState(initial = null)
+    val followingSet = remember(currentUser?.followingList) {
+        (currentUser?.followingList ?: emptyList()).map { it.trim() }.filter { it.isNotBlank() }.toSet()
+    }
+
+    // Smart Feed Algorithm state
+    val seenStore = remember(context) { ReelsSeenStore(context) }
+    val tasteProfile = remember { UserTasteProfile() }
+    val sessionSeenIds = remember { mutableStateListOf<String>() }
+    val sessionSeed = remember { System.currentTimeMillis() }
+    val persistedSeenMap = remember(context) { seenStore.getRecentSeenMap() }
 
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentReelId by remember { mutableStateOf(null as String?) }
     var commentDraft by remember { mutableStateOf("") }
     var showDoubleTapHeart by remember { mutableStateOf(false) }
+
+    // DM Share Sheet state (followed creators only)
+    var shareTargetReel by remember { mutableStateOf<ReelSharePayload?>(null) }
+    var shareSearchQuery by remember { mutableStateOf("") }
+    val sentToUids = remember { mutableStateListOf<String>() }
+    var sendingToUid by remember { mutableStateOf<String?>(null) }
+
+    val orderedReels: List<HashMap<String, Any>> = remember(reelsList, followingSet, initialReelTarget, sessionSeed) {
+        if (reelsList.isEmpty()) return@remember emptyList()
+
+        val mapById = LinkedHashMap<String, HashMap<String, Any>>()
+        val candidates = ArrayList<SmartReelItem>(reelsList.size)
+
+        reelsList.forEachIndexed { index, reelMap ->
+            val rawId = (reelMap["reelId"]?.toString()
+                ?: reelMap["id"]?.toString()
+                ?: "reel_$index").trim()
+            val videoUrl = (reelMap["videoUrl"]?.toString()
+                ?: reelMap["mediaUrl"]?.toString()
+                ?: "").trim()
+            val ownerUid = (reelMap["userId"]?.toString()
+                ?: reelMap["uid"]?.toString()
+                ?: reelMap["authorId"]?.toString()
+                ?: "").trim()
+            val caption = (reelMap["caption"]?.toString()
+                ?: reelMap["content"]?.toString()
+                ?: reelMap["text"]?.toString()
+                ?: "").trim()
+            val likesCount = (reelMap["likesCount"] as? Number)?.toInt()
+                ?: ((reelMap["likes"] as? List<*>)?.size ?: 0)
+            val commentsCount = (reelMap["comments"] as? List<*>)?.size ?: 0
+            val sharesCount = (reelMap["sharesCount"] as? Number)?.toInt() ?: 0
+            val viewsCount = (reelMap["viewsCount"] as? Number)?.toInt() ?: 0
+            val createdAt = (reelMap["createdAt"] as? Number)?.toLong()
+                ?: (reelMap["timestamp"] as? Number)?.toLong()
+                ?: 0L
+
+            mapById[rawId] = reelMap
+            candidates.add(
+                SmartReelItem(
+                    id = rawId,
+                    mediaUrl = videoUrl,
+                    ownerUid = ownerUid,
+                    hashtags = extractHashtagsFromMap(reelMap, caption),
+                    likesCount = likesCount,
+                    commentsCount = commentsCount,
+                    sharesCount = sharesCount,
+                    viewsCount = viewsCount,
+                    createdAt = createdAt,
+                    isFollowedCreator = ownerUid.isNotBlank() && ownerUid in followingSet
+                )
+            )
+        }
+
+        val ranked = SmartReelsAlgorithm.rankFeed(
+            items = candidates,
+            taste = tasteProfile,
+            sessionSeenIds = sessionSeenIds.toSet(),
+            persistedSeenMap = persistedSeenMap,
+            startVideoId = initialReelTarget,
+            sessionSeed = sessionSeed
+        )
+
+        ranked.mapNotNull { item -> mapById[item.id] }
+    }
 
     // Shared Hardware-Accelerated ExoPlayer with Disk Cache
     val exoPlayer = remember {
@@ -136,6 +249,8 @@ fun ReelsScreen(
     }
 
     var isBuffering by remember { mutableStateOf(true) }
+    var lastPageIndex by remember { mutableStateOf(-1) }
+    var lastPageEnterMs by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -166,7 +281,7 @@ fun ReelsScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        if (reelsList.isEmpty()) {
+        if (orderedReels.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -206,32 +321,68 @@ fun ReelsScreen(
                 }
             }
         } else {
-            val pagerState = rememberPagerState(pageCount = { reelsList.size })
+            val pagerState = rememberPagerState(pageCount = { orderedReels.size })
 
             // Jump to specific reel when opened from Profile or another screen
-            LaunchedEffect(initialReelTarget, reelsList.size) {
+            LaunchedEffect(initialReelTarget, orderedReels.size) {
                 val target = initialReelTarget?.trim().orEmpty()
-                if (target.isNotBlank() && reelsList.isNotEmpty()) {
-                    val matchedIndex = reelsList.indexOfFirst { reel ->
+                if (target.isNotBlank() && orderedReels.isNotEmpty()) {
+                    val matchedIndex = orderedReels.indexOfFirst { reel ->
                         val rId = (reel["reelId"]?.toString() ?: reel["id"]?.toString()).orEmpty().trim()
                         val vUrl = (reel["videoUrl"]?.toString() ?: reel["mediaUrl"]?.toString()).orEmpty().trim()
                         rId == target || vUrl == target
                     }
-                    if (matchedIndex in reelsList.indices) {
+                    if (matchedIndex in orderedReels.indices) {
                         pagerState.scrollToPage(matchedIndex)
                         onConsumeReelTarget()
                     }
                 }
             }
 
-            // Play current reel & prefetch next 2 reels + thumbnails in background
-            LaunchedEffect(pagerState.currentPage, reelsList.size) {
+            // Record watch/skip signal on swipe, mark seen, play current & prefetch next 2 reels
+            LaunchedEffect(pagerState.currentPage, orderedReels.size) {
                 val idx = pagerState.currentPage
-                if (idx in reelsList.indices) {
-                    val currentMap = reelsList[idx]
+                val now = System.currentTimeMillis()
+
+                if (lastPageIndex in orderedReels.indices && lastPageIndex != idx) {
+                    val prevMap = orderedReels[lastPageIndex]
+                    val prevId = (prevMap["reelId"]?.toString() ?: prevMap["id"]?.toString()).orEmpty().trim()
+                    val prevOwner = (prevMap["userId"]?.toString() ?: prevMap["uid"]?.toString() ?: "").trim()
+                    val prevCaption = (prevMap["caption"]?.toString() ?: prevMap["content"]?.toString() ?: "").trim()
+                    val dwellMs = (now - lastPageEnterMs).coerceAtLeast(0L)
+                    val durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 15_000L
+                    val watchRatio = (dwellMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 2f)
+
+                    if (prevId.isNotBlank()) {
+                        tasteProfile.record(
+                            ReelInteractionSignal(
+                                reelId = prevId,
+                                ownerUid = prevOwner,
+                                hashtags = extractHashtagsFromMap(prevMap, prevCaption),
+                                watchRatio = watchRatio,
+                                skippedFast = dwellMs < 1500L
+                            )
+                        )
+                    }
+                }
+
+                lastPageIndex = idx
+                lastPageEnterMs = now
+
+                if (idx in orderedReels.indices) {
+                    val currentMap = orderedReels[idx]
+                    val currentId = (currentMap["reelId"]?.toString() ?: currentMap["id"]?.toString()).orEmpty().trim()
                     val currentUrl = (currentMap["videoUrl"]?.toString()
                         ?: currentMap["mediaUrl"]?.toString()
                         .orEmpty()).trim()
+
+                    if (currentId.isNotBlank()) {
+                        val key = currentId.lowercase(Locale.ROOT)
+                        if (key !in sessionSeenIds) {
+                            sessionSeenIds.add(key)
+                            seenStore.markSeen(listOf(key))
+                        }
+                    }
 
                     if (currentUrl.startsWith("http")) {
                         isBuffering = true
@@ -242,8 +393,8 @@ fun ReelsScreen(
 
                     for (ahead in 1..2) {
                         val nextIdx = idx + ahead
-                        if (nextIdx in reelsList.indices) {
-                            val nextMap = reelsList[nextIdx]
+                        if (nextIdx in orderedReels.indices) {
+                            val nextMap = orderedReels[nextIdx]
                             val nextUrl = (nextMap["videoUrl"]?.toString()
                                 ?: nextMap["mediaUrl"]?.toString()
                                 .orEmpty()).trim()
@@ -264,12 +415,15 @@ fun ReelsScreen(
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { pageIndex ->
-                val reelMap = reelsList[pageIndex]
+                val reelMap = orderedReels[pageIndex]
                 val isCurrentPage = pagerState.currentPage == pageIndex
 
                 val reelId = reelMap["reelId"]?.toString()
                     ?: reelMap["id"]?.toString()
                     .orEmpty()
+                val videoUrl = (reelMap["videoUrl"]?.toString()
+                    ?: reelMap["mediaUrl"]?.toString()
+                    .orEmpty()).trim()
                 val authorUid = reelMap["userId"]?.toString()
                     ?: reelMap["uid"]?.toString()
                     ?: reelMap["authorId"]?.toString()
@@ -288,10 +442,8 @@ fun ReelsScreen(
                     ?: reelMap["content"]?.toString()
                     ?: reelMap["text"]?.toString()
                     .orEmpty()
-                val thumbUrl = PivoMediaEngine.optimizeUrl(
-                    reelMap["thumbnailUrl"]?.toString().orEmpty(),
-                    isVideo = false
-                )
+                val rawThumb = reelMap["thumbnailUrl"]?.toString().orEmpty()
+                val thumbUrl = PivoMediaEngine.optimizeUrl(rawThumb, isVideo = false)
 
                 val songTitle = reelMap["songTitle"]?.toString().orEmpty().ifBlank { "Original Sound" }
                 val songArtist = reelMap["songArtist"]?.toString().orEmpty().ifBlank { authorUsername }
@@ -309,6 +461,7 @@ fun ReelsScreen(
                 val likesCount = (reelMap["likesCount"] as? Number)?.toInt() ?: likedByList.size
                 val commentsList = reelMap["comments"] as? List<*> ?: emptyList<Any>()
                 val isLiked = currentUid.isNotBlank() && likedByList.contains(currentUid)
+                val tags = remember(reelId, caption) { extractHashtagsFromMap(reelMap, caption) }
 
                 Box(
                     modifier = Modifier
@@ -319,6 +472,15 @@ fun ReelsScreen(
                                 onTap = { isMuted = !isMuted },
                                 onDoubleTap = {
                                     showDoubleTapHeart = true
+                                    tasteProfile.record(
+                                        ReelInteractionSignal(
+                                            reelId = reelId,
+                                            ownerUid = authorUid,
+                                            hashtags = tags,
+                                            watchRatio = 1f,
+                                            liked = true
+                                        )
+                                    )
                                     if (reelId.isNotBlank() && currentUid.isNotBlank() && !isLiked) {
                                         scope.launch {
                                             try {
@@ -336,7 +498,6 @@ fun ReelsScreen(
                             )
                         }
                 ) {
-                    // Instant Thumbnail Backdrop while first frame decodes
                     if (thumbUrl.startsWith("http")) {
                         SubcomposeAsyncImage(
                             model = thumbUrl,
@@ -347,7 +508,6 @@ fun ReelsScreen(
                         )
                     }
 
-                    // Hardware-Accelerated ExoPlayer Surface
                     if (isCurrentPage) {
                         AndroidView(
                             factory = { ctx ->
@@ -398,7 +558,6 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Bottom Gradient for readability
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -413,7 +572,6 @@ fun ReelsScreen(
                             )
                     )
 
-                    // Double-Tap Heart Pop Animation
                     AnimatedVisibility(
                         visible = isCurrentPage && showDoubleTapHeart,
                         enter = scaleIn(
@@ -433,7 +591,6 @@ fun ReelsScreen(
                         )
                     }
 
-                    // Movable On-Screen Text Overlay
                     if (overlayText.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -453,8 +610,7 @@ fun ReelsScreen(
                                 text = overlayText,
                                 color = overlayColor,
                                 fontSize = overlaySizeSp.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -471,6 +627,16 @@ fun ReelsScreen(
                             IconButton(
                                 onClick = {
                                     if (reelId.isBlank() || currentUid.isBlank()) return@IconButton
+                                    val nextLiked = !isLiked
+                                    tasteProfile.record(
+                                        ReelInteractionSignal(
+                                            reelId = reelId,
+                                            ownerUid = authorUid,
+                                            hashtags = tags,
+                                            watchRatio = 1f,
+                                            liked = nextLiked
+                                        )
+                                    )
                                     scope.launch {
                                         try {
                                             val reelRef = firestore
@@ -535,9 +701,18 @@ fun ReelsScreen(
                             )
                         }
 
+                        // Share to Followed Creators DM
                         IconButton(
                             onClick = {
-                                Toast.makeText(context, "Reel link copied", Toast.LENGTH_SHORT).show()
+                                shareSearchQuery = ""
+                                sentToUids.clear()
+                                shareTargetReel = ReelSharePayload(
+                                    reelId = reelId,
+                                    authorUsername = authorUsername,
+                                    caption = caption,
+                                    videoUrl = videoUrl,
+                                    thumbnailUrl = rawThumb
+                                )
                             },
                             modifier = Modifier
                                 .size(46.dp)
@@ -546,7 +721,7 @@ fun ReelsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
-                                contentDescription = "Share",
+                                contentDescription = "Send in DM",
                                 tint = TextPrimary
                             )
                         }
@@ -742,6 +917,15 @@ fun ReelsScreen(
                                         if (clean.isEmpty() || currentUid.isBlank()) return@Button
                                         val myUname = currentUser?.username?.ifBlank { "user" } ?: "user"
                                         commentDraft = ""
+                                        tasteProfile.record(
+                                            ReelInteractionSignal(
+                                                reelId = reelId,
+                                                ownerUid = authorUid,
+                                                hashtags = tags,
+                                                watchRatio = 1f,
+                                                commented = true
+                                            )
+                                        )
                                         scope.launch {
                                             try {
                                                 firestore.collection("pivo_reels")
@@ -765,6 +949,239 @@ fun ReelsScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
                                 ) {
                                     Text("Post", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Followed Creators DM Share Sheet
+        val activeShare = shareTargetReel
+        if (activeShare != null) {
+            val followedUsers = remember(allUsers, followingSet, currentUid, shareSearchQuery) {
+                val q = shareSearchQuery.trim().lowercase(Locale.ROOT)
+                allUsers
+                    .filter { it.uid.isNotBlank() && it.uid != currentUid && it.uid in followingSet }
+                    .filter { user ->
+                        q.isEmpty() ||
+                            user.username.lowercase(Locale.ROOT).contains(q) ||
+                            user.fullName.lowercase(Locale.ROOT).contains(q)
+                    }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable { shareTargetReel = null }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(CosmicSurface)
+                        .border(1.dp, PivoViolet.copy(alpha = 0.45f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .clickable(enabled = false) {}
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Send Reel to Following",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "Reel by @${activeShare.authorUsername}",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { shareTargetReel = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = shareSearchQuery,
+                        onValueChange = { shareSearchQuery = it },
+                        singleLine = true,
+                        placeholder = { Text("Search people you follow...", color = TextSecondary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = PivoViolet) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PivoViolet,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    if (followedUsers.isEmpty()) {
+                        Text(
+                            text = if (followingSet.isEmpty()) "Follow creators first to send reels in DM." else "No matching followed account.",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(followedUsers, key = { it.uid }) { targetUser ->
+                                val alreadySent = targetUser.uid in sentToUids
+                                val isSending = sendingToUid == targetUser.uid
+                                val handle = targetUser.username.ifBlank { targetUser.uid.take(8) }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(VoidBlack.copy(alpha = 0.55f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(PivoViolet),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (targetUser.avatarUrl.startsWith("http")) {
+                                            SubcomposeAsyncImage(
+                                                model = PivoMediaEngine.optimizeUrl(targetUser.avatarUrl),
+                                                imageLoader = PivoMediaEngine.getFastImageLoader(context),
+                                                contentDescription = handle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = handle.take(1).uppercase(Locale.ROOT),
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(10.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = targetUser.fullName.ifBlank { handle },
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "@$handle",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Button(
+                                        enabled = !alreadySent && !isSending && currentUid.isNotBlank(),
+                                        onClick = {
+                                            sendingToUid = targetUser.uid
+                                            scope.launch {
+                                                try {
+                                                    val chatId = buildDirectChatId(currentUid, targetUser.uid)
+                                                    val now = System.currentTimeMillis()
+                                                    val previewText = "🎬 Shared a reel by @${activeShare.authorUsername}"
+                                                    val chatRef = firestore.collection("pivo_chats").document(chatId)
+
+                                                    chatRef.set(
+                                                        mapOf(
+                                                            "chatId" to chatId,
+                                                            "participants" to listOf(currentUid, targetUser.uid),
+                                                            "lastSenderId" to currentUid,
+                                                            "lastMessage" to previewText,
+                                                            "lastMessageType" to "reel_share",
+                                                            "lastMessageTime" to now,
+                                                            "updatedAt" to now,
+                                                            "unreadCount_${targetUser.uid}" to FieldValue.increment(1L)
+                                                        ),
+                                                        SetOptions.merge()
+                                                    ).await()
+
+                                                    chatRef.collection("messages").add(
+                                                        mapOf(
+                                                            "senderId" to currentUid,
+                                                            "receiverId" to targetUser.uid,
+                                                            "type" to "reel_share",
+                                                            "text" to previewText,
+                                                            "reelId" to activeShare.reelId,
+                                                            "reelCaption" to activeShare.caption,
+                                                            "videoUrl" to activeShare.videoUrl,
+                                                            "thumbnailUrl" to activeShare.thumbnailUrl,
+                                                            "timestamp" to now
+                                                        )
+                                                    ).await()
+
+                                                    if (activeShare.reelId.isNotBlank()) {
+                                                        firestore.collection("pivo_reels")
+                                                            .document(activeShare.reelId)
+                                                            .update("sharesCount", FieldValue.increment(1L))
+                                                    }
+
+                                                    tasteProfile.record(
+                                                        ReelInteractionSignal(
+                                                            reelId = activeShare.reelId,
+                                                            ownerUid = targetUser.uid,
+                                                            hashtags = emptyList(),
+                                                            watchRatio = 1f,
+                                                            shared = true
+                                                        )
+                                                    )
+
+                                                    sentToUids.add(targetUser.uid)
+                                                    Toast.makeText(context, "Sent to @$handle", Toast.LENGTH_SHORT).show()
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(context, e.message ?: "Failed to send", Toast.LENGTH_SHORT).show()
+                                                } finally {
+                                                    sendingToUid = null
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (alreadySent) Color(0xFF16A34A) else PivoViolet
+                                        )
+                                    ) {
+                                        if (isSending) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else if (alreadySent) {
+                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Sent", color = Color.White, fontSize = 12.sp)
+                                        } else {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Send", color = Color.White, fontSize = 12.sp)
+                                        }
+                                    }
                                 }
                             }
                         }
