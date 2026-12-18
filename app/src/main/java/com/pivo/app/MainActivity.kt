@@ -1,4 +1,3 @@
-
 package com.pivo.app
 
 import android.content.Context
@@ -34,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
@@ -67,6 +67,11 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
     CHATS("Chats", Icons.AutoMirrored.Filled.Chat),
     PROFILE("Profile", Icons.Default.Person)
 }
+
+// Un tabs ki screens apna khud ka ModernPivoBottomBar dikhati hain,
+// isliye in par global bottom bar hide rahega.
+// Agar kisi aur tab par bhi double bar aaye to usse yahan add kar do.
+private val TabsWithOwnBottomBar = setOf(MainTab.EXPLORE, MainTab.CHATS)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -311,49 +316,53 @@ private fun PivoRootApp(repository: PivoRepository) {
         return
     }
 
+    val hideGlobalBar = currentTab in TabsWithOwnBottomBar
+
     Scaffold(
         containerColor = VoidBlack,
         bottomBar = {
-            NavigationBar(
-                containerColor = CosmicSurface,
-                contentColor = TextPrimary
-            ) {
-                MainTab.entries.forEach { tab: MainTab ->
-                    val selected: Boolean = currentTab == tab
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { switchTab(tab) },
-                        icon = {
-                            if (tab == MainTab.PROFILE) {
-                                ProfileNavGestureBox(
-                                    onSingleTap = { switchTab(MainTab.PROFILE) },
-                                    onDoubleTap = { switchToSecondaryAccountIfLoggedIn() },
-                                    onLongPress = { switchTab(MainTab.PROFILE) }
-                                ) {
+            if (!hideGlobalBar) {
+                NavigationBar(
+                    containerColor = CosmicSurface,
+                    contentColor = TextPrimary
+                ) {
+                    MainTab.entries.forEach { tab: MainTab ->
+                        val selected: Boolean = currentTab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { switchTab(tab) },
+                            icon = {
+                                if (tab == MainTab.PROFILE) {
+                                    ProfileNavGestureBox(
+                                        onSingleTap = { switchTab(MainTab.PROFILE) },
+                                        onDoubleTap = { switchToSecondaryAccountIfLoggedIn() },
+                                        onLongPress = { switchTab(MainTab.PROFILE) }
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
+                                } else {
                                     Icon(
                                         imageVector = tab.icon,
                                         contentDescription = tab.label
                                     )
                                 }
-                            } else {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    color = if (selected) TextPrimary else TextSecondary
                                 )
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                color = if (selected) TextPrimary else TextSecondary
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = PivoViolet,
+                                unselectedIconColor = TextSecondary,
+                                indicatorColor = DividerSoft.copy(alpha = 0.25f)
                             )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = PivoViolet,
-                            unselectedIconColor = TextSecondary,
-                            indicatorColor = DividerSoft.copy(alpha = 0.25f)
                         )
-                    )
+                    }
                 }
             }
         }
@@ -361,7 +370,10 @@ private fun PivoRootApp(repository: PivoRepository) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = if (hideGlobalBar) 0.dp else innerPadding.calculateBottomPadding()
+                )
         ) {
             when (currentTab) {
                 MainTab.HOME -> HomeFeedScreen(
@@ -389,6 +401,14 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenReelsFeed = { startVideoId ->
                         selectedReelTarget = startVideoId
                         switchTab(MainTab.REELS)
+                    },
+                    onSelectBottomRoute = { route ->
+                        when (route) {
+                            "home" -> switchTab(MainTab.HOME)
+                            "chats" -> switchTab(MainTab.CHATS)
+                            "profile" -> switchTab(MainTab.PROFILE)
+                            "reels" -> switchTab(MainTab.REELS)
+                        }
                     }
                 )
 
@@ -413,6 +433,14 @@ private fun PivoRootApp(repository: PivoRepository) {
                     onOpenChat = { chatId: String, peerUsername: String ->
                         activeChatId = chatId
                         activeChatPeer = peerUsername
+                    },
+                    onSelectBottomRoute = { route ->
+                        when (route) {
+                            "home" -> switchTab(MainTab.HOME)
+                            "explore" -> switchTab(MainTab.EXPLORE)
+                            "reels" -> switchTab(MainTab.REELS)
+                            "profile" -> switchTab(MainTab.PROFILE)
+                        }
                     }
                 )
 
