@@ -1,8 +1,5 @@
 package com.pivo.app.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -125,7 +122,7 @@ fun ChatListScreen(
     }
     val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
 
-    var liveChatDocs by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
+    var liveChatDocs by remember { mutableStateOf<List>>(emptyList()) }
     var isLoadingChats by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var localPinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -153,7 +150,7 @@ fun ChatListScreen(
                 isLoadingChats = false
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = mutableListOf<Map<String, Any>>()
+                val rows = mutableListOf>()
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
@@ -960,23 +957,6 @@ private fun ChatThreadCard(
                 }
             }
         }
-    }
-}
-
-private fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
-    if (dataUriOrBase64.isBlank()) return null
-    return try {
-        val pureBase64 = if (dataUriOrBase64.contains("base64,")) {
-            dataUriOrBase64.substringAfter("base64,")
-        } else if (!dataUriOrBase64.startsWith("http")) {
-            dataUriOrBase64
-        } else {
-            return null
-        }
-        val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    } catch (_: Exception) {
-        null
     }
 }
 
