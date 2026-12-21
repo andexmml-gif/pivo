@@ -413,7 +413,6 @@ fun ChatScreen(
         mutableStateOf(resolveSavedChatTheme(context, chatId, backgroundConfig))
     }
 
-    // Reel launch animation overlay state
     var pendingReelLaunch by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(pendingReelLaunch) {
@@ -1281,7 +1280,6 @@ fun ChatScreen(
             )
         }
 
-        // Smooth Reel Launch Transition Overlay
         AnimatedVisibility(
             visible = pendingReelLaunch != null,
             enter = fadeIn(tween(150)) + scaleIn(
