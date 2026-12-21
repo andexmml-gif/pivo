@@ -6,6 +6,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -94,6 +102,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
+    var animateReelEntry by remember { mutableStateOf(false) }
 
     var visitedUserProfile by remember { mutableStateOf<PivoUser?>(null) }
     var visitedUserReels by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
@@ -115,6 +124,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     fun switchTab(target: MainTab) {
         visitedUserProfile = null
+        visitedUserReels = emptyList()
         if (target == MainTab.CREATE) {
             studioOriginTab = if (currentTab == MainTab.CREATE) MainTab.HOME else currentTab
             studioInitialMode = "post"
@@ -178,6 +188,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     BackHandler(enabled = !showAuth && visitedUserProfile != null) {
         visitedUserProfile = null
+        visitedUserReels = emptyList()
     }
 
     BackHandler(enabled = !showAuth && visitedUserProfile == null && showSpinAndSettings) {
@@ -227,6 +238,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             onAuthenticated = {
                 showAuth = false
                 visitedUserProfile = null
+                visitedUserReels = emptyList()
                 tabHistory.clear()
                 currentTab = MainTab.HOME
             }
@@ -241,6 +253,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             onSignedOut = {
                 auth.signOut()
                 visitedUserProfile = null
+                visitedUserReels = emptyList()
                 showSpinAndSettings = false
                 activeChatId = null
                 showStoryStudio = false
@@ -267,6 +280,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                         tabHistory.add(currentTab)
                     }
                     selectedReelTarget = target
+                    animateReelEntry = true
                     currentTab = MainTab.REELS
                 }
             }
@@ -315,10 +329,15 @@ private fun PivoRootApp(repository: PivoRepository) {
             targetUserId = activeVisitedUser.uid,
             repository = repository,
             initialUser = activeVisitedUser,
-            onBack = { visitedUserProfile = null },
+            onBack = {
+                visitedUserProfile = null
+                visitedUserReels = emptyList()
+            },
             onOpenReels = { reelId ->
                 visitedUserProfile = null
+                visitedUserReels = emptyList()
                 selectedReelTarget = reelId
+                animateReelEntry = true
                 currentTab = MainTab.REELS
             }
         )
@@ -349,88 +368,111 @@ private fun PivoRootApp(repository: PivoRepository) {
                     bottom = if (hideGlobalBar) 0.dp else innerPadding.calculateBottomPadding()
                 )
         ) {
-            when (currentTab) {
-                MainTab.HOME -> HomeFeedScreen(
-                    repository = repository,
-                    onOpenReels = { switchTab(MainTab.REELS) },
-                    onOpenMessages = { switchTab(MainTab.CHATS) },
-                    onOpenCreateStory = {
-                        storyOriginTab = MainTab.HOME
-                        showStoryStudio = true
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    if (targetState == MainTab.REELS && animateReelEntry) {
+                        (fadeIn(tween(220)) + scaleIn(
+                            initialScale = 0.90f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )) togetherWith fadeOut(tween(150))
+                    } else {
+                        fadeIn(tween(160)) togetherWith fadeOut(tween(140))
                     }
-                )
-
-                MainTab.EXPLORE -> ExploreSearchScreen(
-                    repository = repository,
-                    onOpenUserProfile = { target ->
-                        visitedUserProfile = target
-                        visitedUserReels = emptyList()
-                    },
-                    onOpenUserProfileById = { uid ->
-                        val found = allUsers.firstOrNull { it.uid == uid }
-                        if (found != null) {
-                            visitedUserProfile = found
+                },
+                label = "main_tab_transition"
+            ) { tab ->
+                when (tab) {
+                    MainTab.HOME -> HomeFeedScreen(
+                        repository = repository,
+                        onOpenReels = { switchTab(MainTab.REELS) },
+                        onOpenMessages = { switchTab(MainTab.CHATS) },
+                        onOpenCreateStory = {
+                            storyOriginTab = MainTab.HOME
+                            showStoryStudio = true
                         }
-                    },
-                    onOpenReelsFeed = { startVideoId ->
-                        selectedReelTarget = startVideoId
-                        switchTab(MainTab.REELS)
-                    },
-                    onSelectBottomRoute = { route ->
-                        when (route) {
-                            "home" -> switchTab(MainTab.HOME)
-                            "chats" -> switchTab(MainTab.CHATS)
-                            "profile" -> switchTab(MainTab.PROFILE)
-                            "reels" -> switchTab(MainTab.REELS)
+                    )
+
+                    MainTab.EXPLORE -> ExploreSearchScreen(
+                        repository = repository,
+                        onOpenUserProfile = { target ->
+                            visitedUserProfile = target
+                            visitedUserReels = emptyList()
+                        },
+                        onOpenUserProfileById = { uid ->
+                            val found = allUsers.firstOrNull { it.uid == uid }
+                            if (found != null) {
+                                visitedUserProfile = found
+                            }
+                        },
+                        onOpenReelsFeed = { startVideoId ->
+                            selectedReelTarget = startVideoId
+                            animateReelEntry = true
+                            switchTab(MainTab.REELS)
+                        },
+                        onSelectBottomRoute = { route ->
+                            when (route) {
+                                "home" -> switchTab(MainTab.HOME)
+                                "chats" -> switchTab(MainTab.CHATS)
+                                "profile" -> switchTab(MainTab.PROFILE)
+                                "reels" -> switchTab(MainTab.REELS)
+                            }
                         }
-                    }
-                )
+                    )
 
-                MainTab.CREATE -> HomeFeedScreen(
-                    repository = repository,
-                    onOpenReels = { switchTab(MainTab.REELS) },
-                    onOpenMessages = { switchTab(MainTab.CHATS) },
-                    onOpenCreateStory = {
-                        storyOriginTab = MainTab.HOME
-                        showStoryStudio = true
-                    }
-                )
-
-                MainTab.REELS -> ReelsScreen(
-                    repository = repository,
-                    initialReelTarget = selectedReelTarget,
-                    onConsumeReelTarget = { selectedReelTarget = null },
-                    onOpenSpinAndSettings = { showSpinAndSettings = true }
-                )
-
-                MainTab.CHATS -> ChatListScreen(
-                    repository = repository,
-                    onBackClick = { stepBackInTabs() },
-                    onOpenChat = { chatId: String, peerUsername: String ->
-                        activeChatId = chatId
-                        activeChatPeer = peerUsername
-                    },
-                    onSelectBottomRoute = { route ->
-                        when (route) {
-                            "home" -> switchTab(MainTab.HOME)
-                            "explore" -> switchTab(MainTab.EXPLORE)
-                            "reels" -> switchTab(MainTab.REELS)
-                            "profile" -> switchTab(MainTab.PROFILE)
+                    MainTab.CREATE -> HomeFeedScreen(
+                        repository = repository,
+                        onOpenReels = { switchTab(MainTab.REELS) },
+                        onOpenMessages = { switchTab(MainTab.CHATS) },
+                        onOpenCreateStory = {
+                            storyOriginTab = MainTab.HOME
+                            showStoryStudio = true
                         }
-                    }
-                )
+                    )
 
-                MainTab.PROFILE -> ProfileScreen(
-                    repository = repository,
-                    onOpenSettings = { showSpinAndSettings = true },
-                    onOpenReel = { target ->
-                        selectedReelTarget = target
-                        switchTab(MainTab.REELS)
-                    },
-                    onAddAccount = { showAuth = true },
-                    onCreateAccount = { showAuth = true },
-                    onSwitchAccount = { _ -> showAuth = true }
-                )
+                    MainTab.REELS -> ReelsScreen(
+                        repository = repository,
+                        initialReelTarget = selectedReelTarget,
+                        onConsumeReelTarget = {
+                            selectedReelTarget = null
+                            animateReelEntry = false
+                        },
+                        onOpenSpinAndSettings = { showSpinAndSettings = true }
+                    )
+
+                    MainTab.CHATS -> ChatListScreen(
+                        repository = repository,
+                        onBackClick = { stepBackInTabs() },
+                        onOpenChat = { chatId: String, peerUsername: String ->
+                            activeChatId = chatId
+                            activeChatPeer = peerUsername
+                        },
+                        onSelectBottomRoute = { route ->
+                            when (route) {
+                                "home" -> switchTab(MainTab.HOME)
+                                "explore" -> switchTab(MainTab.EXPLORE)
+                                "reels" -> switchTab(MainTab.REELS)
+                                "profile" -> switchTab(MainTab.PROFILE)
+                            }
+                        }
+                    )
+
+                    MainTab.PROFILE -> ProfileScreen(
+                        repository = repository,
+                        onOpenSettings = { showSpinAndSettings = true },
+                        onOpenReel = { target ->
+                            selectedReelTarget = target
+                            animateReelEntry = true
+                            switchTab(MainTab.REELS)
+                        },
+                        onAddAccount = { showAuth = true },
+                        onCreateAccount = { showAuth = true },
+                        onSwitchAccount = { _ -> showAuth = true }
+                    )
+                }
             }
         }
     }
