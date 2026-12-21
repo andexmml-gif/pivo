@@ -59,9 +59,6 @@ private enum class MainTab(val label: String, val icon: ImageVector, val route: 
     PROFILE("Profile", Icons.Default.Person, "profile")
 }
 
-// Un tabs ki screens apna khud ka ModernPivoBottomBar dikhati hain,
-// isliye in par global bottom bar hide rahega.
-// Agar kisi aur tab par bhi double bar aaye to usse yahan add kar do.
 private val TabsWithOwnBottomBar = setOf(MainTab.EXPLORE, MainTab.CHATS)
 
 class MainActivity : ComponentActivity() {
@@ -261,7 +258,18 @@ private fun PivoRootApp(repository: PivoRepository) {
             repository = repository,
             chatId = currentChatId,
             peerUsername = activeChatPeer,
-            onBackClick = { activeChatId = null }
+            onBackClick = { activeChatId = null },
+            onOpenReel = { reelId, videoUrl ->
+                val target = reelId.trim().ifBlank { videoUrl.trim() }
+                activeChatId = null
+                if (target.isNotBlank()) {
+                    if (currentTab != MainTab.REELS) {
+                        tabHistory.add(currentTab)
+                    }
+                    selectedReelTarget = target
+                    currentTab = MainTab.REELS
+                }
+            }
         )
         return
     }
