@@ -122,11 +122,11 @@ fun ChatListScreen(
     }
     val allUsers: ArrayList<PivoUser> by usersFlow.collectAsState(initial = ArrayList())
 
-    var liveChatDocs by remember { mutableStateOf<List>>(emptyList()) }
+    var liveChatDocs by remember { mutableStateOf(emptyList>()) }
     var isLoadingChats by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
-    var localPinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var localDeletedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localPinnedIds by remember { mutableStateOf(emptySet<String>()) }
+    var localDeletedIds by remember { mutableStateOf(emptySet<String>()) }
     var menuTarget by remember { mutableStateOf<ChatThreadUi?>(null) }
     var showStudioEditor by remember { mutableStateOf(false) }
 
