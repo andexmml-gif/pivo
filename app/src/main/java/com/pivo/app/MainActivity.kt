@@ -64,7 +64,7 @@ import com.pivo.app.update.PivoUpdateInfo
 import com.pivo.app.update.PivoUpdater
 import kotlinx.coroutines.flow.catch
 
-private const val PIVO_VERSION_JSON_URL = "https://YOUR_WEBSITE/pivo/version.json"
+private const val PIVO_VERSION_JSON_URL = "https://andexmml-gif.github.io/Pivo-web/version.json"
 
 private enum class MainTab(val label: String, val icon: ImageVector, val route: String) {
     HOME("Home", Icons.Default.Home, "home"),
@@ -116,7 +116,9 @@ private fun PivoRootApp(repository: PivoRepository) {
     val currentVersionCode = remember { PivoUpdater.getCurrentVersionCode(context) }
 
     LaunchedEffect(Unit) {
-        if (PIVO_VERSION_JSON_URL.contains("YOUR_WEBSITE")) return@LaunchedEffect
+        if (PIVO_VERSION_JSON_URL.contains("YOUR_WEBSITE") || PIVO_VERSION_JSON_URL.isBlank()) {
+            return@LaunchedEffect
+        }
         val remote = PivoUpdater.checkForUpdate(PIVO_VERSION_JSON_URL)
         if (remote != null && remote.versionCode > currentVersionCode) {
             pendingUpdate = remote
