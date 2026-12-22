@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,8 +40,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
@@ -52,10 +56,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pivo.app.data.repository.PivoRepository
+import com.pivo.app.update.PivoNotificationSounds
+import com.pivo.app.update.PivoSoundOption
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -98,6 +107,7 @@ private enum class SettingsSubPage {
     MAIN,
     PRIVACY_SECURITY,
     NOTIFICATIONS,
+    NOTIFICATION_SOUNDS,
     DARK_MODE,
     HELP_CONTACT,
     RELEASE_STATUS,
@@ -122,6 +132,7 @@ fun SpinAndSettingsView(
     var activePage by remember { mutableStateOf(SettingsSubPage.MAIN) }
     var darkModeEnabled by remember(isAppDarkMode) { mutableStateOf(isAppDarkMode) }
     var notificationsEnabled by remember { mutableStateOf(true) }
+    var selectedSound by remember { mutableStateOf(PivoNotificationSounds.getSelectedSound(context)) }
     var releaseStatusText by remember { mutableStateOf("Tap button to check latest release config") }
     var isCheckingRelease by remember { mutableStateOf(false) }
 
@@ -360,7 +371,11 @@ fun SpinAndSettingsView(
                                         icon = Icons.Default.Notifications,
                                         accentTint = NeonViolet,
                                         title = "Notifications",
-                                        subtitle = if (notificationsEnabled) "Enabled" else "Muted",
+                                        subtitle = if (notificationsEnabled) {
+                                            "Enabled • ${selectedSound.title}"
+                                        } else {
+                                            "Muted"
+                                        },
                                         onClick = { activePage = SettingsSubPage.NOTIFICATIONS }
                                     )
                                     RowDivider()
@@ -520,7 +535,7 @@ fun SpinAndSettingsView(
                     SettingsSubPage.NOTIFICATIONS -> {
                         SubPageScaffold(
                             title = "Notifications",
-                            subtitle = "Manage alert preferences",
+                            subtitle = "Manage alert preferences & tones",
                             onBack = { activePage = SettingsSubPage.MAIN }
                         ) {
                             item {
@@ -566,12 +581,46 @@ fun SpinAndSettingsView(
                                 }
                             }
                             item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(CardSurface.copy(alpha = 0.92f))
+                                        .border(1.dp, NeonViolet.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+                                ) {
+                                    SettingsRow(
+                                        icon = Icons.Default.MusicNote,
+                                        accentTint = ElectricCyan,
+                                        title = "Notification Sounds",
+                                        subtitle = "Selected: ${selectedSound.title}",
+                                        onClick = { activePage = SettingsSubPage.NOTIFICATION_SOUNDS }
+                                    )
+                                }
+                            }
+                            item {
                                 SubPagePlaceholderCard(
                                     title = "Notification Categories",
-                                    description = "Detailed notification filters will be available here soon."
+                                    description = "Selected tone messages, updates, reels aur auto alerts ke channels par apply hota hai."
                                 )
                             }
                         }
+                    }
+
+                    SettingsSubPage.NOTIFICATION_SOUNDS -> {
+                        NotificationSoundsSubPage(
+                            context = context,
+                            selectedSound = selectedSound,
+                            onSelectSound = { option ->
+                                selectedSound = option
+                                PivoNotificationSounds.setSelectedSound(context, option)
+                                Toast.makeText(
+                                    context,
+                                    "Notification sound set: ${option.title}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onBack = { activePage = SettingsSubPage.NOTIFICATIONS }
+                        )
                     }
 
                     SettingsSubPage.DARK_MODE -> {
@@ -913,6 +962,122 @@ fun SpinAndSettingsView(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationSoundsSubPage(
+    context: Context,
+    selectedSound: PivoSoundOption,
+    onSelectSound: (PivoSoundOption) -> Unit,
+    onBack: () -> Unit
+) {
+    var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun playPreview(option: PivoSoundOption) {
+        activePlayer?.runCatching {
+            stop()
+            release()
+        }
+        activePlayer = MediaPlayer.create(context, option.rawResId)?.apply {
+            setOnCompletionListener { mp ->
+                mp.release()
+                if (activePlayer === mp) activePlayer = null
+            }
+            start()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activePlayer?.runCatching {
+                stop()
+                release()
+            }
+            activePlayer = null
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            CosmicTopBar(
+                title = "Notification Sounds",
+                subtitle = "Messages, updates, reels aur auto alerts ke liye tone chuno",
+                onBackClick = onBack
+            )
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(CardSurface.copy(alpha = 0.92f))
+                    .border(1.dp, NeonViolet.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+            ) {
+                PivoSoundOption.entries.forEachIndexed { index, option ->
+                    val isSelected = option == selectedSound
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectSound(option)
+                                playPreview(option)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = MagentaGlow,
+                                unselectedColor = SecondaryInk
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.title,
+                                color = PrimaryInk,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "${option.id}.mp3",
+                                color = SecondaryInk.copy(alpha = 0.78f),
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(VoidBg.copy(alpha = 0.7f))
+                                .border(1.dp, NeonViolet.copy(alpha = 0.4f), CircleShape)
+                                .clickable { playPreview(option) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Preview ${option.title}",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (index < PivoSoundOption.entries.lastIndex) {
+                        RowDivider()
                     }
                 }
             }
