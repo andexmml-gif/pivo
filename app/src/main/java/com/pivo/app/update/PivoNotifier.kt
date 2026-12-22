@@ -49,4 +49,40 @@ object PivoNotifier {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(tag, kind.baseId + (body.hashCode() and 0xFF), notification)
     }
+
+    fun notifyMessage(context: Context, senderName: String, messageText: String) {
+        show(
+            context = context,
+            kind = Kind.CHAT,
+            title = senderName,
+            body = messageText
+        )
+    }
+
+    fun notifyAutoUpdate(context: Context) {
+        val lines = listOf(
+            "Naya drop ready hai — PIVO ka fresh build check kar lo.",
+            "Speed aur smoothness dono upgrade ho gaye hain, update miss mat karna.",
+            "Chhota sa update, bada upgrade — naya version live hai."
+        )
+        show(
+            context = context,
+            kind = Kind.UPDATE,
+            title = "PIVO Update",
+            body = lines.random()
+        )
+    }
+
+    fun notifyAutoReels(context: Context) {
+        val lines = listOf(
+            "Feed garam hai — aaj ke trending reels dekhne ka time aa gaya.",
+            "Kisi ne tumhari vibe match kar li hai, ek swipe aur banta hai."
+        )
+        show(
+            context = context,
+            kind = Kind.REELS,
+            title = "Fresh Reels",
+            body = lines.random()
+        )
+    }
 }
