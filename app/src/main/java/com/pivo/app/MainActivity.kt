@@ -24,9 +24,13 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -56,7 +60,11 @@ import com.pivo.app.ui.screens.UploadedVideoEntry
 import com.pivo.app.ui.screens.UserProfileScreen
 import com.pivo.app.ui.theme.PivoTheme
 import com.pivo.app.ui.theme.VoidBlack
+import com.pivo.app.update.PivoUpdateInfo
+import com.pivo.app.update.PivoUpdater
 import kotlinx.coroutines.flow.catch
+
+private const val PIVO_VERSION_JSON_URL = "https://YOUR_WEBSITE/pivo/version.json"
 
 private enum class MainTab(val label: String, val icon: ImageVector, val route: String) {
     HOME("Home", Icons.Default.Home, "home"),
@@ -103,6 +111,17 @@ private fun PivoRootApp(repository: PivoRepository) {
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
     var animateReelEntry by remember { mutableStateOf(false) }
+
+    var pendingUpdate by remember { mutableStateOf<PivoUpdateInfo?>(null) }
+    val currentVersionCode = remember { PivoUpdater.getCurrentVersionCode(context) }
+
+    LaunchedEffect(Unit) {
+        if (PIVO_VERSION_JSON_URL.contains("YOUR_WEBSITE")) return@LaunchedEffect
+        val remote = PivoUpdater.checkForUpdate(PIVO_VERSION_JSON_URL)
+        if (remote != null && remote.versionCode > currentVersionCode) {
+            pendingUpdate = remote
+        }
+    }
 
     var visitedUserProfile by remember { mutableStateOf<PivoUser?>(null) }
     var visitedUserReels by remember { mutableStateOf<List<UploadedVideoEntry>>(emptyList()) }
@@ -184,6 +203,46 @@ private fun PivoRootApp(repository: PivoRepository) {
         onDispose {
             auth.removeAuthStateListener(listener)
         }
+    }
+
+    pendingUpdate?.let { info ->
+        AlertDialog(
+            onDismissRequest = { if (!info.mandatory) pendingUpdate = null },
+            title = { Text("Update PIVO (${info.versionName})") },
+            text = { Text(info.notes.ifBlank { "A new version of PIVO is available." }) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (!PivoUpdater.canInstallApks(context)) {
+                            PivoUpdater.openUnknownSourcesSettings(context)
+                            Toast.makeText(
+                                context,
+                                "Allow install from this source, then tap Update again",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            PivoUpdater.downloadAndInstall(
+                                context = context,
+                                info = info,
+                                onDownloadStarted = {
+                                    Toast.makeText(context, "Downloading PIVO update...", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            pendingUpdate = null
+                        }
+                    }
+                ) {
+                    Text("Update")
+                }
+            },
+            dismissButton = {
+                if (!info.mandatory) {
+                    TextButton(onClick = { pendingUpdate = null }) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
     }
 
     BackHandler(enabled = !showAuth && visitedUserProfile != null) {
