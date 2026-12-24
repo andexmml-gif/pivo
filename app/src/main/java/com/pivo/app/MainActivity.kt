@@ -2,6 +2,8 @@ package com.pivo.app
 
 import android.content.Context
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -14,9 +16,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddCircle
@@ -25,6 +35,8 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,10 +49,17 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.google.firebase.auth.FirebaseAuth
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
@@ -62,9 +81,18 @@ import com.pivo.app.ui.theme.PivoTheme
 import com.pivo.app.ui.theme.VoidBlack
 import com.pivo.app.update.PivoUpdateInfo
 import com.pivo.app.update.PivoUpdater
+import java.util.Locale
 import kotlinx.coroutines.flow.catch
 
 private const val PIVO_VERSION_JSON_URL = "https://andexmml-gif.github.io/Pivo-web/version.json"
+private const val PREFS_PIVO_NOTICES = "pivo_notices_prefs"
+private const val KEY_POST_LOGIN_BETA_SHOWN = "shown_post_login_beta_v1"
+
+private const val POST_LOGIN_BETA_VOICE_HI =
+    "PIVO में आपका स्वागत है! हम जानते हैं कि अभी हम शुरुआत में हैं, इसलिए ऐप में ग्लिच या बग आना एक आम बात है। हम इसे एक से दो अपडेट्स में ठीक कर देंगे। आप पहले हमारा पूरा ऐप इस्तेमाल कर लें, फिर बाद में अगर कोई ग्लिच दिखे तो सेटिंग्स में जाकर सबसे नीचे फ़ीडबैक वाले ऑप्शन पर क्लिक करके ईमेल या व्हाट्सएप पर भेज दें।"
+
+private const val POST_LOGIN_BETA_VOICE_EN =
+    "Welcome to PIVO! We know we are just getting started, so occasional glitches and bugs are normal. We will fix them within one to two updates. Please explore the full app first, and if you spot any glitch later, go to Settings, scroll to the bottom, tap Feedback, and send it via email or WhatsApp."
 
 private enum class MainTab(val label: String, val icon: ImageVector, val route: String) {
     HOME("Home", Icons.Default.Home, "home"),
@@ -112,6 +140,11 @@ private fun PivoRootApp(repository: PivoRepository) {
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
     var animateReelEntry by remember { mutableStateOf(false) }
 
+    val noticePrefs = remember {
+        context.getSharedPreferences(PREFS_PIVO_NOTICES, Context.MODE_PRIVATE)
+    }
+    var showPostLoginBetaPopup by remember { mutableStateOf(false) }
+
     var pendingUpdate by remember { mutableStateOf<PivoUpdateInfo?>(null) }
     val currentVersionCode = remember { PivoUpdater.getCurrentVersionCode(context) }
 
@@ -142,6 +175,23 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     val allUsersFlow = remember { repository.getAllUsersFlow().catch { emit(ArrayList()) } }
     val allUsers by allUsersFlow.collectAsState(initial = ArrayList())
+
+    fun maybeShowPostLoginBetaPopup() {
+        if (!noticePrefs.getBoolean(KEY_POST_LOGIN_BETA_SHOWN, false)) {
+            showPostLoginBetaPopup = true
+        }
+    }
+
+    fun dismissPostLoginBetaPopup() {
+        noticePrefs.edit().putBoolean(KEY_POST_LOGIN_BETA_SHOWN, true).apply()
+        showPostLoginBetaPopup = false
+    }
+
+    LaunchedEffect(showAuth, auth.currentUser?.uid) {
+        if (!showAuth && auth.currentUser != null) {
+            maybeShowPostLoginBetaPopup()
+        }
+    }
 
     fun switchTab(target: MainTab) {
         visitedUserProfile = null
@@ -199,7 +249,11 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            showAuth = firebaseAuth.currentUser == null
+            val isLoggedOut = firebaseAuth.currentUser == null
+            showAuth = isLoggedOut
+            if (!isLoggedOut) {
+                maybeShowPostLoginBetaPopup()
+            }
         }
         auth.addAuthStateListener(listener)
         onDispose {
@@ -302,6 +356,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                 visitedUserReels = emptyList()
                 tabHistory.clear()
                 currentTab = MainTab.HOME
+                maybeShowPostLoginBetaPopup()
             }
         )
         return
@@ -533,6 +588,328 @@ private fun PivoRootApp(repository: PivoRepository) {
                         onCreateAccount = { showAuth = true },
                         onSwitchAccount = { _ -> showAuth = true }
                     )
+                }
+            }
+
+            if (showPostLoginBetaPopup) {
+                PivoPostLoginBetaDialog(
+                    onDismiss = { dismissPostLoginBetaPopup() },
+                    onOpenSettingsFeedback = {
+                        dismissPostLoginBetaPopup()
+                        showSpinAndSettings = true
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PivoPostLoginBetaDialog(
+    onDismiss: () -> Unit,
+    onOpenSettingsFeedback: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedLang by remember { mutableStateOf("hi") }
+    var isSpeaking by remember { mutableStateOf(false) }
+    var isReady by remember { mutableStateOf(false) }
+    var activeQueueLang by remember { mutableStateOf<String?>(null) }
+    var userStoppedOrDismissed by remember { mutableStateOf(false) }
+
+    val glassPurple = Color(0xFF140924)
+    val neonPink = Color(0xFFEC4899)
+    val neonPurple = Color(0xFFA855F7)
+
+    val tts = remember {
+        lateinit var engine: TextToSpeech
+        val listener = TextToSpeech.OnInitListener { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        isSpeaking = true
+                        activeQueueLang = when (utteranceId) {
+                            "pivo_beta_en_auto", "pivo_beta_en_manual" -> "en"
+                            "pivo_beta_hi_auto", "pivo_beta_hi_manual" -> "hi"
+                            else -> activeQueueLang
+                        }
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        if (userStoppedOrDismissed) {
+                            isSpeaking = false
+                            activeQueueLang = null
+                            return
+                        }
+                        if (utteranceId == "pivo_beta_hi_auto") {
+                            engine.playSilentUtterance(650L, TextToSpeech.QUEUE_ADD, "pivo_beta_gap")
+                            val enVoice = engine.voices?.firstOrNull { v ->
+                                v.locale.language == "en" && !v.isNetworkConnectionRequired
+                            }
+                            if (enVoice != null) engine.voice = enVoice else engine.language = Locale.US
+                            engine.setSpeechRate(0.96f)
+                            engine.setPitch(1.0f)
+                            engine.speak(
+                                POST_LOGIN_BETA_VOICE_EN,
+                                TextToSpeech.QUEUE_ADD,
+                                null,
+                                "pivo_beta_en_auto"
+                            )
+                        } else {
+                            isSpeaking = false
+                            activeQueueLang = null
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        isSpeaking = false
+                        activeQueueLang = null
+                    }
+                })
+                isReady = true
+            }
+        }
+        engine = try {
+            TextToSpeech(context, listener, "com.google.android.tts")
+        } catch (_: Exception) {
+            TextToSpeech(context, listener)
+        }
+        engine
+    }
+
+    fun applyVoiceForLang(lang: String) {
+        if (lang == "en") {
+            val enVoice = tts.voices?.firstOrNull { v ->
+                v.locale.language == "en" && !v.isNetworkConnectionRequired
+            }
+            if (enVoice != null) tts.voice = enVoice else tts.language = Locale.US
+            tts.setSpeechRate(0.96f)
+            tts.setPitch(1.0f)
+        } else {
+            val res = tts.setLanguage(Locale("hi", "IN"))
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.language = Locale.US
+            }
+            val bestHi = tts.voices?.firstOrNull { v ->
+                v.locale.language == "hi" && !v.isNetworkConnectionRequired &&
+                    (v.name.contains("network", ignoreCase = true) ||
+                        v.name.contains("hif", ignoreCase = true) ||
+                        v.name.contains("default", ignoreCase = true))
+            } ?: tts.voices?.firstOrNull { it.locale.language == "hi" }
+            if (bestHi != null) tts.voice = bestHi
+            tts.setSpeechRate(0.92f)
+            tts.setPitch(1.0f)
+        }
+    }
+
+    fun speakSingle(lang: String, isAutoSequence: Boolean) {
+        if (!isReady) return
+        userStoppedOrDismissed = false
+        applyVoiceForLang(lang)
+        val text = if (lang == "en") POST_LOGIN_BETA_VOICE_EN else POST_LOGIN_BETA_VOICE_HI
+        val utteranceId = if (isAutoSequence && lang == "hi") {
+            "pivo_beta_hi_auto"
+        } else if (lang == "en") {
+            "pivo_beta_en_manual"
+        } else {
+            "pivo_beta_hi_manual"
+        }
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    LaunchedEffect(isReady) {
+        if (isReady && !userStoppedOrDismissed) {
+            speakSingle(lang = "hi", isAutoSequence = true)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            userStoppedOrDismissed = true
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
+    fun closeWithStop(action: () -> Unit) {
+        userStoppedOrDismissed = true
+        isSpeaking = false
+        activeQueueLang = null
+        tts.stop()
+        action()
+    }
+
+    Dialog(onDismissRequest = { closeWithStop(onDismiss) }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(neonPink.copy(alpha = 0.65f), neonPurple.copy(alpha = 0.65f))
+                    )
+                )
+                .padding(1.5.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.5.dp))
+                    .background(glassPurple)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(neonPurple.copy(alpha = 0.22f))
+                            .border(1.dp, neonPink.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "PIVO • EARLY BETA",
+                            color = Color(0xFFF5D0FE),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF281242))
+                            .clickable {
+                                if (isSpeaking) {
+                                    userStoppedOrDismissed = true
+                                    isSpeaking = false
+                                    activeQueueLang = null
+                                    tts.stop()
+                                } else if (!isReady) {
+                                    Toast.makeText(context, "Voice loading...", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    speakSingle(lang = selectedLang, isAutoSequence = false)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (isSpeaking) "■ Stop" else "🔊 Voice",
+                            color = Color(0xFFF472B6),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("hi" to "हिन्दी (Default)", "en" to "English").forEach { (code, label) ->
+                        val active = selectedLang == code
+                        val playingThis = isSpeaking && activeQueueLang == code
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (active) neonPurple.copy(alpha = 0.35f) else Color(0xFF1D1030)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (active) neonPink else Color.White.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    selectedLang = code
+                                    if (isReady) {
+                                        speakSingle(lang = code, isAutoSequence = false)
+                                    }
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (playingThis) "$label •" else label,
+                                color = if (active) Color.White else Color(0xFFC4B5FD),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (selectedLang == "en") "Welcome to PIVO!" else "PIVO में आपका स्वागत है!",
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0D0618).copy(alpha = 0.85f))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (selectedLang == "en") {
+                            "We know we are just getting started, so occasional glitches and bugs are normal. We will fix them within 1 to 2 updates."
+                        } else {
+                            "हम जानते हैं कि अभी हम शुरुआत में हैं, इसलिए ऐप में ग्लिच या बग आना एक आम बात है। हम इसे 1 से 2 अपडेट्स में ठीक कर देंगे।"
+                        },
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Text(
+                        text = if (selectedLang == "en") {
+                            "Please explore the full app first. If you spot any glitch later, go to Settings, scroll to the bottom, tap Feedback, and send it via email or WhatsApp."
+                        } else {
+                            "आप पहले हमारा पूरा ऐप इस्तेमाल कर लें — फिर बाद में अगर कोई ग्लिच दिखे, तो सेटिंग्स में जाकर सबसे नीचे फ़ीडबैक वाले ऑप्शन पर क्लिक करके ईमेल या WhatsApp पर भेज दें।"
+                        },
+                        color = Color(0xFFE879F9),
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { closeWithStop(onDismiss) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (selectedLang == "en") "Use App" else "ऐप इस्तेमाल करें",
+                            color = Color(0xFFC4B5FD),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Button(
+                        onClick = { closeWithStop(onOpenSettingsFeedback) },
+                        modifier = Modifier.weight(1.25f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = neonPurple)
+                    ) {
+                        Text(
+                            text = if (selectedLang == "en") "Go to Settings" else "सेटिंग्स में जाएं",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
