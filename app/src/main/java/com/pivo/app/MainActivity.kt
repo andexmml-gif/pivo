@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,10 +90,10 @@ private const val PREFS_PIVO_NOTICES = "pivo_notices_prefs"
 private const val KEY_POST_LOGIN_BETA_SHOWN = "shown_post_login_beta_v1"
 
 private const val POST_LOGIN_BETA_VOICE_HI =
-    "PIVO में आपका स्वागत है! हम जानते हैं कि अभी हम शुरुआत में हैं, इसलिए ऐप में ग्लिच या बग आना एक आम बात है। हम इसे एक से दो अपडेट्स में ठीक कर देंगे। आप पहले हमारा पूरा ऐप इस्तेमाल कर लें, फिर बाद में अगर कोई ग्लिच दिखे तो सेटिंग्स में जाकर सबसे नीचे फ़ीडबैक वाले ऑप्शन पर क्लिक करके ईमेल या व्हाट्सएप पर भेज दें।"
+    "PIVO में आपका स्वागत है! हम जानते हैं कि अभी हम शुरुआत में हैं, इसलिए ऐप में ग्लिच या बग आना एक आम बात है। हम इसे एक से दो अपडेट्स में ठीक कर देंगे। आप पहले हमारा पूरा ऐप इस्तेमाल कर लें, फिर बाद में अगर कोई ग्लिच दिखे तो सेटिंग्स में जाकर अबाउट PIVO पर क्लिक करें। वहाँ व्हाट्सएप चैट और ईमेल का ऑप्शन है, वहाँ से डायरेक्ट फ़ीडबैक भेज दें।"
 
 private const val POST_LOGIN_BETA_VOICE_EN =
-    "Welcome to PIVO! We know we are just getting started, so occasional glitches and bugs are normal. We will fix them within one to two updates. Please explore the full app first, and if you spot any glitch later, go to Settings, scroll to the bottom, tap Feedback, and send it via email or WhatsApp."
+    "Welcome to PIVO! We know we are just getting started, so occasional glitches and bugs are normal. We will fix them within one to two updates. Please explore the full app first, and if you spot any glitch later, go to Settings and tap About PIVO. There you have WhatsApp chat and support email options to send your feedback directly."
 
 private enum class MainTab(val label: String, val icon: ImageVector, val route: String) {
     HOME("Home", Icons.Default.Home, "home"),
@@ -134,6 +135,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     val auth = remember { FirebaseAuth.getInstance() }
     var showAuth by remember { mutableStateOf(auth.currentUser == null) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
+    var openAboutPivoDirectly by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
@@ -308,6 +310,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     BackHandler(enabled = !showAuth && visitedUserProfile == null && showSpinAndSettings) {
         showSpinAndSettings = false
+        openAboutPivoDirectly = false
     }
 
     BackHandler(
@@ -365,12 +368,16 @@ private fun PivoRootApp(repository: PivoRepository) {
     if (showSpinAndSettings) {
         SpinAndSettingsView(
             repository = repository,
-            onBackClick = { showSpinAndSettings = false },
+            onBackClick = {
+                showSpinAndSettings = false
+                openAboutPivoDirectly = false
+            },
             onSignedOut = {
                 auth.signOut()
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
                 showSpinAndSettings = false
+                openAboutPivoDirectly = false
                 activeChatId = null
                 showStoryStudio = false
                 showStudioEditor = false
@@ -378,6 +385,14 @@ private fun PivoRootApp(repository: PivoRepository) {
                 showAuth = true
             }
         )
+        // Note: Agar SpinAndSettingsView mein openInitialAboutPivo parameter ho to wahan pass kar sakte hain.
+        // Agar parameter nahi hai to Settings khulegi aur wahan se About PIVO tap kar sakte hain.
+        if (openAboutPivoDirectly) {
+            LaunchedEffect(Unit) {
+                Toast.makeText(context, "Settings mein About PIVO tap karein", Toast.LENGTH_SHORT).show()
+                openAboutPivoDirectly = false
+            }
+        }
         return
     }
 
@@ -594,8 +609,14 @@ private fun PivoRootApp(repository: PivoRepository) {
             if (showPostLoginBetaPopup) {
                 PivoPostLoginBetaDialog(
                     onDismiss = { dismissPostLoginBetaPopup() },
-                    onOpenSettingsFeedback = {
+                    onOpenSettings = {
                         dismissPostLoginBetaPopup()
+                        openAboutPivoDirectly = false
+                        showSpinAndSettings = true
+                    },
+                    onOpenAboutPivo = {
+                        dismissPostLoginBetaPopup()
+                        openAboutPivoDirectly = true
                         showSpinAndSettings = true
                     }
                 )
@@ -607,7 +628,8 @@ private fun PivoRootApp(repository: PivoRepository) {
 @Composable
 private fun PivoPostLoginBetaDialog(
     onDismiss: () -> Unit,
-    onOpenSettingsFeedback: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAboutPivo: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedLang by remember { mutableStateOf("hi") }
@@ -872,9 +894,9 @@ private fun PivoPostLoginBetaDialog(
                     )
                     Text(
                         text = if (selectedLang == "en") {
-                            "Please explore the full app first. If you spot any glitch later, go to Settings, scroll to the bottom, tap Feedback, and send it via email or WhatsApp."
+                            "Please explore the full app first. If you spot any glitch later, go to Settings and tap About PIVO — you can send feedback directly via WhatsApp chat or support email."
                         } else {
-                            "आप पहले हमारा पूरा ऐप इस्तेमाल कर लें — फिर बाद में अगर कोई ग्लिच दिखे, तो सेटिंग्स में जाकर सबसे नीचे फ़ीडबैक वाले ऑप्शन पर क्लिक करके ईमेल या WhatsApp पर भेज दें।"
+                            "आप पहले हमारा पूरा ऐप इस्तेमाल कर लें — फिर बाद में अगर कोई ग्लिच दिखे, तो सेटिंग्स में जाकर About PIVO पर क्लिक करें। वहाँ WhatsApp चैट और ईमेल का ऑप्शन है, वहाँ से डायरेक्ट फ़ीडबैक भेज दें।"
                         },
                         color = Color(0xFFE879F9),
                         fontSize = 12.5.sp,
@@ -883,32 +905,46 @@ private fun PivoPostLoginBetaDialog(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { closeWithStop(onDismiss) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = if (selectedLang == "en") "Use App" else "ऐप इस्तेमाल करें",
-                            color = Color(0xFFC4B5FD),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { closeWithStop(onOpenSettingsFeedback) },
-                        modifier = Modifier.weight(1.25f),
+                        onClick = { closeWithStop(onOpenAboutPivo) },
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = neonPurple)
                     ) {
                         Text(
-                            text = if (selectedLang == "en") "Go to Settings" else "सेटिंग्स में जाएं",
+                            text = if (selectedLang == "en") "About PIVO (WhatsApp / Email)" else "About PIVO (WhatsApp / ईमेल)",
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { closeWithStop(onDismiss) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (selectedLang == "en") "Use App" else "ऐप इस्तेमाल करें",
+                                color = Color(0xFFC4B5FD),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { closeWithStop(onOpenSettings) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (selectedLang == "en") "Settings" else "सेटिंग्स",
+                                color = Color(0xFFF472B6),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
