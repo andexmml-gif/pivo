@@ -1,6 +1,8 @@
 package com.pivo.app.ui.screens
 
 import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -52,8 +54,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
 import com.pivo.app.ui.theme.GoldCoin
@@ -89,6 +94,12 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+
+private const val HARD_SIGNUP_VOICE =
+    "Sun be naye user, pehle apna Full Name daal, fir unique Username chun. Uske baad Mobile ya Email, DOB aur Gender select kar, Password bana aur Sign up daba."
+
+private const val HARD_RESET_VOICE =
+    "Password bhool gaya? Pehle wahi Email ya Username daal, fir Forgot password daba. Inbox mein na mile toh Spam folder check kar, link wahin milega."
 
 private data class IndianLanguageOption(
     val code: String,
@@ -146,6 +157,7 @@ fun AuthScreen(
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var isSendingReset by remember { mutableStateOf(false) }
 
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingUsername by remember { mutableStateOf(false) }
@@ -429,7 +441,7 @@ fun AuthScreen(
                                                     "coins" to 100L,
                                                     "isVerified" to false
                                                 ),
-                                                com.google.firebase.firestore.SetOptions.merge()
+                                                SetOptions.merge()
                                             )
                                             cacheAccountSession(
                                                 uid = uid,
@@ -859,29 +871,37 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.End
                     ) {
                         Text(
-                            text = "Forgot password?",
+                            text = if (isSendingReset) "Sending reset..." else "Forgot password?",
                             color = Color(0xFFE879F9),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             textDecoration = TextDecoration.Underline,
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.clickable(enabled = !isSendingReset && !isSubmitting) {
                                 val input = identifierInput.trim()
                                 if (input.isEmpty()) {
                                     Toast.makeText(context, "Pehle username ya email daalo", Toast.LENGTH_SHORT).show()
                                     return@clickable
                                 }
+                                isSendingReset = true
                                 resolveEmailFromIdentifier(
                                     rawInput = input,
                                     onResolved = { targetEmail ->
                                         auth.sendPasswordResetEmail(targetEmail)
                                             .addOnSuccessListener {
-                                                Toast.makeText(context, "Reset link sent: $targetEmail", Toast.LENGTH_LONG).show()
+                                                isSendingReset = false
+                                                Toast.makeText(
+                                                    context,
+                                                    "Reset link sent: $targetEmail (Inbox/Spam check karo)",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
                                             }
                                             .addOnFailureListener { err ->
+                                                isSendingReset = false
                                                 Toast.makeText(context, err.message ?: "Reset failed", Toast.LENGTH_SHORT).show()
                                             }
                                     },
                                     onError = { msg ->
+                                        isSendingReset = false
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
                                 )
@@ -1003,6 +1023,13 @@ fun AuthScreen(
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+
+                key(isSignUpMode) {
+                    AuthHardVoiceBar(
+                        isSignUpMode = isSignUpMode,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
             }
@@ -1305,5 +1332,94 @@ fun AuthScreen(
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun AuthHardVoiceBar(
+    isSignUpMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isSpeaking by remember(isSignUpMode) { mutableStateOf(false) }
+    var isReady by remember { mutableStateOf(false) }
+
+    val script = if (isSignUpMode) HARD_SIGNUP_VOICE else HARD_RESET_VOICE
+
+    val tts = remember {
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine.language = Locale("hi", "IN")
+                engine.setSpeechRate(1.06f)
+                engine.setPitch(0.92f)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) { isSpeaking = true }
+                    override fun onDone(utteranceId: String?) { isSpeaking = false }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { isSpeaking = false }
+                })
+                isReady = true
+            }
+        }
+        engine
+    }
+
+    DisposableEffect(isSignUpMode) {
+        onDispose {
+            tts.stop()
+            isSpeaking = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
+    val label = when {
+        isSpeaking -> "Stop Hard Voice"
+        isSignUpMode -> "🔊 Sign Up Rules (Hard)"
+        else -> "🔊 Reset / Spam Guide (Hard)"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1A0B2E))
+            .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .clickable {
+                if (isSpeaking) {
+                    tts.stop()
+                    isSpeaking = false
+                    return@clickable
+                }
+                if (!isReady) {
+                    Toast.makeText(context, "Voice load ho rahi hai...", Toast.LENGTH_SHORT).show()
+                    return@clickable
+                }
+                tts.language = Locale("hi", "IN")
+                tts.setSpeechRate(1.06f)
+                tts.setPitch(0.92f)
+                tts.speak(script, TextToSpeech.QUEUE_FLUSH, null, "pivo_auth_hard")
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFFF472B6),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = script,
+            color = Color(0xFFE2E8F0),
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp
+        )
     }
 }
