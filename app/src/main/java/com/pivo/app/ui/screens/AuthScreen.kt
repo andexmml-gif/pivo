@@ -57,7 +57,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,11 +95,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private const val HARD_SIGNUP_VOICE =
-    "Sun be naye user, pehle apna Full Name daal, fir unique Username chun. Uske baad Mobile ya Email, DOB aur Gender select kar, Password bana aur Sign up daba."
+private const val VOICE_SIGNUP_GUIDE_HI =
+    "पहले अपना पूरा नाम डालें, फिर यूज़रनेम चुनें, जन्मतिथि, मोबाइल या ईमेल और जेंडर चुनें, पासवर्ड बनाएं और साइन अप दबाएं।"
 
-private const val HARD_RESET_VOICE =
-    "Password bhool gaya? Pehle wahi Email ya Username daal, fir Forgot password daba. Inbox mein na mile toh Spam folder check kar, link wahin milega."
+private const val VOICE_LOGIN_GUIDE_HI =
+    "अपना वह ईमेल डालें जिससे आपने पहले अकाउंट बनाया था। नए यूज़र हैं तो नीचे स्क्रॉल करके साइन अप पर क्लिक करें।"
+
+private const val VOICE_LOGIN_EMAIL_HI =
+    "अपना ईमेल डालें जिससे आपने पहले अकाउंट बनाया था।"
+
+private const val VOICE_LOGIN_PASSWORD_HI =
+    "अब अपना वह पासवर्ड डालें जिससे आपने अकाउंट बनाया था, और लॉग इन पर क्लिक करें।"
+
+private const val VOICE_LOGGING_IN_HI =
+    "कृपया प्रतीक्षा करें, आपका अकाउंट लॉग इन हो रहा है।"
+
+private const val VOICE_RESET_NEED_EMAIL_HI =
+    "पहले अपना वह ईमेल डालें जिससे आपने अकाउंट बनाया था।"
+
+private const val VOICE_RESET_GUIDE_HI =
+    "आपकी रीसेट लिंक आपके उस ईमेल पर भेज दी गई है जिससे आपने अकाउंट बनाया था। कृपया इनबॉक्स और स्पैम फ़ोल्डर में ज़रूर चेक कर लें।"
 
 private data class IndianLanguageOption(
     val code: String,
@@ -161,6 +176,30 @@ fun AuthScreen(
 
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingUsername by remember { mutableStateOf(false) }
+
+    var hasSpokenSignUpGuide by remember { mutableStateOf(false) }
+    var voiceGuideTriggerText by remember { mutableStateOf<String?>(null) }
+    var voiceGuideRequestKey by remember { mutableStateOf(0) }
+    var lastSpokenStep by remember { mutableStateOf("") }
+    var lastSpokenAt by remember { mutableStateOf(0L) }
+
+    fun triggerVoice(text: String, cooldownMs: Long = 0L) {
+        val now = System.currentTimeMillis()
+        if (cooldownMs > 0L && text == lastSpokenStep && (now - lastSpokenAt) < cooldownMs) {
+            return
+        }
+        lastSpokenStep = text
+        lastSpokenAt = now
+        voiceGuideTriggerText = text
+        voiceGuideRequestKey += 1
+    }
+
+    LaunchedEffect(isSignUpMode) {
+        if (isSignUpMode && !hasSpokenSignUpGuide) {
+            hasSpokenSignUpGuide = true
+            triggerVoice(VOICE_SIGNUP_GUIDE_HI)
+        }
+    }
 
     fun cacheAccountSession(
         uid: String,
@@ -531,7 +570,37 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A0B2E))
+                        .border(1.dp, neonPurple.copy(alpha = 0.55f), CircleShape)
+                        .clickable {
+                            triggerVoice(
+                                if (isSignUpMode) VOICE_SIGNUP_GUIDE_HI else VOICE_LOGIN_GUIDE_HI
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "🔊",
+                        color = Color(0xFFE879F9),
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "Login Guide",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             Box(
                 contentAlignment = Alignment.Center,
@@ -811,7 +880,13 @@ fun AuthScreen(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { state ->
+                                if (state.isFocused && !isSignUpMode) {
+                                    triggerVoice(VOICE_LOGIN_EMAIL_HI, cooldownMs = 15_000L)
+                                }
+                            },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = inputBg,
                             unfocusedContainerColor = inputBg,
@@ -854,7 +929,13 @@ fun AuthScreen(
                     singleLine = true,
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { state ->
+                            if (state.isFocused && !isSignUpMode) {
+                                triggerVoice(VOICE_LOGIN_PASSWORD_HI, cooldownMs = 15_000L)
+                            }
+                        },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = inputBg,
                         unfocusedContainerColor = inputBg,
@@ -879,6 +960,7 @@ fun AuthScreen(
                             modifier = Modifier.clickable(enabled = !isSendingReset && !isSubmitting) {
                                 val input = identifierInput.trim()
                                 if (input.isEmpty()) {
+                                    triggerVoice(VOICE_RESET_NEED_EMAIL_HI)
                                     Toast.makeText(context, "Pehle username ya email daalo", Toast.LENGTH_SHORT).show()
                                     return@clickable
                                 }
@@ -889,6 +971,7 @@ fun AuthScreen(
                                         auth.sendPasswordResetEmail(targetEmail)
                                             .addOnSuccessListener {
                                                 isSendingReset = false
+                                                triggerVoice(VOICE_RESET_GUIDE_HI)
                                                 Toast.makeText(
                                                     context,
                                                     "Reset link sent: $targetEmail (Inbox/Spam check karo)",
@@ -978,11 +1061,13 @@ fun AuthScreen(
                             } else {
                                 val rawIdentifier = identifierInput.trim()
                                 if (rawIdentifier.isEmpty()) {
+                                    triggerVoice(VOICE_RESET_NEED_EMAIL_HI)
                                     Toast.makeText(context, "Username, email ya phone daalo", Toast.LENGTH_SHORT).show()
                                     return@clickable
                                 }
 
                                 isSubmitting = true
+                                triggerVoice(VOICE_LOGGING_IN_HI)
                                 resolveEmailFromIdentifier(
                                     rawInput = rawIdentifier,
                                     onResolved = { resolvedEmail ->
@@ -1026,12 +1111,12 @@ fun AuthScreen(
                     )
                 }
 
-                key(isSignUpMode) {
-                    AuthHardVoiceBar(
-                        isSignUpMode = isSignUpMode,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                }
+                AuthGuideVoiceBar(
+                    isSignUpMode = isSignUpMode,
+                    externalTriggerText = voiceGuideTriggerText,
+                    externalTriggerKey = voiceGuideRequestKey,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
             }
 
             Row(
@@ -1336,23 +1421,36 @@ fun AuthScreen(
 }
 
 @Composable
-private fun AuthHardVoiceBar(
+private fun AuthGuideVoiceBar(
     isSignUpMode: Boolean,
+    externalTriggerText: String?,
+    externalTriggerKey: Int,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var isSpeaking by remember(isSignUpMode) { mutableStateOf(false) }
+    var isSpeaking by remember { mutableStateOf(false) }
     var isReady by remember { mutableStateOf(false) }
 
-    val script = if (isSignUpMode) HARD_SIGNUP_VOICE else HARD_RESET_VOICE
+    val defaultSpeech = if (isSignUpMode) VOICE_SIGNUP_GUIDE_HI else VOICE_LOGIN_GUIDE_HI
 
     val tts = remember {
         lateinit var engine: TextToSpeech
-        engine = TextToSpeech(context) { status ->
+        val listener = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.SUCCESS) {
-                engine.language = Locale("hi", "IN")
-                engine.setSpeechRate(1.06f)
-                engine.setPitch(0.92f)
+                val res = engine.setLanguage(Locale("hi", "IN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.language = Locale.US
+                }
+                val bestVoice = engine.voices?.firstOrNull { v ->
+                    v.locale.language == "hi" && !v.isNetworkConnectionRequired &&
+                        (v.name.contains("network", ignoreCase = true) ||
+                            v.name.contains("hif", ignoreCase = true) ||
+                            v.name.contains("default", ignoreCase = true))
+                } ?: engine.voices?.firstOrNull { it.locale.language == "hi" }
+                if (bestVoice != null) engine.voice = bestVoice
+
+                engine.setSpeechRate(0.92f)
+                engine.setPitch(1.0f)
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) { isSpeaking = true }
                     override fun onDone(utteranceId: String?) { isSpeaking = false }
@@ -1362,13 +1460,25 @@ private fun AuthHardVoiceBar(
                 isReady = true
             }
         }
+        engine = try {
+            TextToSpeech(context, listener, "com.google.android.tts")
+        } catch (_: Exception) {
+            TextToSpeech(context, listener)
+        }
         engine
     }
 
-    DisposableEffect(isSignUpMode) {
-        onDispose {
-            tts.stop()
-            isSpeaking = false
+    fun speakHindi(text: String) {
+        if (!isReady) return
+        tts.setSpeechRate(0.92f)
+        tts.setPitch(1.0f)
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pivo_auth_hi")
+    }
+
+    LaunchedEffect(externalTriggerKey, isReady) {
+        val msg = externalTriggerText
+        if (isReady && externalTriggerKey > 0 && !msg.isNullOrBlank()) {
+            speakHindi(msg)
         }
     }
 
@@ -1379,47 +1489,36 @@ private fun AuthHardVoiceBar(
         }
     }
 
-    val label = when {
-        isSpeaking -> "Stop Hard Voice"
-        isSignUpMode -> "🔊 Sign Up Rules (Hard)"
-        else -> "🔊 Reset / Spam Guide (Hard)"
-    }
-
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF1A0B2E))
-            .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0xFFA855F7).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .clickable {
                 if (isSpeaking) {
                     tts.stop()
                     isSpeaking = false
-                    return@clickable
+                } else if (!isReady) {
+                    Toast.makeText(context, "आवाज़ तैयार हो रही है...", Toast.LENGTH_SHORT).show()
+                } else {
+                    speakHindi(defaultSpeech)
                 }
-                if (!isReady) {
-                    Toast.makeText(context, "Voice load ho rahi hai...", Toast.LENGTH_SHORT).show()
-                    return@clickable
-                }
-                tts.language = Locale("hi", "IN")
-                tts.setSpeechRate(1.06f)
-                tts.setPitch(0.92f)
-                tts.speak(script, TextToSpeech.QUEUE_FLUSH, null, "pivo_auth_hard")
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = label,
-            color = Color(0xFFF472B6),
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold
+            text = if (isSpeaking) "आवाज़ रोकें" else if (isSignUpMode) "साइन अप वॉइस गाइड" else "लॉग इन वॉइस गाइड",
+            color = Color(0xFFE879F9),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
         )
         Text(
-            text = script,
-            color = Color(0xFFE2E8F0),
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp
+            text = if (isSpeaking) "■" else "🔊",
+            color = Color.White,
+            fontSize = 15.sp
         )
     }
 }
