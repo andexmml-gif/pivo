@@ -4,8 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MusicNote
@@ -88,8 +90,9 @@ import com.pivo.app.update.PivoSoundOption
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-private const val SUPPORT_EMAIL = "pivo.apps.suppport@gmail.com"
+private const val SUPPORT_EMAIL = "pivo.app.support@gmail.com"
 private const val SUPPORT_HELPLINE = "7464963392"
+private const val WHATSAPP_NUMBER = "917464963392"
 
 private val VoidBg = Color(0xFF0B0314)
 private val DeepPlumBg = Color(0xFF160529)
@@ -110,6 +113,7 @@ private enum class SettingsSubPage {
     NOTIFICATION_SOUNDS,
     DARK_MODE,
     HELP_CONTACT,
+    ABOUT_APP,
     RELEASE_STATUS,
     ADMIN_CONTROLS
 }
@@ -128,6 +132,10 @@ fun SpinAndSettingsView(
 
     val userFlow = remember { repository.getCurrentUserFlow().catch { emit(null) } }
     val currentUser by userFlow.collectAsState(initial = null)
+
+    val (versionName, versionCode) = remember(context) {
+        readPackageVersion(context)
+    }
 
     var activePage by remember { mutableStateOf(SettingsSubPage.MAIN) }
     var darkModeEnabled by remember(isAppDarkMode) { mutableStateOf(isAppDarkMode) }
@@ -167,6 +175,14 @@ fun SpinAndSettingsView(
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
         Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun openExternalUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                Toast.makeText(context, "Could not open link", Toast.LENGTH_SHORT).show()
+            }
     }
 
     Box(
@@ -216,7 +232,6 @@ fun SpinAndSettingsView(
                                 )
                             }
 
-                            // Profile + Coins Count Only
                             item {
                                 Column(
                                     modifier = Modifier
@@ -396,6 +411,14 @@ fun SpinAndSettingsView(
                                     )
                                     RowDivider()
                                     SettingsRow(
+                                        icon = Icons.Default.Info,
+                                        accentTint = ElectricCyan,
+                                        title = "About PIVO",
+                                        subtitle = "$versionName ($versionCode) • WhatsApp helpline",
+                                        onClick = { activePage = SettingsSubPage.ABOUT_APP }
+                                    )
+                                    RowDivider()
+                                    SettingsRow(
                                         icon = Icons.Default.SystemUpdate,
                                         accentTint = MagentaGlow,
                                         title = "App Release Status",
@@ -449,6 +472,18 @@ fun SpinAndSettingsView(
                                 }
                             }
                         }
+                    }
+
+                    SettingsSubPage.ABOUT_APP -> {
+                        AboutAppPage(
+                            versionName = versionName,
+                            versionCode = versionCode,
+                            onBack = { activePage = SettingsSubPage.MAIN },
+                            onCopySupport = { label, value, msg ->
+                                copyToClipboard(label, value, msg)
+                            },
+                            onOpenUrl = { url -> openExternalUrl(url) }
+                        )
                     }
 
                     SettingsSubPage.PRIVACY_SECURITY -> {
@@ -752,19 +787,39 @@ fun SpinAndSettingsView(
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Helpline Number",
+                                                    text = "WhatsApp Helpline",
                                                     color = PrimaryInk,
                                                     fontFamily = FontFamily.SansSerif,
                                                     fontWeight = FontWeight.SemiBold,
                                                     fontSize = 14.sp
                                                 )
                                                 Text(
-                                                    text = SUPPORT_HELPLINE,
+                                                    text = "+91 $SUPPORT_HELPLINE",
                                                     color = SecondaryInk,
                                                     fontFamily = FontFamily.SansSerif,
                                                     fontSize = 12.sp
                                                 )
                                             }
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                openExternalUrl(
+                                                    "https://wa.me/$WHATSAPP_NUMBER?text=Hi%20PIVO%20Support%2C%20I%20need%20help%20with%20the%20app."
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(46.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                                        ) {
+                                            Text(
+                                                text = "Chat on WhatsApp",
+                                                color = PrimaryInk,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
 
                                         Button(
@@ -967,6 +1022,175 @@ fun SpinAndSettingsView(
             }
         }
     }
+}
+
+@Composable
+private fun AboutAppPage(
+    versionName: String,
+    versionCode: Long,
+    onBack: () -> Unit,
+    onCopySupport: (label: String, value: String, msg: String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            CosmicTopBar(
+                title = "About PIVO",
+                subtitle = "App info, support & release details",
+                onBackClick = onBack
+            )
+        }
+
+        item {
+            CosmicCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(MagentaGlow, NeonViolet))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "P",
+                            color = PrimaryInk,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "PIVO",
+                                color = PrimaryInk,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "BETA",
+                                color = CoinGold,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CoinGold.copy(alpha = 0.14f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = "India's independent social space for reels, chats, communities & rewards.",
+                            color = SecondaryInk,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            CosmicCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AboutMetaRow("Version", "$versionName ($versionCode)")
+                    RowDivider()
+                    AboutMetaRow("Handles", "@pivo.app · @pivo.developers")
+                    RowDivider()
+                    AboutMetaRow("WhatsApp", "+91 $SUPPORT_HELPLINE")
+                    RowDivider()
+                    AboutMetaRow("Support Email", SUPPORT_EMAIL)
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        onOpenUrl(
+                            "https://wa.me/$WHATSAPP_NUMBER?text=Hi%20PIVO%20Support%2C%20I%20need%20help%20with%20the%20app."
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                ) {
+                    Text("Chat on WhatsApp", color = PrimaryInk, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { onCopySupport("Support Email", SUPPORT_EMAIL, "Support email copied") },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.5f))
+                    ) {
+                        Text("Copy Email", color = PrimaryInk, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { onCopySupport("WhatsApp Helpline", SUPPORT_HELPLINE, "Helpline number copied") },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.5f))
+                    ) {
+                        Text("Copy Number", color = PrimaryInk, fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    text = "PIVO Developers • Built in India",
+                    color = MutedInk,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutMetaRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = MutedInk, fontSize = 12.sp)
+        Text(
+            text = value,
+            color = PrimaryInk,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun readPackageVersion(context: Context): Pair<String, Long> {
+    return runCatching {
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, 0)
+        }
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        (info.versionName ?: "0.1.0-beta") to code
+    }.getOrDefault("0.1.0-beta" to 1L)
 }
 
 @Composable
