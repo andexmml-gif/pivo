@@ -1,8 +1,11 @@
 package com.pivo.app.ui.screens
 
 import android.content.Context
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,50 +150,58 @@ private fun Modifier.editorGlass(
         .border(1.dp, NeonViolet.copy(alpha = borderAlpha), shape)
 }
 
-private fun editorColorFilter(name: String): ColorFilter? {
+private fun editorColorMatrix(name: String): ColorMatrix? {
     return when (name) {
-        "Vivid" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.45f) })
-        "Warm" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    1.15f, 0f, 0f, 0f, 12f,
-                    0f, 1.02f, 0f, 0f, 4f,
-                    0f, 0f, 0.88f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+        "Vivid" -> ColorMatrix().apply { setToSaturation(1.45f) }
+        "Warm" -> ColorMatrix(
+            floatArrayOf(
+                1.15f, 0f, 0f, 0f, 12f,
+                0f, 1.02f, 0f, 0f, 4f,
+                0f, 0f, 0.88f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
-        "Cool" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    0.90f, 0f, 0f, 0f, 0f,
-                    0f, 1.02f, 0f, 0f, 6f,
-                    0f, 0f, 1.18f, 0f, 14f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+        "Cool" -> ColorMatrix(
+            floatArrayOf(
+                0.90f, 0f, 0f, 0f, 0f,
+                0f, 1.02f, 0f, 0f, 6f,
+                0f, 0f, 1.18f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
-        "B&W" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-        "Cyber Neon" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    1.22f, 0f, 0.25f, 0f, 10f,
-                    0f, 0.92f, 0.20f, 0f, 0f,
-                    0.20f, 0.10f, 1.32f, 0f, 18f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+        "B&W" -> ColorMatrix().apply { setToSaturation(0f) }
+        "Cyber Neon" -> ColorMatrix(
+            floatArrayOf(
+                1.22f, 0f, 0.25f, 0f, 10f,
+                0f, 0.92f, 0.20f, 0f, 0f,
+                0.20f, 0.10f, 1.32f, 0f, 18f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
-        "Sunset" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    1.25f, 0.08f, 0f, 0f, 16f,
-                    0f, 0.95f, 0f, 0f, 4f,
-                    0f, 0f, 0.82f, 0f, 6f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+        "Sunset" -> ColorMatrix(
+            floatArrayOf(
+                1.25f, 0.08f, 0f, 0f, 16f,
+                0f, 0.95f, 0f, 0f, 4f,
+                0f, 0f, 0.82f, 0f, 6f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
+        else -> null
+    }
+}
+
+private fun editorColorFilter(name: String): ColorFilter? {
+    return editorColorMatrix(name)?.let { ColorFilter.colorMatrix(it) }
+}
+
+private fun editorVideoTint(name: String): Color? {
+    return when (name) {
+        "Vivid" -> MagentaGlow.copy(alpha = 0.08f)
+        "Warm" -> Color(0xFFFF9E44).copy(alpha = 0.12f)
+        "Cool" -> Color(0xFF38BDF8).copy(alpha = 0.12f)
+        "B&W" -> Color(0xFF111827).copy(alpha = 0.42f)
+        "Cyber Neon" -> NeonViolet.copy(alpha = 0.18f)
+        "Sunset" -> Color(0xFFF43F5E).copy(alpha = 0.14f)
         else -> null
     }
 }
@@ -216,15 +228,13 @@ fun PivoStudioEditorScreen(
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
     var mode by remember { mutableStateOf(if (initialMode == "reel") "reel" else "post") }
-    var selectedUri by remember { mutableStateOf(null as Uri?) }
+    var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var isVideoPicked by remember { mutableStateOf(mode == "reel") }
 
-    // Canvas & visual polish states
     var frameRatio by remember { mutableStateOf("4:5") }
     var showGridOverlay by remember { mutableStateOf(false) }
     var backdropIndex by remember { mutableIntStateOf(0) }
 
-    // Draggable on-screen text state
     var overlayText by remember { mutableStateOf("") }
     var showOverlayEditor by remember { mutableStateOf(true) }
     var overlayOffsetX by remember { mutableFloatStateOf(0f) }
@@ -234,7 +244,6 @@ fun PivoStudioEditorScreen(
     var isSerif by remember { mutableStateOf(false) }
     var hasTextShadow by remember { mutableStateOf(true) }
 
-    // Caption, filter, music & trim
     var caption by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("Original") }
@@ -242,6 +251,7 @@ fun PivoStudioEditorScreen(
     var musicIdx by remember { mutableIntStateOf(0) }
     var isMusicPlaying by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
     val activeTrack = EditorMusicTracks[musicIdx % EditorMusicTracks.size]
     val activeOverlayColor = EditorTextPalette[overlayColorIndex]
@@ -283,6 +293,10 @@ fun PivoStudioEditorScreen(
             try {
                 if (mediaPlayer.isPlaying) mediaPlayer.stop()
                 mediaPlayer.release()
+            } catch (_: Exception) {
+            }
+            try {
+                videoViewRef?.stopPlayback()
             } catch (_: Exception) {
             }
         }
@@ -327,7 +341,6 @@ fun PivoStudioEditorScreen(
                     )
                 )
         ) {
-            // Ambient top-right cosmic glow
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,7 +367,6 @@ fun PivoStudioEditorScreen(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Top Bar + Mode Switch (Post / Reel)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -430,6 +442,7 @@ fun PivoStudioEditorScreen(
 
                             isPublishing = true
                             isMusicPlaying = false
+                            videoViewRef?.pause()
                             scope.launch {
                                 try {
                                     val now = System.currentTimeMillis()
@@ -440,7 +453,8 @@ fun PivoStudioEditorScreen(
                                         isVideo = isReelUpload
                                     )
 
-                                    val cleanEmptyList = listOf("init").drop(1)
+                                    val cleanEmptyList = emptyList<String>()
+                                    val resolvedUsername = username.ifBlank { "pivo_user" }
 
                                     if (isReelUpload) {
                                         val reelId = UUID.randomUUID().toString()
@@ -455,7 +469,7 @@ fun PivoStudioEditorScreen(
                                             "id" to reelId,
                                             "userId" to currentUid,
                                             "uid" to currentUid,
-                                            "username" to username.ifBlank { "pivo_user" },
+                                            "username" to resolvedUsername,
                                             "avatarUrl" to avatarUrl,
                                             "videoUrl" to cloudUrl,
                                             "mediaUrl" to cloudUrl,
@@ -464,7 +478,7 @@ fun PivoStudioEditorScreen(
                                             "overlayText" to overlayText.trim(),
                                             "overlayOffsetX" to overlayOffsetX,
                                             "overlayOffsetY" to overlayOffsetY,
-                                            "overlayColor" to activeOverlayColor.value.toLong(),
+                                            "overlayColor" to activeOverlayColor.toArgb().toLong(),
                                             "overlaySizeSp" to overlayTextSize,
                                             "filterName" to selectedFilter,
                                             "songTitle" to activeTrack.first,
@@ -483,7 +497,6 @@ fun PivoStudioEditorScreen(
                                                 isPublishing = false
                                                 Toast.makeText(context, "Reel published permanently!", Toast.LENGTH_SHORT).show()
                                                 onPublished()
-                                                onClose()
                                             }
                                             .addOnFailureListener { e ->
                                                 isPublishing = false
@@ -495,8 +508,8 @@ fun PivoStudioEditorScreen(
                                             "postId" to postId,
                                             "userId" to currentUid,
                                             "uid" to currentUid,
-                                            "username" to username.ifBlank { "pivo_user" },
-                                            "authorUsername" to username.ifBlank { "pivo_user" },
+                                            "username" to resolvedUsername,
+                                            "authorUsername" to resolvedUsername,
                                             "avatarUrl" to avatarUrl,
                                             "authorAvatar" to avatarUrl,
                                             "mediaUrl" to cloudUrl,
@@ -505,7 +518,7 @@ fun PivoStudioEditorScreen(
                                             "overlayText" to overlayText.trim(),
                                             "overlayOffsetX" to overlayOffsetX,
                                             "overlayOffsetY" to overlayOffsetY,
-                                            "overlayColor" to activeOverlayColor.value.toLong(),
+                                            "overlayColor" to activeOverlayColor.toArgb().toLong(),
                                             "overlaySizeSp" to overlayTextSize,
                                             "location" to location.trim(),
                                             "filterName" to selectedFilter,
@@ -523,7 +536,6 @@ fun PivoStudioEditorScreen(
                                                 isPublishing = false
                                                 Toast.makeText(context, "Post shared!", Toast.LENGTH_SHORT).show()
                                                 onPublished()
-                                                onClose()
                                             }
                                             .addOnFailureListener { e ->
                                                 isPublishing = false
@@ -584,7 +596,7 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // Canvas Frame Controls (Aspect Ratio, Grid, Backdrop)
+                // Canvas Frame Controls
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -651,7 +663,7 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // Live Interactive Preview Canvas + Draggable On-Screen Text
+                // Live Interactive Preview Canvas + Draggable Text
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -671,6 +683,7 @@ fun PivoStudioEditorScreen(
                             AndroidView(
                                 factory = { ctx ->
                                     VideoView(ctx).apply {
+                                        videoViewRef = this
                                         setVideoURI(media)
                                         setOnPreparedListener { mp ->
                                             mp.isLooping = true
@@ -680,8 +693,33 @@ fun PivoStudioEditorScreen(
                                         }
                                     }
                                 },
+                                update = { vv ->
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        val effect = when (selectedFilter) {
+                                            "B&W" -> RenderEffect.createColorFilterEffect(
+                                                android.graphics.ColorMatrixColorFilter(
+                                                    android.graphics.ColorMatrix().apply { setSaturation(0f) }
+                                                )
+                                            )
+                                            "Vivid" -> RenderEffect.createColorFilterEffect(
+                                                android.graphics.ColorMatrixColorFilter(
+                                                    android.graphics.ColorMatrix().apply { setSaturation(1.45f) }
+                                                )
+                                            )
+                                            else -> null
+                                        }
+                                        vv.setRenderEffect(effect)
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
+                            editorVideoTint(selectedFilter)?.let { tint ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(tint)
+                                )
+                            }
                         } else {
                             SubcomposeAsyncImage(
                                 model = media,
@@ -751,7 +789,6 @@ fun PivoStudioEditorScreen(
                         }
                     }
 
-                    // Optional rule-of-thirds alignment grid
                     if (showGridOverlay) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val w = size.width
@@ -764,7 +801,6 @@ fun PivoStudioEditorScreen(
                         }
                     }
 
-                    // DRAGGABLE ON-SCREEN TEXT
                     if (overlayText.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -818,7 +854,6 @@ fun PivoStudioEditorScreen(
                         }
                     }
 
-                    // Quick Media Change & Text Toggle Pills
                     if (selectedUri != null) {
                         Row(
                             modifier = Modifier
@@ -857,7 +892,6 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // On-Screen Movable Text Editor Controls
                 if (showOverlayEditor) {
                     OutlinedTextField(
                         value = overlayText,
@@ -950,7 +984,6 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // Reel Trim / Clip Length Slider
                 if (mode == "reel") {
                     Column(
                         modifier = Modifier
@@ -976,7 +1009,6 @@ fun PivoStudioEditorScreen(
                         )
                     }
 
-                    // Music Selector Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1011,7 +1043,6 @@ fun PivoStudioEditorScreen(
                     }
                 }
 
-                // Feed Caption Input
                 OutlinedTextField(
                     value = caption,
                     onValueChange = { caption = it },
@@ -1027,7 +1058,6 @@ fun PivoStudioEditorScreen(
                     )
                 )
 
-                // Location Input
                 if (mode == "post") {
                     OutlinedTextField(
                         value = location,
