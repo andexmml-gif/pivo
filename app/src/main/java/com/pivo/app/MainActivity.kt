@@ -385,8 +385,6 @@ private fun PivoRootApp(repository: PivoRepository) {
                 showAuth = true
             }
         )
-        // Note: Agar SpinAndSettingsView mein openInitialAboutPivo parameter ho to wahan pass kar sakte hain.
-        // Agar parameter nahi hai to Settings khulegi aur wahan se About PIVO tap kar sakte hain.
         if (openAboutPivoDirectly) {
             LaunchedEffect(Unit) {
                 Toast.makeText(context, "Settings mein About PIVO tap karein", Toast.LENGTH_SHORT).show()
