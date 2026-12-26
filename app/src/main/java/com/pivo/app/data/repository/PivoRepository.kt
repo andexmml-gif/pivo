@@ -1,6 +1,7 @@
 package com.pivo.app.data.repository
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
@@ -8,6 +9,7 @@ import com.google.firebase.firestore.snapshots
 import com.pivo.app.data.model.PivoUser
 import java.util.ArrayList
 import java.util.HashMap
+import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -360,6 +362,269 @@ class PivoRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // 13. Central Notification Writer ("pivo_notifications")
+    suspend fun pushNotification(
+        recipientId: String,
+        type: String,
+        message: String,
+        title: String = "",
+        targetId: String = "",
+        targetMediaUrl: String = "",
+        actorUsernameOverride: String = "",
+        actorAvatarOverride: String = ""
+    ): Result<Unit> {
+        val actorId = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        if (recipientId.isBlank() || recipientId == actorId) {
+            return Result.success(Unit)
+        }
+        return try {
+            val actorSnap = firestore.collection("pivo_users").document(actorId).get().await()
+            val actorUsername = actorUsernameOverride.ifBlank {
+                actorSnap.getString("username").orEmpty().ifBlank { "pivo_user" }
+            }
+            val actorAvatar = actorAvatarOverride.ifBlank {
+                actorSnap.getString("avatarUrl").orEmpty()
+            }
+            val notifId = UUID.randomUUID().toString()
+            firestore.collection("pivo_notifications")
+                .document(notifId)
+                .set(
+                    hashMapOf(
+                        "id" to notifId,
+                        "recipientId" to recipientId,
+                        "actorId" to actorId,
+                        "actorUsername" to actorUsername,
+                        "actorAvatarUrl" to actorAvatar,
+                        "type" to type,
+                        "title" to title,
+                        "message" to message,
+                        "targetId" to targetId,
+                        "targetMediaUrl" to targetMediaUrl,
+                        "isRead" to false,
+                        "createdAt" to System.currentTimeMillis()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun followUser(targetUid: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        if (targetUid.isBlank() || targetUid == uid) return Result.success(Unit)
+        return try {
+            firestore.collection("pivo_users").document(uid)
+                .update("followingList", FieldValue.arrayUnion(targetUid)).await()
+            firestore.collection("pivo_users").document(targetUid)
+                .update("followersList", FieldValue.arrayUnion(uid)).await()
+            pushNotification(
+                recipientId = targetUid,
+                type = "follow",
+                message = "started following you."
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unfollowUser(targetUid: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        if (targetUid.isBlank() || targetUid == uid) return Result.success(Unit)
+        return try {
+            firestore.collection("pivo_users").document(uid)
+                .update("followingList", FieldValue.arrayRemove(targetUid)).await()
+            firestore.collection("pivo_users").document(targetUid)
+                .update("followersList", FieldValue.arrayRemove(uid)).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePostLike(
+        collectionName: String,
+        docId: String,
+        authorUid: String,
+        alreadyLiked: Boolean,
+        isReel: Boolean = false,
+        thumbnailUrl: String = ""
+    ): Result<Boolean> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        return try {
+            val docRef = firestore.collection(collectionName).document(docId)
+            if (alreadyLiked) {
+                docRef.update(
+                    "likes", FieldValue.arrayRemove(uid),
+                    "likesCount", FieldValue.increment(-1L)
+                ).await()
+                Result.success(false)
+            } else {
+                docRef.update(
+                    "likes", FieldValue.arrayUnion(uid),
+                    "likesCount", FieldValue.increment(1L)
+                ).await()
+                pushNotification(
+                    recipientId = authorUid,
+                    type = "like",
+                    message = if (isReel) "liked your reel." else "liked your post.",
+                    targetId = docId,
+                    targetMediaUrl = thumbnailUrl
+                )
+                Result.success(true)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addPostComment(
+        collectionName: String,
+        docId: String,
+        authorUid: String,
+        text: String,
+        thumbnailUrl: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Empty comment"))
+        return try {
+            val userSnap = firestore.collection("pivo_users").document(uid).get().await()
+            val uname = userSnap.getString("username").orEmpty().ifBlank { "user" }
+            firestore.collection(collectionName).document(docId)
+                .update(
+                    "comments",
+                    FieldValue.arrayUnion(
+                        mapOf(
+                            "uid" to uid,
+                            "username" to uname,
+                            "text" to cleanText,
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                    )
+                ).await()
+            pushNotification(
+                recipientId = authorUid,
+                type = "comment",
+                message = "commented: \"$cleanText\"",
+                targetId = docId,
+                targetMediaUrl = thumbnailUrl
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun shareContentToChat(
+        recipientUid: String,
+        authorUid: String,
+        authorUsername: String,
+        docId: String,
+        collectionName: String,
+        mediaUrl: String,
+        thumbnailUrl: String,
+        isReel: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        return try {
+            val chatId = if (uid < recipientUid) "${uid}_$recipientUid" else "${recipientUid}_$uid"
+            val now = System.currentTimeMillis()
+            val shareLabel = if (isReel) {
+                "Shared a Reel by @$authorUsername"
+            } else {
+                "Shared a Post by @$authorUsername"
+            }
+            val chatRef = firestore.collection("pivo_chats").document(chatId)
+            chatRef.set(
+                mapOf(
+                    "chatId" to chatId,
+                    "participants" to listOf(uid, recipientUid),
+                    "lastMessage" to shareLabel,
+                    "lastMessageTime" to now,
+                    "lastTimestamp" to now,
+                    "updatedAt" to now
+                ),
+                SetOptions.merge()
+            ).await()
+            chatRef.collection("messages").add(
+                mapOf(
+                    "senderId" to uid,
+                    "receiverId" to recipientUid,
+                    "text" to "$shareLabel\n$mediaUrl",
+                    "sharedPostId" to docId,
+                    "sharedCollection" to collectionName,
+                    "mediaUrl" to mediaUrl,
+                    "timestamp" to now,
+                    "isRead" to false
+                )
+            ).await()
+            pushNotification(
+                recipientId = authorUid,
+                type = "story_share",
+                message = if (isReel) "shared your reel to story/chat." else "shared your post to story/chat.",
+                targetId = docId,
+                targetMediaUrl = thumbnailUrl
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun notifyFollowersNewReel(
+        reelId: String,
+        thumbnailUrl: String,
+        caption: String
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User not signed in"))
+        return try {
+            val snap = firestore.collection("pivo_users").document(uid).get().await()
+            val followers = (snap.get("followersList") as? List<*>)
+                ?.mapNotNull { it?.toString() }
+                ?.filter { it.isNotBlank() && it != uid }
+                ?.distinct()
+                ?: emptyList()
+            var sent = 0
+            for (followerId in followers.take(200)) {
+                val res = pushNotification(
+                    recipientId = followerId,
+                    type = "reel_upload",
+                    message = if (caption.isNotBlank()) "uploaded a new reel: $caption" else "uploaded a new reel.",
+                    targetId = reelId,
+                    targetMediaUrl = thumbnailUrl
+                )
+                if (res.isSuccess) sent += 1
+            }
+            Result.success(sent)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendSystemNotice(
+        recipientId: String,
+        isAppUpdate: Boolean,
+        title: String,
+        message: String
+    ): Result<Unit> {
+        return pushNotification(
+            recipientId = recipientId,
+            type = if (isAppUpdate) "app_update" else "verification",
+            title = title,
+            message = message,
+            actorUsernameOverride = "PIVO Official"
+        )
     }
 
     suspend fun getLatestReleaseConfig(): String {
