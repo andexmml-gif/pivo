@@ -1,6 +1,7 @@
 package com.pivo.app.ui.screens
 
 import android.content.ClipDescription
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.text.Editable
@@ -20,13 +21,14 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 
 private class RichMediaEditText(
-    context: android.content.Context,
+    context: Context,
     private val supportedMimes: Array<String>,
     private val onMediaCommit: (Uri, String) -> Unit
 ) : AppCompatEditText(context) {
 
     var isSyncingText: Boolean = false
 
+    @Suppress("DEPRECATION")
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val ic = super.onCreateInputConnection(outAttrs) ?: return null
         EditorInfoCompat.setContentMimeTypes(outAttrs, supportedMimes)
@@ -51,7 +53,7 @@ private class RichMediaEditText(
             }
         }
 
-        return InputConnectionCompat.createWrapper(this, outAttrs, callback)
+        return InputConnectionCompat.createWrapper(this, ic, callback)
     }
 }
 
@@ -76,38 +78,38 @@ fun GboardRichInputField(
         }
     }
 
-    AndroidView(
+    AndroidView<RichMediaEditText>(
         modifier = modifier,
         factory = { context ->
-            RichMediaEditText(
+            val view = RichMediaEditText(
                 context = context,
                 supportedMimes = supportedMimes,
                 onMediaCommit = onMediaCommit
-            ).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-                background = null
-                this.hint = hint
-                setHintTextColor(android.graphics.Color.parseColor("#9CA3AF"))
-                setTextColor(textColor.toArgb())
-                textSize = 14.5f
-                maxLines = 4
-                setPadding(0, 8, 0, 8)
+            )
+            view.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            view.background = null
+            view.hint = hint
+            view.setHintTextColor(android.graphics.Color.parseColor("#9CA3AF"))
+            view.setTextColor(textColor.toArgb())
+            view.textSize = 14.5f
+            view.maxLines = 4
+            view.setPadding(0, 8, 0, 8)
 
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        if (!isSyncingText) {
-                            onValueChange(s?.toString().orEmpty())
-                        }
+            view.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (!view.isSyncingText) {
+                        onValueChange(s?.toString().orEmpty())
                     }
-                    override fun afterTextChanged(s: Editable?) = Unit
-                })
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
 
-                editTextHolder[0] = this
-            }
+            editTextHolder[0] = view
+            view
         },
         update = { editText ->
             editText.setTextColor(textColor.toArgb())
