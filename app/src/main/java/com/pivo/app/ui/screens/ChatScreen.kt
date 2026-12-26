@@ -2,6 +2,7 @@ package com.pivo.app.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,6 +14,7 @@ import android.os.Build
 import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -29,6 +31,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +59,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -99,9 +106,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -367,6 +379,7 @@ fun ChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
@@ -668,6 +681,8 @@ fun ChatScreen(
 
         val summaryText = when (type) {
             "image" -> "📷 Photo"
+            "gif" -> "✨ GIF"
+            "video" -> "🎬 Video"
             "voice" -> "🎤 Voice message (${durationSec}s)"
             else -> text
         }
@@ -712,7 +727,7 @@ fun ChatScreen(
         }
     }
 
-    fun sendCompressedPhoto(sourceUri: Uri?, sourceBitmap: Bitmap?, displayFileName: String) {
+    fun sendCompressedPhoto(sourceUri: Uri?, sourceBitmap: Bitmap?, displayFileName: String, isGif: Boolean = false) {
         if (currentUid.isBlank() || chatId.isBlank()) return
         isUploadingMedia = true
         scope.launch {
@@ -729,7 +744,7 @@ fun ChatScreen(
 
                 pushStructuredMessage(
                     text = "",
-                    type = "image",
+                    type = if (isGif) "gif" else "image",
                     mediaUrl = dataUri,
                     fileName = displayFileName,
                     durationSec = 0
@@ -739,6 +754,89 @@ fun ChatScreen(
             } finally {
                 isUploadingMedia = false
             }
+        }
+    }
+
+    suspend fun sendVideoAttachment(uri: Uri, displayFileName: String) {
+        if (currentUid.isBlank() || chatId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val chatRef = firestore.collection("pivo_chats").document(chatId)
+        val msgRef = chatRef.collection("messages").document()
+
+        val uploadedUrl = runCatching {
+            val optimized = PivoMediaEngine.optimizeUrl(uri.toString(), isVideo = true)
+            if (optimized.startsWith("http")) optimized else ""
+        }.getOrDefault("")
+
+        val payload = HashMap<String, Any>()
+        payload["messageId"] = msgRef.id
+        payload["senderId"] = currentUid
+        payload["text"] = if (uploadedUrl.isBlank()) "Video selected locally: $displayFileName" else ""
+        payload["type"] = "video"
+        payload["mediaUrl"] = uploadedUrl
+        payload["fileName"] = displayFileName
+        payload["durationSec"] = 0
+        payload["timestamp"] = now
+        msgRef.set(payload).await()
+
+        syncThreadMetadataOnSend(summaryText = "🎬 Video", msgType = "video", now = now)
+    }
+
+    fun sendMultipleMedia(uris: List<Uri>) {
+        if (uris.isEmpty() || currentUid.isBlank() || chatId.isBlank()) return
+        isUploadingMedia = true
+        scope.launch {
+            try {
+                for (uri in uris.take(10)) {
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    val name = uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "MEDIA_${System.currentTimeMillis()}"
+                    if (mime.startsWith("video/")) {
+                        sendVideoAttachment(uri, name)
+                    } else {
+                        val compressedBytes = withContext(Dispatchers.IO) {
+                            compressImageToJpegBytes(context, uri, null)
+                        }
+                        if (compressedBytes != null && compressedBytes.isNotEmpty()) {
+                            val b64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+                            val dataUri = "data:image/jpeg;base64,$b64"
+                            pushStructuredMessage(
+                                text = "",
+                                type = if (mime.contains("gif")) "gif" else "image",
+                                mediaUrl = dataUri,
+                                fileName = name,
+                                durationSec = 0
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Media send failed", Toast.LENGTH_SHORT).show()
+            } finally {
+                isUploadingMedia = false
+            }
+        }
+    }
+
+    val multiMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) sendMultipleMedia(uris)
+    }
+
+    val legacyMultiPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) sendMultipleMedia(uris)
+    }
+
+    fun openGalleryMultiPicker() {
+        if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)) {
+            multiMediaPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+        } else {
+            legacyMultiPicker.launch("*/*")
         }
     }
 
@@ -830,11 +928,7 @@ fun ChatScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted: Boolean ->
-        if (granted) {
-            startVoiceRecording()
-        } else {
-            Toast.makeText(context, "Microphone permission required", Toast.LENGTH_SHORT).show()
-        }
+        if (granted) startVoiceRecording() else Toast.makeText(context, "Microphone permission required", Toast.LENGTH_SHORT).show()
     }
 
     fun toggleMessageReaction(messageDocId: String, currentReactions: Map<String, String>, emoji: String) {
@@ -861,9 +955,7 @@ fun ChatScreen(
     fun deleteChatMessage(messageDocId: String, msgTimestamp: Long, forEveryone: Boolean) {
         if (currentUid.isBlank() || chatId.isBlank()) return
         actionMenuMessageId = null
-        if (playingMsgId == messageDocId) {
-            stopCurrentVoicePlayback()
-        }
+        if (playingMsgId == messageDocId) stopCurrentVoicePlayback()
         scope.launch {
             try {
                 val messagesCol = firestore.collection("pivo_chats")
@@ -894,15 +986,6 @@ fun ChatScreen(
         }
     }
 
-    val galleryPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val pickedName = uri.lastPathSegment?.substringAfterLast('/') ?: "IMG_${System.currentTimeMillis()}.JPG"
-            sendCompressedPhoto(sourceUri = uri, sourceBitmap = null, displayFileName = pickedName)
-        }
-    }
-
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
@@ -916,11 +999,8 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted: Boolean ->
         if (granted) {
-            try {
-                cameraLauncher.launch(null)
-            } catch (_: Exception) {
-                Toast.makeText(context, "Camera unavailable", Toast.LENGTH_SHORT).show()
-            }
+            runCatching { cameraLauncher.launch(null) }
+                .onFailure { Toast.makeText(context, "Camera unavailable", Toast.LENGTH_SHORT).show() }
         } else {
             Toast.makeText(context, "Camera permission required", Toast.LENGTH_SHORT).show()
         }
@@ -932,13 +1012,19 @@ fun ChatScreen(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (hasCameraPerm) {
-            try {
-                cameraLauncher.launch(null)
-            } catch (_: Exception) {
-                Toast.makeText(context, "Camera unavailable on this device", Toast.LENGTH_SHORT).show()
-            }
+            runCatching { cameraLauncher.launch(null) }
+                .onFailure { Toast.makeText(context, "Camera unavailable on this device", Toast.LENGTH_SHORT).show() }
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val handleMentionClick: (String) -> Unit = { handle ->
+        val matched = findBestMatchingUser(allUsers, handle)
+        if (matched != null && onOpenPeerProfile != null) {
+            onOpenPeerProfile(matched.uid)
+        } else {
+            Toast.makeText(context, "User @$handle not found", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1018,36 +1104,17 @@ fun ChatScreen(
             ) {
                 if (peerNoteBanner.isNotBlank()) {
                     item(key = "peer_note_banner") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(activeBgConfig.peerBubbleStart.copy(alpha = 0.88f))
-                                    .border(
-                                        width = 1.dp,
-                                        color = activeBgConfig.accentColor.copy(alpha = 0.35f),
-                                        shape = RoundedCornerShape(18.dp)
-                                    )
+                                    .border(1.dp, activeBgConfig.accentColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(activeBgConfig.accentColor.copy(alpha = 0.28f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "♫",
-                                        color = Color.White,
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Text(text = "♫", color = Color.White, fontSize = 12.sp)
                                 Column {
                                     Text(
                                         text = "${displayPeerName.substringBefore(" ")}'s note:",
@@ -1076,11 +1143,7 @@ fun ChatScreen(
                                 .padding(vertical = 52.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "No messages yet. Say hi!",
-                                color = TextSecondary,
-                                fontSize = 13.5.sp
-                            )
+                            Text(text = "No messages yet. Say hi!", color = TextSecondary, fontSize = 13.5.sp)
                         }
                     }
                 } else {
@@ -1097,7 +1160,6 @@ fun ChatScreen(
                             ?: msgMap["from"]?.toString()
                             .orEmpty()
                         val isMine = senderId == currentUid
-
                         val text = msgMap["text"]?.toString()
                             ?: msgMap["message"]?.toString()
                             ?: msgMap["content"]?.toString()
@@ -1116,7 +1178,6 @@ fun ChatScreen(
                         val msgId = msgMap["messageId"]?.toString()
                             ?: msgMap["id"]?.toString()
                             ?: index.toString()
-
                         val reactionsMap = extractReactionsMap(msgMap)
 
                         val currentDayKey = getDayIdentifier(timestamp)
@@ -1125,34 +1186,17 @@ fun ChatScreen(
                         val showDateHeader = timestamp > 0L && currentDayKey != prevDayKey
 
                         if (text.isNotBlank() || mediaUrl.isNotBlank() || reelId.isNotBlank()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (showDateHeader) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(activeBgConfig.peerBubbleEnd.copy(alpha = 0.85f))
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = activeBgConfig.accentColor.copy(alpha = 0.25f),
-                                                    shape = RoundedCornerShape(14.dp)
-                                                )
+                                                .border(1.dp, activeBgConfig.accentColor.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
                                                 .padding(horizontal = 14.dp, vertical = 4.dp)
                                         ) {
-                                            Text(
-                                                text = formatSmartDayHeader(timestamp),
-                                                color = TextSecondary,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
+                                            Text(text = formatSmartDayHeader(timestamp), color = TextSecondary, fontSize = 11.5.sp)
                                         }
                                     }
                                 }
@@ -1184,13 +1228,12 @@ fun ChatScreen(
                                     onDeleteForMe = {
                                         deleteChatMessage(msgId, timestamp, forEveryone = false)
                                     },
-                                    onOpenImageFullScreen = { url ->
-                                        fullScreenPhotoUrl = url
-                                    },
+                                    onOpenImageFullScreen = { url -> fullScreenPhotoUrl = url },
                                     onOpenReel = { targetReelId, targetVideoUrl ->
                                         stopCurrentVoicePlayback()
                                         pendingReelLaunch = targetReelId to targetVideoUrl
                                     },
+                                    onOpenMentionProfile = handleMentionClick,
                                     isPlayingVoice = playingMsgId == msgId,
                                     onToggleVoice = {
                                         if (mediaUrl.isBlank()) {
@@ -1215,33 +1258,19 @@ fun ChatScreen(
                                                         .build()
                                                 )
                                                 if (audioFile != null && audioFile.exists()) {
-                                                    val fis = FileInputStream(audioFile)
-                                                    try {
-                                                        mp.setDataSource(fis.fd)
-                                                    } finally {
-                                                        fis.close()
-                                                    }
+                                                    FileInputStream(audioFile).use { fis -> mp.setDataSource(fis.fd) }
                                                 } else {
                                                     mp.setDataSource(mediaUrl)
                                                 }
-                                                mp.setOnCompletionListener {
-                                                    stopCurrentVoicePlayback()
-                                                }
-                                                mp.setOnErrorListener { _, _, _ ->
-                                                    stopCurrentVoicePlayback()
-                                                    true
-                                                }
+                                                mp.setOnCompletionListener { stopCurrentVoicePlayback() }
+                                                mp.setOnErrorListener { _, _, _ -> stopCurrentVoicePlayback(); true }
                                                 mp.prepare()
                                                 mp.start()
                                                 voicePlayer = mp
                                                 playingMsgId = msgId
                                             } catch (_: Exception) {
                                                 stopCurrentVoicePlayback()
-                                                Toast.makeText(
-                                                    context,
-                                                    "Could not play audio",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                Toast.makeText(context, "Could not play audio", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
@@ -1264,19 +1293,28 @@ fun ChatScreen(
                         context,
                         Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
-                    if (hasPerm) {
-                        startVoiceRecording()
-                    } else {
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
+                    if (hasPerm) startVoiceRecording() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onCancelRecording = { cancelVoiceRecording() },
                 onSendRecording = { finishAndSendVoiceRecording() },
-                onPlusClick = { galleryPicker.launch("image/*") },
+                onPlusClick = { openGalleryMultiPicker() },
+                onGifKeyboardClick = {
+                    keyboardController?.show()
+                    Toast.makeText(context, "Tap GIF / Sticker in Gboard", Toast.LENGTH_SHORT).show()
+                },
                 onStickersClick = { showStickersDialog = true },
-                onGalleryClick = { galleryPicker.launch("image/*") },
+                onGalleryClick = { openGalleryMultiPicker() },
                 onCameraClick = { launchCameraSafely() },
-                onSendClick = { sendTextNow(messageInput) }
+                onSendClick = { sendTextNow(messageInput) },
+                onKeyboardMediaUri = { uri ->
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "GBOARD_${System.currentTimeMillis()}"
+                    if (mime.startsWith("video/")) {
+                        scope.launch { sendVideoAttachment(uri, name) }
+                    } else {
+                        sendCompressedPhoto(uri, null, name, isGif = mime.contains("gif"))
+                    }
+                }
             )
         }
 
@@ -1284,47 +1322,25 @@ fun ChatScreen(
             visible = pendingReelLaunch != null,
             enter = fadeIn(tween(150)) + scaleIn(
                 initialScale = 0.88f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
             ),
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 1.08f)
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(VoidBlack.copy(alpha = 0.88f)),
+                modifier = Modifier.fillMaxSize().background(VoidBlack.copy(alpha = 0.88f)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
                         modifier = Modifier
                             .size(72.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(activeBgConfig.accentColor, Color(0xFFEC4899))
-                                )
-                            ),
+                            .background(Brush.linearGradient(listOf(activeBgConfig.accentColor, Color(0xFFEC4899)))),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Opening Reel",
-                            tint = Color.White,
-                            modifier = Modifier.size(38.dp)
-                        )
+                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Opening Reel", tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text(
-                        text = "Opening PIVO Reel...",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
+                    Text(text = "Opening PIVO Reel...", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }
@@ -1332,126 +1348,43 @@ fun ChatScreen(
         if (showPeerProfileCard) {
             val profileBmp = remember(peerAvatarUrl) { decodeBase64ToBitmap(peerAvatarUrl) }
             val initial = displayPeerName.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
-
             Dialog(onDismissRequest = { showPeerProfileCard = false }) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF281F3B), Color(0xFF161122))
-                            )
-                        )
+                        .background(Brush.verticalGradient(listOf(Color(0xFF281F3B), Color(0xFF161122))))
                         .border(1.dp, activeBgConfig.accentColor.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .clickable { showPeerProfileCard = false },
+                            modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).clickable { showPeerProfileCard = false },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close profile",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = TextPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
-
                     Box(
-                        modifier = Modifier
-                            .size(88.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, activeBgConfig.accentColor, CircleShape)
-                            .background(Color(0xFF33284A)),
+                        modifier = Modifier.size(88.dp).clip(CircleShape).border(2.dp, activeBgConfig.accentColor, CircleShape).background(Color(0xFF33284A)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (profileBmp != null) {
-                            Image(
-                                bitmap = profileBmp.asImageBitmap(),
-                                contentDescription = displayPeerName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Image(bitmap = profileBmp.asImageBitmap(), contentDescription = displayPeerName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else if (peerAvatarUrl.startsWith("http")) {
-                            SubcomposeAsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(peerAvatarUrl)
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = displayPeerName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(peerAvatarUrl).crossfade(false).build(), contentDescription = displayPeerName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
-                            Text(
-                                text = initial,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 32.sp
-                            )
+                            Text(text = initial, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 32.sp)
                         }
                     }
-
-                    Text(
-                        text = displayPeerName,
-                        color = TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
+                    Text(text = displayPeerName, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     if (displayPeerHandle.isNotBlank()) {
-                        Text(
-                            text = "@${displayPeerHandle.removePrefix("@")}",
-                            color = activeBgConfig.accentColor,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Text(text = "@${displayPeerHandle.removePrefix("@")}", color = activeBgConfig.accentColor, fontSize = 13.5.sp)
                     }
-
                     if (peerBio.isNotBlank()) {
-                        Text(
-                            text = peerBio,
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF22C55E).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF22C55E))
-                        )
-                        Text(
-                            text = "Active on PIVO",
-                            color = Color(0xFF86EFAC),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Text(text = peerBio, color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -1462,55 +1395,19 @@ fun ChatScreen(
             val decodedPreviewBmp = remember(previewPhoto) { decodeBase64ToBitmap(previewPhoto) }
             Dialog(onDismissRequest = { fullScreenPhotoUrl = null }) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF14101D))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-                        .padding(10.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF14101D)).padding(10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (decodedPreviewBmp != null) {
-                        Image(
-                            bitmap = decodedPreviewBmp.asImageBitmap(),
-                            contentDescription = "Full photo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(420.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
+                        Image(bitmap = decodedPreviewBmp.asImageBitmap(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp)))
                     } else {
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(previewPhoto)
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = "Full photo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(420.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(previewPhoto).crossfade(false).build(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp)))
                     }
-
                     Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .clickable { fullScreenPhotoUrl = null },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)).clickable { fullScreenPhotoUrl = null },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1520,38 +1417,8 @@ fun ChatScreen(
             AlertDialog(
                 onDismissRequest = { showStickersDialog = false },
                 containerColor = CosmicSurface,
-                title = {
-                    Text(
-                        text = "PIVO Stickers",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                },
-                text = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(text = "✨", fontSize = 32.sp)
-                        Text(
-                            text = "Coming Soon",
-                            color = activeBgConfig.accentColor,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "Animated cosmic stickers & custom packs are launching soon in PIVO!",
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                },
+                title = { Text("PIVO Stickers", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text("Gboard GIF/Sticker support is active in chat. Custom PIVO sticker packs coming soon!", color = TextSecondary) },
                 confirmButton = {
                     TextButton(onClick = { showStickersDialog = false }) {
                         Text("OK", color = activeBgConfig.accentColor, fontWeight = FontWeight.Bold)
@@ -1561,166 +1428,49 @@ fun ChatScreen(
         }
 
         if (showBgCustomizerDialog) {
-            var tempDim by remember(activeBgConfig.dimOverlayAlpha) {
-                mutableFloatStateOf(activeBgConfig.dimOverlayAlpha)
-            }
-
+            var tempDim by remember(activeBgConfig.dimOverlayAlpha) { mutableFloatStateOf(activeBgConfig.dimOverlayAlpha) }
             AlertDialog(
                 onDismissRequest = { showBgCustomizerDialog = false },
                 containerColor = CosmicSurface,
-                title = {
-                    Text(
-                        text = "Khatarnak Studio & Cloud Sync",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp
-                    )
-                },
+                title = { Text("Khatarnak Studio & Cloud Sync", color = TextPrimary, fontWeight = FontWeight.ExtraBold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(activeBgConfig.accentColor.copy(alpha = 0.20f))
+                                .border(1.dp, activeBgConfig.accentColor, RoundedCornerShape(14.dp))
+                                .clickable { showBgCustomizerDialog = false; wallpaperPickerLauncher.launch("image/*") }
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(activeBgConfig.accentColor.copy(alpha = 0.20f))
-                                    .border(1.dp, activeBgConfig.accentColor, RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        showBgCustomizerDialog = false
-                                        wallpaperPickerLauncher.launch("image/*")
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Wallpaper,
-                                    contentDescription = "Pick Photo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Custom Photo",
-                                    color = Color.White,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            if (activeBgConfig.wallpaperImageUrl.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            val cleared = activeBgConfig.copy(wallpaperImageUrl = "")
-                                            applyThemeEverywhere(cleared)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Remove Photo",
-                                        color = TextSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                            Icon(imageVector = Icons.Default.Wallpaper, contentDescription = "Pick Photo", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Custom Photo", color = Color.White, fontWeight = FontWeight.Bold)
                         }
-
                         if (activeBgConfig.wallpaperImageUrl.isNotBlank()) {
-                            Column {
-                                Text(
-                                    text = "Overlay Darkness: ${(tempDim * 100).toInt()}%",
-                                    color = TextSecondary,
-                                    fontSize = 11.5.sp
-                                )
-                                Slider(
-                                    value = tempDim,
-                                    onValueChange = { tempDim = it },
-                                    onValueChangeFinished = {
-                                        val updated = activeBgConfig.copy(dimOverlayAlpha = tempDim)
-                                        applyThemeEverywhere(updated)
-                                    },
-                                    valueRange = 0.05f..0.85f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = activeBgConfig.accentColor,
-                                        activeTrackColor = activeBgConfig.accentColor
-                                    )
-                                )
-                            }
+                            Slider(
+                                value = tempDim,
+                                onValueChange = { tempDim = it },
+                                onValueChangeFinished = { applyThemeEverywhere(activeBgConfig.copy(dimOverlayAlpha = tempDim)) },
+                                valueRange = 0.05f..0.85f,
+                                colors = SliderDefaults.colors(thumbColor = activeBgConfig.accentColor, activeTrackColor = activeBgConfig.accentColor)
+                            )
                         }
-
-                        LazyColumn(
-                            modifier = Modifier.height(260.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        LazyColumn(modifier = Modifier.height(240.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(KhatarnakChatThemes) { _, (label, preset) ->
                                 val isSelected = activeBgConfig.themeId == preset.themeId
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (isSelected) {
-                                                preset.accentColor.copy(alpha = 0.18f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.05f)
-                                            }
-                                        )
-                                        .border(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) {
-                                                preset.accentColor
-                                            } else {
-                                                Color.White.copy(alpha = 0.12f)
-                                            },
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .background(if (isSelected) preset.accentColor.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
                                         .clickable {
-                                            val merged = preset.copy(
-                                                wallpaperImageUrl = activeBgConfig.wallpaperImageUrl,
-                                                dimOverlayAlpha = activeBgConfig.dimOverlayAlpha
-                                            )
-                                            applyThemeEverywhere(merged)
+                                            applyThemeEverywhere(preset.copy(wallpaperImageUrl = activeBgConfig.wallpaperImageUrl, dimOverlayAlpha = activeBgConfig.dimOverlayAlpha))
                                             showBgCustomizerDialog = false
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    colors = listOf(preset.mineBubbleStart, preset.accentColor)
-                                                )
-                                            )
-                                            .border(1.dp, Color.White.copy(alpha = 0.40f), CircleShape)
-                                    )
-                                    Text(
-                                        text = label,
-                                        color = TextPrimary,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Active",
-                                            tint = preset.accentColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    Text(text = label, color = TextPrimary, modifier = Modifier.weight(1f))
+                                    if (isSelected) Icon(imageVector = Icons.Default.Check, contentDescription = "Active", tint = preset.accentColor)
                                 }
                             }
                         }
@@ -1737,82 +1487,23 @@ fun ChatScreen(
 }
 
 @Composable
-private fun PivoDpAccountsRow(
-    usersWithDp: List<PivoUser>,
-    accentColor: Color,
-    onUserClick: (PivoUser) -> Unit
-) {
+private fun PivoDpAccountsRow(usersWithDp: List<PivoUser>, accentColor: Color, onUserClick: (PivoUser) -> Unit) {
     if (usersWithDp.isEmpty()) return
     val context = LocalContext.current
-
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(
-            items = usersWithDp,
-            key = { it.uid }
-        ) { user ->
+    LazyRow(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(items = usersWithDp, key = { it.uid }) { user ->
             val dpUrl = user.avatarUrl.trim()
             val bmp = remember(dpUrl) { decodeBase64ToBitmap(dpUrl) }
             val name = user.fullName.ifBlank { user.username }.substringBefore(" ")
-
-            Column(
-                modifier = Modifier
-                    .width(62.dp)
-                    .clickable { onUserClick(user) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(accentColor, Color(0xFF7E1FFF))
-                            )
-                        )
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1A1229)),
-                    contentAlignment = Alignment.Center
-                ) {
+            Column(modifier = Modifier.width(62.dp).clickable { onUserClick(user) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(modifier = Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accentColor, Color(0xFF7E1FFF)))).padding(2.dp).clip(CircleShape).background(Color(0xFF1A1229))) {
                     if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
+                        Image(bitmap = bmp.asImageBitmap(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
                     } else if (dpUrl.startsWith("http")) {
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(dpUrl)
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(dpUrl).crossfade(false).build(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
                     }
                 }
-
-                Text(
-                    text = name,
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+                Text(text = name, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1824,86 +1515,20 @@ private fun CustomizableChatBackgroundLayer(config: ChatBackgroundConfig) {
     val customBitmap = remember(config.wallpaperImageUrl) {
         if (config.wallpaperImageUrl.isNotBlank()) decodeBase64ToBitmap(config.wallpaperImageUrl) else null
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         if (customBitmap != null) {
-            Image(
-                bitmap = customBitmap.asImageBitmap(),
-                contentDescription = "Custom chat wallpaper",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = config.dimOverlayAlpha))
-            )
+            Image(bitmap = customBitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = config.dimOverlayAlpha)))
         } else if (config.wallpaperImageUrl.startsWith("http")) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(config.wallpaperImageUrl)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = "Chat wallpaper",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = config.dimOverlayAlpha))
-            )
+            SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(config.wallpaperImageUrl).crossfade(false).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = config.dimOverlayAlpha)))
         } else {
-            if (config.gradientColors.size >= 2) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(colors = config.gradientColors))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(config.solidColor)
-                )
-            }
-
+            Box(modifier = Modifier.fillMaxSize().background(if (config.gradientColors.size >= 2) Brush.verticalGradient(config.gradientColors) else SolidColor(config.solidColor)))
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            config.accentColor.copy(alpha = 0.24f),
-                            config.mineBubbleStart.copy(alpha = 0.08f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.85f, h * 0.16f),
-                        radius = w * 0.72f
-                    ),
-                    radius = w * 0.72f,
-                    center = Offset(w * 0.85f, h * 0.16f)
-                )
-
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            config.mineBubbleEnd.copy(alpha = 0.18f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.15f, h * 0.72f),
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = Offset(w * 0.15f, h * 0.72f)
-                )
-
-                drawLine(
-                    color = config.accentColor.copy(alpha = 0.09f),
-                    start = Offset(0f, h * 0.28f),
-                    end = Offset(w, h * 0.56f),
-                    strokeWidth = 2f
+                    brush = Brush.radialGradient(listOf(config.accentColor.copy(alpha = 0.24f), Color.Transparent), center = Offset(size.width * 0.85f, size.height * 0.16f), radius = size.width * 0.72f),
+                    radius = size.width * 0.72f,
+                    center = Offset(size.width * 0.85f, size.height * 0.16f)
                 )
             }
         }
@@ -1923,151 +1548,41 @@ private fun ChatTopCapsuleHeader(
     val context = LocalContext.current
     val initial = peerName.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
     val avatarBmp = remember(avatarUrl) { decodeBase64ToBitmap(avatarUrl) }
-
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
-            .shadow(10.dp, RoundedCornerShape(32.dp))
-            .clip(RoundedCornerShape(32.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFF2B233B).copy(alpha = 0.94f),
-                        Color(0xFF1D1729).copy(alpha = 0.94f)
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                color = accentColor.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(32.dp)
-            )
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+            .shadow(10.dp, RoundedCornerShape(32.dp)).clip(RoundedCornerShape(32.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF2B233B).copy(alpha = 0.94f), Color(0xFF1D1729).copy(alpha = 0.94f))))
+            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(32.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
-                .clickable(onClick = onBackClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                tint = TextPrimary,
-                modifier = Modifier.size(20.dp)
-            )
+        Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = onBackClick), contentAlignment = Alignment.Center) {
+            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary, modifier = Modifier.size(20.dp))
         }
-
         Spacer(modifier = Modifier.width(10.dp))
-
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onProfileClick)
-                .padding(vertical = 2.dp, horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable(onClick = onProfileClick).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.BottomEnd) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, accentColor.copy(alpha = 0.75f), CircleShape)
-                        .background(Color(0xFF33284A)),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.size(44.dp).clip(CircleShape).border(1.5.dp, accentColor.copy(alpha = 0.75f), CircleShape).background(Color(0xFF33284A)), contentAlignment = Alignment.Center) {
                     if (avatarBmp != null) {
-                        Image(
-                            bitmap = avatarBmp.asImageBitmap(),
-                            contentDescription = peerName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Image(bitmap = avatarBmp.asImageBitmap(), contentDescription = peerName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else if (avatarUrl.startsWith("http")) {
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(avatarUrl)
-                                .crossfade(false)
-                                .build(),
-                            contentDescription = peerName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(avatarUrl).crossfade(false).build(), contentDescription = peerName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        Text(
-                            text = initial,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
+                        Text(text = initial, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                 }
-
                 if (isActiveNow) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF22C55E))
-                            .border(2.dp, Color(0xFF1D1729), CircleShape)
-                    )
+                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color(0xFF22C55E)).border(2.dp, Color(0xFF1D1729), CircleShape))
                 }
             }
-
             Spacer(modifier = Modifier.width(10.dp))
-
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = peerName,
-                    color = TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF22C55E))
-                    )
-                    Text(
-                        text = "Active now",
-                        color = Color(0xFF86EFAC),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                Text(text = peerName, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(text = "Active now", color = Color(0xFF86EFAC), fontSize = 12.sp)
             }
         }
-
-        Spacer(modifier = Modifier.width(6.dp))
-
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(accentColor.copy(alpha = 0.14f))
-                .border(1.dp, accentColor.copy(alpha = 0.40f), CircleShape)
-                .clickable(onClick = onInfoClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Info,
-                contentDescription = "Chat themes",
-                tint = TextPrimary,
-                modifier = Modifier.size(20.dp)
-            )
+        Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.14f)).clickable(onClick = onInfoClick), contentAlignment = Alignment.Center) {
+            Icon(imageVector = Icons.Default.Info, contentDescription = "Chat themes", tint = TextPrimary, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -2095,6 +1610,7 @@ private fun ChatBubbleRow(
     onDeleteForMe: () -> Unit,
     onOpenImageFullScreen: (String) -> Unit,
     onOpenReel: (reelId: String, videoUrl: String) -> Unit = { _, _ -> },
+    onOpenMentionProfile: (String) -> Unit = {},
     isPlayingVoice: Boolean,
     onToggleVoice: () -> Unit
 ) {
@@ -2103,393 +1619,109 @@ private fun ChatBubbleRow(
     val timeText = formatMessageClockTime(timestamp)
     val reactionChoices = remember { listOf("❤️", "😂", "😮", "😢", "🔥", "👍") }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = alignment
-    ) {
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = alignment) {
         if (showActionMenu) {
             Column(
-                modifier = Modifier
-                    .padding(bottom = 6.dp)
-                    .shadow(10.dp, RoundedCornerShape(20.dp))
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF2A213B))
-                    .border(1.dp, themeConfig.accentColor.copy(alpha = 0.40f), RoundedCornerShape(20.dp))
+                modifier = Modifier.padding(bottom = 6.dp).shadow(10.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF2A213B)).border(1.dp, themeConfig.accentColor.copy(alpha = 0.40f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 horizontalAlignment = alignment,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     reactionChoices.forEach { emoji ->
-                        Text(
-                            text = emoji,
-                            fontSize = 20.sp,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onSelectReaction(emoji) }
-                                .padding(2.dp)
-                        )
+                        Text(text = emoji, fontSize = 20.sp, modifier = Modifier.clip(CircleShape).clickable { onSelectReaction(emoji) }.padding(2.dp))
                     }
                 }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isMine) {
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFFEF4444).copy(alpha = 0.20f))
-                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .clickable(onClick = onDeleteForEveryone)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFEF4444).copy(alpha = 0.20f)).clickable(onClick = onDeleteForEveryone).padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete",
-                                tint = Color(0xFFFCA5A5),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Delete",
-                                color = Color(0xFFFCA5A5),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Icon(imageVector = Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete", color = Color(0xFFFCA5A5), fontSize = 11.5.sp)
                         }
                     }
-
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
-                            .clickable(onClick = onDeleteForMe)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = onDeleteForMe).padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete for me",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Delete for Me",
-                            color = TextPrimary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Icon(imageVector = Icons.Default.Delete, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Delete for Me", color = TextPrimary, fontSize = 11.5.sp)
                     }
                 }
             }
         }
 
         when (type) {
-            "reel_share" -> {
-                val thumbUrl = remember(thumbnailUrl, mediaUrl) {
-                    buildReelThumbFallback(thumbnailUrl, mediaUrl)
-                }
+            "reel_share", "video" -> {
+                val thumbUrl = remember(thumbnailUrl, mediaUrl) { buildReelThumbFallback(thumbnailUrl, mediaUrl) }
                 val decodedThumbBmp = remember(thumbUrl) { decodeBase64ToBitmap(thumbUrl) }
                 val handle = reelAuthor.removePrefix("@").ifBlank { "pivo_creator" }
-                val cleanCaption = reelCaption.removePrefix("🎬 Shared a reel by @$handle").trim()
-
                 Column(
-                    modifier = Modifier
-                        .width(224.dp)
-                        .shadow(8.dp, RoundedCornerShape(20.dp))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF140B24))
-                        .border(
-                            width = 1.dp,
-                            color = themeConfig.accentColor.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .combinedClickable(
-                            onClick = { onOpenReel(reelId, mediaUrl) },
-                            onDoubleClick = { onSelectReaction("❤️") },
-                            onLongClick = onOpenActionMenu
-                        )
+                    modifier = Modifier.width(224.dp).shadow(8.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF140B24)).border(1.dp, themeConfig.accentColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                        .combinedClickable(onClick = { onOpenReel(reelId, mediaUrl) }, onLongClick = onOpenActionMenu)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(265.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF28104B), VoidBlack)
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(200.dp).background(Color(0xFF28104B)), contentAlignment = Alignment.Center) {
                         if (decodedThumbBmp != null) {
-                            Image(
-                                bitmap = decodedThumbBmp.asImageBitmap(),
-                                contentDescription = "Shared reel",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Image(bitmap = decodedThumbBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else if (thumbUrl.startsWith("http")) {
-                            SubcomposeAsyncImage(
-                                model = PivoMediaEngine.optimizeUrl(thumbUrl, isVideo = false),
-                                imageLoader = PivoMediaEngine.getFastImageLoader(context),
-                                contentDescription = "Shared reel",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            SubcomposeAsyncImage(model = PivoMediaEngine.optimizeUrl(thumbUrl, isVideo = false), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Watch reel",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
+                        Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {
+                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                         }
                     }
-
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = "Reel • @$handle",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (cleanCaption.isNotBlank()) {
-                            Text(
-                                text = cleanCaption,
-                                color = TextSecondary,
-                                fontSize = 11.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (timeText.isNotBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = timeText,
-                                    color = TextSecondary.copy(alpha = 0.8f),
-                                    fontSize = 10.sp
-                                )
-                                if (isMine) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.DoneAll,
-                                        contentDescription = "Sent",
-                                        tint = themeConfig.accentColor,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                        }
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(text = if (type == "video") fileName.ifBlank { "Video" } else "Reel • @$handle", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (reelCaption.isNotBlank()) Text(text = reelCaption, color = TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
             "voice" -> {
-                val waveformHeights = remember {
-                    listOf(
-                        6, 12, 18, 10, 22, 16, 8, 20, 24, 14,
-                        9, 19, 25, 15, 11, 22, 18, 10, 16, 12,
-                        8, 14, 10, 6
-                    )
-                }
+                val waveformHeights = remember { listOf(6, 12, 18, 10, 22, 16, 8, 20, 24, 14, 9, 19, 25, 15, 11, 22, 18, 10, 16, 12, 8, 14, 10, 6) }
                 val sec = durationSec.coerceAtLeast(1)
-                val formattedDuration = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
-
-                Column(
-                    horizontalAlignment = alignment,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                Row(
+                    modifier = Modifier.widthIn(min = 215.dp, max = 275.dp).clip(RoundedCornerShape(24.dp))
+                        .background(if (isMine) Brush.horizontalGradient(listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)) else Brush.horizontalGradient(listOf(themeConfig.peerBubbleStart, themeConfig.peerBubbleEnd)))
+                        .combinedClickable(onClick = onToggleVoice, onLongClick = onOpenActionMenu)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .widthIn(min = 215.dp, max = 275.dp)
-                            .shadow(6.dp, RoundedCornerShape(24.dp))
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                if (isMine) {
-                                    Brush.horizontalGradient(
-                                        colors = listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)
-                                    )
-                                } else {
-                                    Brush.horizontalGradient(
-                                        colors = listOf(themeConfig.peerBubbleStart, themeConfig.peerBubbleEnd)
-                                    )
-                                }
-                            )
-                            .border(1.dp, themeConfig.accentColor.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
-                            .combinedClickable(
-                                onClick = onToggleVoice,
-                                onLongClick = onOpenActionMenu
-                            )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingVoice) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "Play voice note",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.5.dp)
-                        ) {
-                            waveformHeights.forEach { h ->
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.5.dp)
-                                        .height(h.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(Color.White.copy(alpha = 0.88f))
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = formattedDuration,
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                        Icon(imageVector = if (isPlayingVoice) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
                     }
-
-                    if (timeText.isNotBlank()) {
-                        Text(
-                            text = timeText,
-                            color = TextSecondary.copy(alpha = 0.80f),
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        waveformHeights.forEach { h ->
+                            Box(modifier = Modifier.width(2.5.dp).height(h.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.88f)))
+                        }
                     }
+                    Text(text = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60), color = Color.White, fontSize = 11.5.sp)
                 }
             }
 
-            "image" -> {
+            "image", "gif" -> {
                 val decodedImageBitmap = remember(mediaUrl) { decodeBase64ToBitmap(mediaUrl) }
-
                 Column(
-                    modifier = Modifier
-                        .width(215.dp)
-                        .shadow(8.dp, RoundedCornerShape(20.dp))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (isMine) {
-                                themeConfig.mineBubbleStart.copy(alpha = 0.35f)
-                            } else {
-                                themeConfig.peerBubbleStart.copy(alpha = 0.94f)
-                            }
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isMine) themeConfig.accentColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .combinedClickable(
-                            onClick = {
-                                if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl)
-                            },
-                            onDoubleClick = { onSelectReaction("❤️") },
-                            onLongClick = onOpenActionMenu
-                        )
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    modifier = Modifier.width(215.dp).clip(RoundedCornerShape(20.dp))
+                        .background(if (isMine) themeConfig.mineBubbleStart.copy(alpha = 0.35f) else themeConfig.peerBubbleStart.copy(alpha = 0.94f))
+                        .combinedClickable(onClick = { if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl) }, onLongClick = onOpenActionMenu)
+                        .padding(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(185.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(Color(0xFF1A1524)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF1A1524)), contentAlignment = Alignment.Center) {
                         if (decodedImageBitmap != null) {
-                            Image(
-                                bitmap = decodedImageBitmap.asImageBitmap(),
-                                contentDescription = fileName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Image(bitmap = decodedImageBitmap.asImageBitmap(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else if (mediaUrl.startsWith("http")) {
-                            SubcomposeAsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(mediaUrl)
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = fileName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = "Image unavailable",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
+                            SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(mediaUrl).crossfade(false).build(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                     }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = fileName.ifBlank { "Photo" },
-                            color = TextPrimary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (timeText.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = timeText,
-                                color = TextSecondary.copy(alpha = 0.85f),
-                                fontSize = 10.sp
-                            )
-                        }
-                    }
+                    Text(text = if (type == "gif") "GIF" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
 
@@ -2499,64 +1731,39 @@ private fun ChatBubbleRow(
                 } else {
                     RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
                 }
+                val (annotatedText, textSpans) = remember(text) {
+                    buildLinkAndMentionAnnotatedText(
+                        rawText = text,
+                        linkColor = Color(0xFF7DD3FC),
+                        mentionColor = Color(0xFFFDE047)
+                    )
+                }
 
                 Column(
-                    modifier = Modifier
-                        .widthIn(max = 275.dp)
-                        .shadow(4.dp, bubbleShape)
-                        .clip(bubbleShape)
-                        .background(
-                            if (isMine) {
-                                Brush.horizontalGradient(
-                                    colors = listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)
-                                )
-                            } else {
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        themeConfig.peerBubbleStart.copy(alpha = 0.94f),
-                                        themeConfig.peerBubbleEnd.copy(alpha = 0.94f)
-                                    )
-                                )
-                            }
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isMine) themeConfig.accentColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f),
-                            shape = bubbleShape
-                        )
-                        .combinedClickable(
-                            onClick = {},
-                            onDoubleClick = { onSelectReaction("❤️") },
-                            onLongClick = onOpenActionMenu
-                        )
+                    modifier = Modifier.widthIn(max = 275.dp).clip(bubbleShape)
+                        .background(if (isMine) Brush.horizontalGradient(listOf(themeConfig.mineBubbleStart, themeConfig.mineBubbleEnd)) else Brush.horizontalGradient(listOf(themeConfig.peerBubbleStart, themeConfig.peerBubbleEnd)))
+                        .combinedClickable(onClick = {}, onLongClick = onOpenActionMenu)
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalAlignment = alignment
                 ) {
-                    Text(
-                        text = text,
-                        color = Color.White,
-                        fontSize = 14.5.sp,
-                        lineHeight = 20.sp
+                    @Suppress("DEPRECATION")
+                    ClickableText(
+                        text = annotatedText,
+                        style = TextStyle(color = Color.White, fontSize = 14.5.sp, lineHeight = 20.sp),
+                        onClick = { offset ->
+                            val hit = textSpans.firstOrNull { offset in it.start until it.end }
+                            when (hit?.tag) {
+                                "URL" -> openUrlInBrowser(context, hit.value)
+                                "MENTION" -> onOpenMentionProfile(hit.value)
+                                else -> onOpenActionMenu()
+                            }
+                        }
                     )
                     if (timeText.isNotBlank()) {
                         Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = timeText,
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 10.sp
-                            )
-                            if (isMine) {
-                                Icon(
-                                    imageVector = Icons.Default.DoneAll,
-                                    contentDescription = "Sent",
-                                    tint = Color.White.copy(alpha = 0.80f),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(text = timeText, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp)
+                            if (isMine) Icon(imageVector = Icons.Default.DoneAll, contentDescription = null, tint = Color.White.copy(alpha = 0.80f), modifier = Modifier.size(13.dp))
                         }
                     }
                 }
@@ -2565,29 +1772,16 @@ private fun ChatBubbleRow(
 
         if (reactions.isNotEmpty()) {
             val grouped = reactions.values.groupingBy { it }.eachCount()
-            Row(
-                modifier = Modifier
-                    .padding(top = 3.dp, start = 6.dp, end = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF261E36))
-                    .border(1.dp, themeConfig.accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenActionMenu)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.padding(top = 3.dp, start = 6.dp, end = 6.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF261E36)).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 grouped.forEach { (emoji, count) ->
-                    Text(
-                        text = if (count > 1) "$emoji $count" else emoji,
-                        color = TextPrimary,
-                        fontSize = 12.sp
-                    )
+                    Text(text = if (count > 1) "$emoji $count" else emoji, color = TextPrimary, fontSize = 12.sp)
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBottomCapsuleInput(
     value: String,
@@ -2600,74 +1794,27 @@ private fun ChatBottomCapsuleInput(
     onCancelRecording: () -> Unit,
     onSendRecording: () -> Unit,
     onPlusClick: () -> Unit,
+    onGifKeyboardClick: () -> Unit,
     onStickersClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onCameraClick: () -> Unit,
-    onSendClick: () -> Unit
+    onSendClick: () -> Unit,
+    onKeyboardMediaUri: (Uri) -> Unit
 ) {
     if (isRecordingVoice) {
         val formattedRec = String.format(Locale.US, "%d:%02d", recordingSeconds / 60, recordingSeconds % 60)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .shadow(10.dp, RoundedCornerShape(32.dp))
-                .clip(RoundedCornerShape(32.dp))
-                .background(Color(0xFF2E1A36).copy(alpha = 0.96f))
-                .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(32.dp))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).clip(RoundedCornerShape(32.dp))
+                .background(Color(0xFF2E1A36)).border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(32.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444).copy(alpha = 0.20f))
-                    .clickable(onClick = onCancelRecording),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Cancel recording",
-                    tint = Color(0xFFF87171),
-                    modifier = Modifier.size(19.dp)
-                )
+            Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFEF4444).copy(alpha = 0.20f)).clickable(onClick = onCancelRecording), contentAlignment = Alignment.Center) {
+                Icon(imageVector = Icons.Default.Delete, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(19.dp))
             }
-
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444))
-            )
-
-            Text(
-                text = "Recording $formattedRec",
-                color = TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(accentColor, Color(0xFFEC4899))
-                        )
-                    )
-                    .clickable(onClick = onSendRecording),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send voice message",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+            Text(text = "Recording $formattedRec", color = TextPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accentColor, Color(0xFFEC4899)))).clickable(onClick = onSendRecording), contentAlignment = Alignment.Center) {
+                Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
         return
@@ -2676,196 +1823,168 @@ private fun ChatBottomCapsuleInput(
     val hasTypedText = value.trim().isNotEmpty()
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .shadow(10.dp, RoundedCornerShape(32.dp))
-            .clip(RoundedCornerShape(32.dp))
-            .background(bubbleColor.copy(alpha = 0.95f))
-            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(32.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).clip(RoundedCornerShape(32.dp))
+            .background(bubbleColor.copy(alpha = 0.95f)).border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(32.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                .clickable(onClick = onPlusClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "Attach",
-                tint = TextPrimary,
-                modifier = Modifier.size(20.dp)
-            )
+        Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = onPlusClick), contentAlignment = Alignment.Center) {
+            Icon(imageVector = Icons.Default.Add, contentDescription = "Attach", tint = TextPrimary, modifier = Modifier.size(20.dp))
         }
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 4.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (value.isEmpty()) {
-                Text(
-                    text = "Message...",
-                    color = TextSecondary,
-                    fontSize = 14.5.sp
-                )
-            }
+        Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) Text(text = "Message...", color = TextSecondary, fontSize = 14.5.sp)
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                textStyle = TextStyle(
-                    color = TextPrimary,
-                    fontSize = 14.5.sp
-                ),
+                textStyle = TextStyle(color = TextPrimary, fontSize = 14.5.sp),
                 cursorBrush = SolidColor(accentColor),
                 maxLines = 4,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .contentReceiver { transferableContent ->
+                        if (transferableContent.hasMediaType(MediaType.Image)) {
+                            val consumed = transferableContent.consume { item ->
+                                val uri = item.uri
+                                if (uri != null) {
+                                    onKeyboardMediaUri(uri)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            if (consumed != null) null else transferableContent
+                        } else {
+                            transferableContent
+                        }
+                    }
             )
         }
-
-        Icon(
-            imageVector = Icons.Default.AutoAwesome,
-            contentDescription = "Stickers",
-            tint = accentColor,
-            modifier = Modifier
-                .size(22.dp)
-                .clickable(onClick = onStickersClick)
-        )
-
-        Icon(
-            imageVector = Icons.Default.Image,
-            contentDescription = "Gallery",
-            tint = TextPrimary.copy(alpha = 0.85f),
-            modifier = Modifier
-                .size(22.dp)
-                .clickable(onClick = onGalleryClick)
-        )
-
-        Icon(
-            imageVector = Icons.Default.PhotoCamera,
-            contentDescription = "Camera",
-            tint = TextPrimary.copy(alpha = 0.85f),
-            modifier = Modifier
-                .size(22.dp)
-                .clickable(onClick = onCameraClick)
-        )
 
         Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(accentColor, Color(0xFFC084FC))
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                .clickable(onClick = if (hasTypedText) onSendClick else onStartRecording),
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accentColor.copy(alpha = 0.18f)).clickable(onClick = onGifKeyboardClick).padding(horizontal = 6.dp, vertical = 3.dp)
+        ) {
+            Text(text = "GIF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+        }
+
+        Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = "Stickers", tint = accentColor, modifier = Modifier.size(21.dp).clickable(onClick = onStickersClick))
+        Icon(imageVector = Icons.Default.Image, contentDescription = "Gallery", tint = TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(21.dp).clickable(onClick = onGalleryClick))
+        Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = "Camera", tint = TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(21.dp).clickable(onClick = onCameraClick))
+
+        Box(
+            modifier = Modifier.size(38.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accentColor, Color(0xFFC084FC)))).clickable(onClick = if (hasTypedText) onSendClick else onStartRecording),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (hasTypedText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
-                contentDescription = if (hasTypedText) "Send" else "Record voice message",
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
-            )
+            Icon(imageVector = if (hasTypedText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
+}
+
+private data class TextSpanTag(val start: Int, val end: Int, val tag: String, val value: String)
+
+private fun buildLinkAndMentionAnnotatedText(
+    rawText: String,
+    linkColor: Color,
+    mentionColor: Color
+): Pair<AnnotatedString, List<TextSpanTag>> {
+    val spans = ArrayList<TextSpanTag>()
+    val urlRegex = Regex("""(https?://[^\s]+|www\.[^\s]+)""", RegexOption.IGNORE_CASE)
+    val mentionRegex = Regex("""@([A-Za-z0-9._]{2,30})""")
+    val matches = ArrayList<TextSpanTag>()
+
+    urlRegex.findAll(rawText).forEach { m ->
+        val clean = m.value.trimEnd('.', ',', ')', ']', '!', '?')
+        val normalized = if (clean.startsWith("http", ignoreCase = true)) clean else "https://$clean"
+        matches.add(TextSpanTag(m.range.first, m.range.first + clean.length, "URL", normalized))
+    }
+    mentionRegex.findAll(rawText).forEach { m ->
+        matches.add(TextSpanTag(m.range.first, m.range.last + 1, "MENTION", m.groupValues[1]))
+    }
+
+    val sorted = matches.sortedWith(compareBy<TextSpanTag> { it.start }.thenByDescending { it.end - it.start })
+    var cursor = 0
+    val annotated = buildAnnotatedString {
+        append(rawText)
+        for (item in sorted) {
+            if (item.start < cursor) continue
+            addStyle(
+                style = if (item.tag == "URL") {
+                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)
+                } else {
+                    SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold)
+                },
+                start = item.start,
+                end = item.end
+            )
+            spans.add(item)
+            cursor = item.end
+        }
+    }
+    return annotated to spans
+}
+
+private fun openUrlInBrowser(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Toast.makeText(context, "Could not open link", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun findBestMatchingUser(users: List<PivoUser>, queryHandle: String): PivoUser? {
+    val q = queryHandle.removePrefix("@").trim().lowercase(Locale.ROOT)
+    if (q.isBlank()) return null
+    return users.firstOrNull { it.username.equals(q, ignoreCase = true) }
+        ?: users.firstOrNull { it.username.lowercase(Locale.ROOT).startsWith(q) }
+        ?: users.firstOrNull {
+            it.username.lowercase(Locale.ROOT).contains(q) || it.fullName.lowercase(Locale.ROOT).contains(q)
+        }
 }
 
 internal fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
     if (dataUriOrBase64.isBlank()) return null
-    return try {
-        val pureBase64 = if (dataUriOrBase64.contains("base64,")) {
-            dataUriOrBase64.substringAfter("base64,")
-        } else if (!dataUriOrBase64.startsWith("http")) {
-            dataUriOrBase64
-        } else {
-            return null
+    return runCatching {
+        val pureBase64 = when {
+            dataUriOrBase64.contains("base64,") -> dataUriOrBase64.substringAfter("base64,")
+            !dataUriOrBase64.startsWith("http") -> dataUriOrBase64
+            else -> return null
         }
         val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    } catch (_: Exception) {
-        null
-    }
+    }.getOrNull()
 }
 
-private fun compressImageToJpegBytes(
-    context: Context,
-    uri: Uri?,
-    bitmap: Bitmap?,
-    maxDim: Int = 820,
-    quality: Int = 70
-): ByteArray? {
-    return try {
-        val rawBmp: Bitmap? = when {
+private fun compressImageToJpegBytes(context: Context, uri: Uri?, bitmap: Bitmap?, maxDim: Int = 820, quality: Int = 70): ByteArray? {
+    return runCatching {
+        val rawBmp = when {
             bitmap != null -> bitmap
-            uri != null -> context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            }
+            uri != null -> context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             else -> null
-        }
-        if (rawBmp == null) return null
-
-        val ratio = minOf(
-            maxDim.toFloat() / rawBmp.width.coerceAtLeast(1),
-            maxDim.toFloat() / rawBmp.height.coerceAtLeast(1),
-            1f
-        )
-        val scaled = if (ratio < 1f) {
-            Bitmap.createScaledBitmap(
-                rawBmp,
-                (rawBmp.width * ratio).toInt().coerceAtLeast(1),
-                (rawBmp.height * ratio).toInt().coerceAtLeast(1),
-                true
-            )
-        } else {
-            rawBmp
-        }
-
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(25, 95), out)
-        out.toByteArray()
-    } catch (_: Exception) {
-        null
-    }
+        } ?: return null
+        val ratio = minOf(maxDim.toFloat() / rawBmp.width.coerceAtLeast(1), maxDim.toFloat() / rawBmp.height.coerceAtLeast(1), 1f)
+        val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(rawBmp, (rawBmp.width * ratio).toInt().coerceAtLeast(1), (rawBmp.height * ratio).toInt().coerceAtLeast(1), true) else rawBmp
+        ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(25, 95), it) }.toByteArray()
+    }.getOrNull()
 }
 
 private fun decodeAudioDataUriToFile(context: Context, mediaUrl: String, msgId: String): File? {
     if (!mediaUrl.startsWith("data:audio")) return null
-    return try {
+    return runCatching {
         val base64Part = mediaUrl.substringAfter("base64,", "")
         if (base64Part.isBlank()) return null
         val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
-        val playDir = File(context.cacheDir, "pivo_voice_play")
-        if (!playDir.exists()) playDir.mkdirs()
-        val safeName = msgId.replace(Regex("[^a-zA-Z0-9_]"), "_")
-        val tempAudio = File(playDir, "play_$safeName.m4a")
-        FileOutputStream(tempAudio).use { it.write(decodedBytes) }
-        tempAudio
-    } catch (_: Exception) {
-        null
-    }
+        val playDir = File(context.cacheDir, "pivo_voice_play").apply { if (!exists()) mkdirs() }
+        File(playDir, "play_${msgId.replace(Regex("[^a-zA-Z0-9_]"), "_")}.m4a").apply { writeBytes(decodedBytes) }
+    }.getOrNull()
 }
 
 private fun extractReactionsMap(msgMap: HashMap<String, Any>): Map<String, String> {
     val raw = msgMap["reactions"] as? Map<*, *> ?: return emptyMap()
-    val result = HashMap<String, String>()
-    for ((k, v) in raw) {
+    return raw.entries.mapNotNull { (k, v) ->
         val key = k?.toString().orEmpty()
         val value = v?.toString().orEmpty()
-        if (key.isNotBlank() && value.isNotBlank()) {
-            result[key] = value
-        }
-    }
-    return result
+        if (key.isNotBlank() && value.isNotBlank()) key to value else null
+    }.toMap()
 }
 
 private fun extractMessageTimestamp(msgMap: HashMap<String, Any>): Long {
@@ -2878,41 +1997,18 @@ private fun extractMessageTimestamp(msgMap: HashMap<String, Any>): Long {
     }
 }
 
-private fun getDayIdentifier(timestamp: Long): String {
-    if (timestamp <= 0L) return ""
-    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timestamp))
-}
+private fun getDayIdentifier(timestamp: Long): String =
+    if (timestamp <= 0L) "" else SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timestamp))
 
 private fun formatSmartDayHeader(timestamp: Long): String {
     if (timestamp <= 0L) return ""
     val nowCal = Calendar.getInstance()
     val msgCal = Calendar.getInstance().apply { timeInMillis = timestamp }
-
-    val nowYear = nowCal.get(Calendar.YEAR)
-    val nowDayOfYear = nowCal.get(Calendar.DAY_OF_YEAR)
-    val msgYear = msgCal.get(Calendar.YEAR)
-    val msgDayOfYear = msgCal.get(Calendar.DAY_OF_YEAR)
-
-    if (nowYear == msgYear && nowDayOfYear == msgDayOfYear) {
-        return "Today"
-    }
-
+    if (nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) && nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR)) return "Today"
     val yesterdayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    if (yesterdayCal.get(Calendar.YEAR) == msgYear &&
-        yesterdayCal.get(Calendar.DAY_OF_YEAR) == msgDayOfYear
-    ) {
-        return "Yesterday"
-    }
-
-    val diffDays = ((nowCal.timeInMillis - msgCal.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
-    if (diffDays in 2..6) {
-        return SimpleDateFormat("EEEE", Locale.ENGLISH).format(Date(timestamp))
-    }
-
+    if (yesterdayCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) && yesterdayCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR)) return "Yesterday"
     return SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(timestamp))
 }
 
-private fun formatMessageClockTime(timestamp: Long): String {
-    if (timestamp <= 0L) return ""
-    return SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(timestamp))
-}
+private fun formatMessageClockTime(timestamp: Long): String =
+    if (timestamp <= 0L) "" else SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(timestamp))
