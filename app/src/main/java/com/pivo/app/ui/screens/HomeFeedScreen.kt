@@ -8,6 +8,9 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,6 +99,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -134,6 +138,7 @@ import com.pivo.app.ui.theme.VoidBlack
 import java.util.ArrayList
 import java.util.HashMap
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -237,6 +242,36 @@ private data class SelectedPostMenuData(
     val isSaved: Boolean,
     val isFollowingAuthor: Boolean
 )
+
+private fun pushPivoNotification(
+    firestore: FirebaseFirestore,
+    recipientId: String,
+    actorId: String,
+    actorUsername: String,
+    actorAvatarUrl: String,
+    type: PivoNotificationType,
+    message: String,
+    targetId: String = "",
+    targetMediaUrl: String = ""
+) {
+    if (recipientId.isBlank() || actorId.isBlank() || recipientId == actorId) return
+    val notifId = UUID.randomUUID().toString()
+    val doc = hashMapOf(
+        "id" to notifId,
+        "recipientId" to recipientId,
+        "actorId" to actorId,
+        "actorUsername" to actorUsername.ifBlank { "pivo_user" },
+        "actorAvatarUrl" to actorAvatarUrl,
+        "type" to type.wireValue,
+        "title" to "",
+        "message" to message,
+        "targetId" to targetId,
+        "targetMediaUrl" to targetMediaUrl,
+        "isRead" to false,
+        "createdAt" to System.currentTimeMillis()
+    )
+    firestore.collection("pivo_notifications").document(notifId).set(doc)
+}
 
 private fun isSupportedMediaUrl(url: String): Boolean {
     val clean = url.trim()
@@ -394,6 +429,7 @@ fun HomeFeedScreen(
     repository: PivoRepository,
     onOpenReels: (String?) -> Unit = {},
     onOpenMessages: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {},
     onSelectBottomRoute: (String) -> Unit = {}
@@ -407,6 +443,7 @@ fun HomeFeedScreen(
 
     var isRefreshingFeed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    var unreadNotificationsCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         PivoAppLanguage.init(context)
@@ -551,6 +588,13 @@ fun HomeFeedScreen(
                         }
                     }
                 }
+
+            listeners += firestore.collection("pivo_notifications")
+                .whereEqualTo("recipientId", currentUid)
+                .whereEqualTo("isRead", false)
+                .addSnapshotListener { snap, _ ->
+                    unreadNotificationsCount = snap?.size() ?: 0
+                }
         }
 
         onDispose {
@@ -560,6 +604,10 @@ fun HomeFeedScreen(
 
     val effectiveCurrentAvatar = remember(liveDirectAvatarUrl, currentUser) {
         liveDirectAvatarUrl.ifBlank { currentUser?.avatarUrl.orEmpty() }.trim()
+    }
+
+    val myUsername = remember(currentUser) {
+        currentUser?.username?.ifBlank { "pivo_user" } ?: "pivo_user"
     }
 
     var showSuggestedUsersCard by remember {
@@ -1030,7 +1078,7 @@ fun HomeFeedScreen(
                                                     )
                                                 }
                                             )
-                                            .clickable { selectedTab = idx }
+                                            .pivoPressBounce(pressedScale = 0.95f) { selectedTab = idx }
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1064,19 +1112,39 @@ fun HomeFeedScreen(
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    Toast.makeText(context, "Notifications", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Notifications",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                IconButton(
+                                    onClick = onOpenNotifications,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (unreadNotificationsCount > 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Notifications",
+                                        tint = if (unreadNotificationsCount > 0) pinkMagenta else TextPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                if (unreadNotificationsCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = (-2).dp, y = 4.dp)
+                                            .clip(CircleShape)
+                                            .background(pinkMagenta)
+                                            .border(1.dp, VoidBlack, CircleShape)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (unreadNotificationsCount > 99) "99+" else "$unreadNotificationsCount",
+                                            color = Color.White,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
                             }
+
                             IconButton(
                                 onClick = onOpenMessages,
                                 modifier = Modifier.size(36.dp)
@@ -1102,7 +1170,7 @@ fun HomeFeedScreen(
                             val hasActiveStory = myActiveStories.isNotEmpty()
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.pivoPressBounce(pressedScale = 0.94f) {
                                     if (hasActiveStory) {
                                         viewerStories = myActiveStories
                                         viewerStartIndex = 0
@@ -1190,7 +1258,7 @@ fun HomeFeedScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .width(68.dp)
-                                    .clickable {
+                                    .pivoPressBounce(pressedScale = 0.94f) {
                                         val startIdx = allFollowingStories.indexOfFirst { it.userId == friendStory.userId }
                                             .coerceAtLeast(0)
                                         viewerStories = allFollowingStories
@@ -1291,6 +1359,15 @@ fun HomeFeedScreen(
                                             .update("followingList", FieldValue.arrayUnion(targetUser.uid))
                                         firestore.collection("pivo_users").document(targetUser.uid)
                                             .update("followersList", FieldValue.arrayUnion(currentUid))
+                                        pushPivoNotification(
+                                            firestore = firestore,
+                                            recipientId = targetUser.uid,
+                                            actorId = currentUid,
+                                            actorUsername = myUsername,
+                                            actorAvatarUrl = effectiveCurrentAvatar,
+                                            type = PivoNotificationType.FOLLOW,
+                                            message = "started following you."
+                                        )
                                         Toast.makeText(context, "Following @${targetUser.username}", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -1303,6 +1380,15 @@ fun HomeFeedScreen(
                         val isFollowingAuthor = myFollowingSet.contains(item.authorUid)
                         val isCenteredVideo = item.isReelVideo && (activeAutoPlayIndex == index)
                         var cardSwipeX by remember(item.docId) { mutableFloatStateOf(0f) }
+
+                        val likeScale by animateFloatAsState(
+                            targetValue = if (isLiked) 1.22f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessHigh
+                            ),
+                            label = "feed_like_scale_${item.docId}"
+                        )
 
                         Column(
                             modifier = Modifier
@@ -1393,6 +1479,15 @@ fun HomeFeedScreen(
                                                         .update("followingList", FieldValue.arrayUnion(item.authorUid))
                                                     firestore.collection("pivo_users").document(item.authorUid)
                                                         .update("followersList", FieldValue.arrayUnion(currentUid))
+                                                    pushPivoNotification(
+                                                        firestore = firestore,
+                                                        recipientId = item.authorUid,
+                                                        actorId = currentUid,
+                                                        actorUsername = myUsername,
+                                                        actorAvatarUrl = effectiveCurrentAvatar,
+                                                        type = PivoNotificationType.FOLLOW,
+                                                        message = "started following you."
+                                                    )
                                                     Toast.makeText(context, "Following @${item.authorUsername}", Toast.LENGTH_SHORT).show()
                                                 }
                                             },
@@ -1544,6 +1639,10 @@ fun HomeFeedScreen(
                                         tint = if (isLiked) pinkMagenta else TextPrimary,
                                         modifier = Modifier
                                             .size(25.dp)
+                                            .graphicsLayer {
+                                                scaleX = likeScale
+                                                scaleY = likeScale
+                                            }
                                             .clickable {
                                                 if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
                                                 scope.launch {
@@ -1559,6 +1658,17 @@ fun HomeFeedScreen(
                                                                 "likes", FieldValue.arrayUnion(currentUid),
                                                                 "likesCount", FieldValue.increment(1L)
                                                             ).await()
+                                                            pushPivoNotification(
+                                                                firestore = firestore,
+                                                                recipientId = item.authorUid,
+                                                                actorId = currentUid,
+                                                                actorUsername = myUsername,
+                                                                actorAvatarUrl = effectiveCurrentAvatar,
+                                                                type = PivoNotificationType.LIKE,
+                                                                message = if (item.isReelVideo) "liked your reel." else "liked your post.",
+                                                                targetId = item.docId,
+                                                                targetMediaUrl = item.thumbnailUrl
+                                                            )
                                                         }
                                                     } catch (e: Exception) {
                                                         Toast.makeText(context, e.message ?: "Like failed", Toast.LENGTH_SHORT).show()
@@ -1570,7 +1680,7 @@ fun HomeFeedScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable {
+                                        modifier = Modifier.pivoPressBounce(pressedScale = 0.92f) {
                                             activeCommentEntry = item
                                             comments.clear()
                                             item.rawComments.forEachIndexed { idx, cItem ->
@@ -1612,7 +1722,7 @@ fun HomeFeedScreen(
                                         tint = TextPrimary,
                                         modifier = Modifier
                                             .size(24.dp)
-                                            .clickable {
+                                            .pivoPressBounce(pressedScale = 0.88f) {
                                                 sentToUids = emptySet()
                                                 activeShareEntry = item
                                             }
@@ -1625,8 +1735,8 @@ fun HomeFeedScreen(
                                     tint = if (isSaved) Color(0xFFD8B4FE) else TextPrimary,
                                     modifier = Modifier
                                         .size(24.dp)
-                                        .clickable {
-                                            if (item.docId.isBlank() || currentUid.isBlank()) return@clickable
+                                        .pivoPressBounce(pressedScale = 0.88f) {
+                                            if (item.docId.isBlank() || currentUid.isBlank()) return@pivoPressBounce
                                             val userRef = firestore.collection("pivo_users").document(currentUid)
                                             if (isSaved) {
                                                 userRef.update("savedPosts", FieldValue.arrayRemove(item.docId))
@@ -1790,6 +1900,17 @@ fun HomeFeedScreen(
                                                     )
                                                 )
                                             ).await()
+                                        pushPivoNotification(
+                                            firestore = firestore,
+                                            recipientId = commentTarget.authorUid,
+                                            actorId = currentUid,
+                                            actorUsername = myUname,
+                                            actorAvatarUrl = effectiveCurrentAvatar,
+                                            type = PivoNotificationType.COMMENT,
+                                            message = "commented: \"$cleanText\"",
+                                            targetId = commentTarget.docId,
+                                            targetMediaUrl = commentTarget.thumbnailUrl
+                                        )
                                     } catch (e: Exception) {
                                         Toast.makeText(context, e.message ?: "Comment failed", Toast.LENGTH_SHORT).show()
                                     }
@@ -1960,6 +2081,22 @@ fun HomeFeedScreen(
                                                             )
                                                         ).await()
 
+                                                    pushPivoNotification(
+                                                        firestore = firestore,
+                                                        recipientId = shareTarget.authorUid,
+                                                        actorId = currentUid,
+                                                        actorUsername = myUsername,
+                                                        actorAvatarUrl = effectiveCurrentAvatar,
+                                                        type = PivoNotificationType.STORY_SHARE,
+                                                        message = if (shareTarget.isReelVideo) {
+                                                            "shared your reel to story/chat."
+                                                        } else {
+                                                            "shared your post to story/chat."
+                                                        },
+                                                        targetId = shareTarget.docId,
+                                                        targetMediaUrl = shareTarget.thumbnailUrl
+                                                    )
+
                                                     Toast.makeText(context, "Sent to @${friend.username}", Toast.LENGTH_SHORT).show()
                                                 } catch (e: Exception) {
                                                     Toast.makeText(context, e.message ?: "Send failed", Toast.LENGTH_SHORT).show()
@@ -2090,6 +2227,15 @@ fun HomeFeedScreen(
                                         } else {
                                             myRef.update("followingList", FieldValue.arrayUnion(menuData.authorUid))
                                             targetRef.update("followersList", FieldValue.arrayUnion(currentUid))
+                                            pushPivoNotification(
+                                                firestore = firestore,
+                                                recipientId = menuData.authorUid,
+                                                actorId = currentUid,
+                                                actorUsername = myUsername,
+                                                actorAvatarUrl = effectiveCurrentAvatar,
+                                                type = PivoNotificationType.FOLLOW,
+                                                message = "started following you."
+                                            )
                                             Toast.makeText(context, "Following @${menuData.authorUsername}", Toast.LENGTH_SHORT).show()
                                         }
                                     }
