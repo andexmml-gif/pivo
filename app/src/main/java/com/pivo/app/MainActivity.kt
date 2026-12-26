@@ -440,7 +440,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                 isBackNavigation = true
                 showNotifications = false
             },
-            onOpenUserProfile = { targetUid ->
+            onOpenUserProfileById = { targetUid ->
                 showNotifications = false
                 val found = allUsers.firstOrNull { it.uid == targetUid }
                 if (found != null) {
@@ -454,6 +454,16 @@ private fun PivoRootApp(repository: PivoRepository) {
                 selectedReelTarget = reelId
                 animateReelEntry = true
                 currentTab = MainTab.REELS
+            },
+            onOpenStory = { _ ->
+                showNotifications = false
+                storyOriginTab = MainTab.HOME
+                showStoryStudio = true
+            },
+            onOpenAppUpdate = {
+                showNotifications = false
+                openAboutPivoDirectly = true
+                showSpinAndSettings = true
             }
         )
         return
