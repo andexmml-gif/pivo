@@ -35,6 +35,7 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -91,6 +93,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,7 +107,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -115,6 +120,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -135,13 +141,13 @@ import com.pivo.app.ui.theme.VoidBlack
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Calendar
 import java.util.Date
 import java.util.HashMap
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -163,6 +169,12 @@ data class ChatBackgroundConfig(
     val peerBubbleEnd: Color = Color(0xFF110B1C),
     val wallpaperImageUrl: String = "",
     val dimOverlayAlpha: Float = 0.35f
+)
+
+private data class ReplyDraft(
+    val messageId: String,
+    val senderId: String,
+    val previewText: String
 )
 
 private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = listOf(
@@ -267,6 +279,25 @@ private val KhatarnakChatThemes: List<Pair<String, ChatBackgroundConfig>> = list
         peerBubbleEnd = Color(0xFF1A1026)
     )
 )
+
+private fun formatSeenStatus(seenAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (seenAtMs <= 0L) return ""
+    val diffMs = (nowMs - seenAtMs).coerceAtLeast(0L)
+    val minuteMs = 60_000L
+    val hourMs = 60 * minuteMs
+    val dayMs = 24 * hourMs
+    val weekMs = 7 * dayMs
+    val monthMs = 30 * dayMs
+
+    return when {
+        diffMs < minuteMs -> "Seen"
+        diffMs < hourMs -> "Seen ${diffMs / minuteMs}m ago"
+        diffMs < dayMs -> "Seen ${diffMs / hourMs}h ago"
+        diffMs < weekMs -> "Seen ${diffMs / dayMs}d ago"
+        diffMs < monthMs -> "Seen ${diffMs / weekMs}w ago"
+        else -> "Seen"
+    }
+}
 
 private fun buildConfigFromThemeAndWallpaper(
     themeId: String?,
@@ -427,6 +458,19 @@ fun ChatScreen(
     }
 
     var pendingReelLaunch by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var replyDraft by remember { mutableStateOf<ReplyDraft?>(null) }
+    var pendingReportTarget by remember { mutableStateOf<ReplyDraft?>(null) }
+
+    var peerIsTyping by remember { mutableStateOf(false) }
+    var peerSeenAtMs by remember { mutableLongStateOf(0L) }
+    var nowTickerMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(peerSeenAtMs) {
+        while (peerSeenAtMs > 0L) {
+            nowTickerMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
 
     LaunchedEffect(pendingReelLaunch) {
         val target = pendingReelLaunch ?: return@LaunchedEffect
@@ -451,24 +495,37 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(chatId) {
+    DisposableEffect(chatId, resolvedPeerUid) {
         if (chatId.isBlank()) return@DisposableEffect onDispose {}
         val sub = firestore.collection("pivo_chats")
             .document(chatId)
             .addSnapshotListener { doc, _ ->
-                val themeMap = doc?.get("chatTheme") as? Map<*, *> ?: return@addSnapshotListener
-                val remoteThemeId = themeMap["themeId"]?.toString()
-                val remoteWallpaper = themeMap["wallpaperImageUrl"]?.toString().orEmpty()
-                val remoteDim = (themeMap["dimOverlayAlpha"] as? Number)?.toFloat()
-                if (!remoteThemeId.isNullOrBlank() || remoteWallpaper.isNotBlank() || remoteDim != null) {
-                    val synced = buildConfigFromThemeAndWallpaper(
-                        themeId = remoteThemeId,
-                        wallpaperUrl = remoteWallpaper,
-                        dimOverlayAlpha = remoteDim,
-                        fallback = backgroundConfig
-                    )
-                    activeBgConfig = synced
-                    persistChatTheme(context, chatId, synced)
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                val themeMap = doc.get("chatTheme") as? Map<*, *>
+                if (themeMap != null) {
+                    val remoteThemeId = themeMap["themeId"]?.toString()
+                    val remoteWallpaper = themeMap["wallpaperImageUrl"]?.toString().orEmpty()
+                    val remoteDim = (themeMap["dimOverlayAlpha"] as? Number)?.toFloat()
+                    if (!remoteThemeId.isNullOrBlank() || remoteWallpaper.isNotBlank() || remoteDim != null) {
+                        val synced = buildConfigFromThemeAndWallpaper(
+                            themeId = remoteThemeId,
+                            wallpaperUrl = remoteWallpaper,
+                            dimOverlayAlpha = remoteDim,
+                            fallback = backgroundConfig
+                        )
+                        activeBgConfig = synced
+                        persistChatTheme(context, chatId, synced)
+                    }
+                }
+                if (resolvedPeerUid.isNotBlank()) {
+                    val typingBy = doc.get("typingBy") as? Map<*, *>
+                    val typingFlagMap = typingBy?.get(resolvedPeerUid) as? Boolean ?: false
+                    val typingFlagFlat = doc.getBoolean("typing_$resolvedPeerUid") ?: false
+                    val typingAt = (doc.get("typingAt_$resolvedPeerUid") as? Number)?.toLong() ?: 0L
+                    val freshByTime = if (typingAt > 0L) (System.currentTimeMillis() - typingAt) < 6000L else true
+                    peerIsTyping = (typingFlagMap || typingFlagFlat) && freshByTime
+
+                    peerSeenAtMs = (doc.get("seenAt_$resolvedPeerUid") as? Number)?.toLong() ?: 0L
                 }
             }
         onDispose { sub.remove() }
@@ -503,11 +560,19 @@ fun ChatScreen(
     }
 
     LaunchedEffect(chatId, currentUid, visibleMessages.size) {
-        if (chatId.isNotBlank() && currentUid.isNotBlank()) {
-            runCatching {
-                firestore.collection("pivo_chats").document(chatId)
-                    .set(mapOf("unreadCount_$currentUid" to 0), SetOptions.merge())
+        if (chatId.isBlank() || currentUid.isBlank()) return@LaunchedEffect
+        val lastMsg = visibleMessages.lastOrNull()
+        val lastMsgId = (lastMsg?.get("messageId") ?: lastMsg?.get("id") ?: "").toString()
+        val lastSenderId = (lastMsg?.get("senderId") ?: lastMsg?.get("senderUid") ?: "").toString()
+        val updates = HashMap<String, Any>().apply {
+            put("unreadCount_$currentUid", 0)
+            if (lastMsg != null && lastSenderId != currentUid) {
+                put("seenAt_$currentUid", System.currentTimeMillis())
+                put("lastSeenMessageId_$currentUid", lastMsgId)
             }
+        }
+        runCatching {
+            firestore.collection("pivo_chats").document(chatId).set(updates, SetOptions.merge())
         }
     }
 
@@ -578,17 +643,20 @@ fun ChatScreen(
                         "chatId" to chatId,
                         "participants" to participants,
                         "typingBy" to mapOf(currentUid to true),
+                        "typing_$currentUid" to true,
+                        "typingAt_$currentUid" to System.currentTimeMillis(),
                         "typingUserId" to currentUid,
                         "isTyping" to true
                     ),
                     SetOptions.merge()
                 )
             }
-            delay(2500L)
+            delay(3000L)
             runCatching {
                 chatRef.set(
                     mapOf(
                         "typingBy" to mapOf(currentUid to false),
+                        "typing_$currentUid" to false,
                         "isTyping" to false
                     ),
                     SetOptions.merge()
@@ -599,6 +667,7 @@ fun ChatScreen(
                 chatRef.set(
                     mapOf(
                         "typingBy" to mapOf(currentUid to false),
+                        "typing_$currentUid" to false,
                         "isTyping" to false
                     ),
                     SetOptions.merge()
@@ -620,6 +689,7 @@ fun ChatScreen(
                     .set(
                         mapOf(
                             "typingBy" to mapOf(currentUid to false),
+                            "typing_$currentUid" to false,
                             "isTyping" to false
                         ),
                         SetOptions.merge()
@@ -649,6 +719,7 @@ fun ChatScreen(
         meta["lastMessageTime"] = now
         meta["unreadCount_$currentUid"] = 0
         meta["typingBy"] = mapOf(currentUid to false)
+        meta["typing_$currentUid"] = false
         meta["isTyping"] = false
         if (resolvedPeerUid.isNotBlank() && resolvedPeerUid != currentUid) {
             meta["unreadCount_$resolvedPeerUid"] = FieldValue.increment(1L)
@@ -667,6 +738,7 @@ fun ChatScreen(
         val now = System.currentTimeMillis()
         val chatRef = firestore.collection("pivo_chats").document(chatId)
         val msgRef = chatRef.collection("messages").document()
+        val activeReply = replyDraft
 
         val payload = HashMap<String, Any>()
         payload["messageId"] = msgRef.id
@@ -677,7 +749,12 @@ fun ChatScreen(
         payload["fileName"] = fileName
         payload["durationSec"] = durationSec
         payload["timestamp"] = now
+        if (activeReply != null) {
+            payload["replyToMessageId"] = activeReply.messageId
+            payload["replyToText"] = activeReply.previewText
+        }
         msgRef.set(payload).await()
+        replyDraft = null
 
         val summaryText = when (type) {
             "image" -> "📷 Photo"
@@ -696,12 +773,13 @@ fun ChatScreen(
             messageInput = ""
             scope.launch {
                 val now = System.currentTimeMillis()
+                val activeReply = replyDraft
                 val res = repository.sendChatMessage(
                     chatId = chatId,
                     peerUid = resolvedPeerUid,
                     text = trimmed
                 )
-                if (res.isSuccess) {
+                if (res.isSuccess && activeReply == null) {
                     runCatching {
                         syncThreadMetadataOnSend(summaryText = trimmed, msgType = "text", now = now)
                     }
@@ -1028,6 +1106,10 @@ fun ChatScreen(
         }
     }
 
+    val peerSeenLabel = remember(peerSeenAtMs, nowTickerMs) {
+        formatSeenStatus(peerSeenAtMs, nowTickerMs)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1044,6 +1126,8 @@ fun ChatScreen(
                 peerName = displayPeerName,
                 avatarUrl = peerAvatarUrl,
                 accentColor = activeBgConfig.accentColor,
+                subtitle = if (peerIsTyping) "Typing..." else "Active now",
+                subtitleColor = if (peerIsTyping) activeBgConfig.accentColor else Color(0xFF86EFAC),
                 isActiveNow = true,
                 onBackClick = onBackClick,
                 onProfileClick = {
@@ -1160,10 +1244,12 @@ fun ChatScreen(
                             ?: msgMap["from"]?.toString()
                             .orEmpty()
                         val isMine = senderId == currentUid
+                        val isLastMineMessage = isMine && index == visibleMessages.lastIndex
                         val text = msgMap["text"]?.toString()
                             ?: msgMap["message"]?.toString()
                             ?: msgMap["content"]?.toString()
                             .orEmpty()
+                        val replyToText = msgMap["replyToText"]?.toString().orEmpty()
                         val msgType = msgMap["type"]?.toString().orEmpty().ifBlank { "text" }
                         val mediaUrl = (msgMap["mediaUrl"]?.toString()
                             ?: msgMap["videoUrl"]?.toString()
@@ -1202,7 +1288,10 @@ fun ChatScreen(
                                 }
 
                                 ChatBubbleRow(
+                                    messageId = msgId,
+                                    senderId = senderId,
                                     text = text,
+                                    replyToText = replyToText,
                                     type = msgType,
                                     mediaUrl = mediaUrl,
                                     thumbnailUrl = thumbnailUrl,
@@ -1221,6 +1310,14 @@ fun ChatScreen(
                                     },
                                     onSelectReaction = { selectedEmoji ->
                                         toggleMessageReaction(msgId, reactionsMap, selectedEmoji)
+                                    },
+                                    onReplyMessage = { id, sId, preview ->
+                                        replyDraft = ReplyDraft(id, sId, preview)
+                                        actionMenuMessageId = null
+                                    },
+                                    onReportMessage = { id, sId, preview ->
+                                        pendingReportTarget = ReplyDraft(id, sId, preview)
+                                        actionMenuMessageId = null
                                     },
                                     onDeleteForEveryone = {
                                         deleteChatMessage(msgId, timestamp, forEveryone = true)
@@ -1275,9 +1372,45 @@ fun ChatScreen(
                                         }
                                     }
                                 )
+
+                                if (isLastMineMessage && peerSeenLabel.isNotBlank()) {
+                                    Text(
+                                        text = peerSeenLabel,
+                                        color = TextSecondary.copy(alpha = 0.85f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .padding(top = 1.dp, end = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            replyDraft?.let { draft ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF231934))
+                        .border(1.dp, activeBgConfig.accentColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Replying to", color = activeBgConfig.accentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(draft.previewText, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cancel reply",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp).clickable { replyDraft = null }
+                    )
                 }
             }
 
@@ -1313,6 +1446,57 @@ fun ChatScreen(
                         scope.launch { sendVideoAttachment(uri, name) }
                     } else {
                         sendCompressedPhoto(uri, null, name, isGif = mime.contains("gif"))
+                    }
+                }
+            )
+        }
+
+        pendingReportTarget?.let { target ->
+            val reasons = listOf("Spam", "Harassment", "Copyright", "NSFW / Abuse")
+            AlertDialog(
+                onDismissRequest = { pendingReportTarget = null },
+                containerColor = CosmicSurface,
+                title = { Text("Report Message", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(target.previewText, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        reasons.forEach { reason ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .clickable {
+                                        pendingReportTarget = null
+                                        scope.launch {
+                                            val docRef = firestore.collection("pivo_reports").document()
+                                            docRef.set(
+                                                mapOf(
+                                                    "reportId" to docRef.id,
+                                                    "source" to "chat_message",
+                                                    "chatId" to chatId,
+                                                    "messageId" to target.messageId,
+                                                    "messagePreview" to target.previewText.take(240),
+                                                    "reporterUid" to currentUid,
+                                                    "reportedUserId" to target.senderId,
+                                                    "reason" to reason,
+                                                    "status" to "pending",
+                                                    "createdAt" to System.currentTimeMillis()
+                                                )
+                                            ).await()
+                                            Toast.makeText(context, "Report sent to Admin Panel", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(reason, color = TextPrimary, fontSize = 13.5.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { pendingReportTarget = null }) {
+                        Text("Cancel", color = activeBgConfig.accentColor)
                     }
                 }
             )
@@ -1540,6 +1724,8 @@ private fun ChatTopCapsuleHeader(
     peerName: String,
     avatarUrl: String,
     accentColor: Color,
+    subtitle: String,
+    subtitleColor: Color,
     isActiveNow: Boolean,
     onBackClick: () -> Unit,
     onProfileClick: () -> Unit,
@@ -1578,7 +1764,7 @@ private fun ChatTopCapsuleHeader(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = peerName, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(text = "Active now", color = Color(0xFF86EFAC), fontSize = 12.sp)
+                Text(text = subtitle, color = subtitleColor, fontSize = 12.sp)
             }
         }
         Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.14f)).clickable(onClick = onInfoClick), contentAlignment = Alignment.Center) {
@@ -1590,7 +1776,10 @@ private fun ChatTopCapsuleHeader(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleRow(
+    messageId: String,
+    senderId: String,
     text: String,
+    replyToText: String = "",
     type: String,
     mediaUrl: String,
     thumbnailUrl: String = "",
@@ -1606,6 +1795,8 @@ private fun ChatBubbleRow(
     showActionMenu: Boolean,
     onOpenActionMenu: () -> Unit,
     onSelectReaction: (String) -> Unit,
+    onReplyMessage: (messageId: String, senderId: String, previewText: String) -> Unit,
+    onReportMessage: (messageId: String, reportedUserId: String, previewText: String) -> Unit,
     onDeleteForEveryone: () -> Unit,
     onDeleteForMe: () -> Unit,
     onOpenImageFullScreen: (String) -> Unit,
@@ -1615,11 +1806,42 @@ private fun ChatBubbleRow(
     onToggleVoice: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val timeText = formatMessageClockTime(timestamp)
     val reactionChoices = remember { listOf("❤️", "😂", "😮", "😢", "🔥", "👍") }
+    var swipeOffsetX by remember(messageId) { mutableStateOf(0f) }
+    val previewText = text.ifBlank {
+        when (type) {
+            "image" -> "📷 Photo"
+            "gif" -> "✨ GIF"
+            "video" -> "🎬 ${fileName.ifBlank { "Video" }}"
+            "voice" -> "🎤 Voice message"
+            "reel_share" -> "🎬 Reel"
+            else -> "Message"
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = alignment) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(swipeOffsetX.roundToInt(), 0) }
+            .pointerInput(messageId) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (swipeOffsetX > 90f || swipeOffsetX < -90f) {
+                            onReplyMessage(messageId, senderId, previewText)
+                        }
+                        swipeOffsetX = 0f
+                    },
+                    onDragCancel = { swipeOffsetX = 0f }
+                ) { change, dragAmount ->
+                    change.consume()
+                    swipeOffsetX = (swipeOffsetX + dragAmount).coerceIn(-140f, 140f)
+                }
+            },
+        horizontalAlignment = alignment
+    ) {
         if (showActionMenu) {
             Column(
                 modifier = Modifier.padding(bottom = 6.dp).shadow(10.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
@@ -1631,6 +1853,30 @@ private fun ChatBubbleRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     reactionChoices.forEach { emoji ->
                         Text(text = emoji, fontSize = 20.sp, modifier = Modifier.clip(CircleShape).clickable { onSelectReaction(emoji) }.padding(2.dp))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(themeConfig.accentColor.copy(alpha = 0.22f))
+                            .clickable { onReplyMessage(messageId, senderId, previewText) }.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) { Text("Reply", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+
+                    if (text.isNotBlank()) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(text))
+                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                    onOpenActionMenu()
+                                }.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) { Text("Copy", color = TextPrimary, fontSize = 11.5.sp) }
+                    }
+
+                    if (!isMine) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFF59E0B).copy(alpha = 0.22f))
+                                .clickable { onReportMessage(messageId, senderId, previewText) }.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) { Text("Report", color = Color(0xFFFDE68A), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1746,6 +1992,14 @@ private fun ChatBubbleRow(
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalAlignment = alignment
                 ) {
+                    if (replyToText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.25f)).padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(text = replyToText, color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     @Suppress("DEPRECATION")
                     ClickableText(
                         text = annotatedText,
