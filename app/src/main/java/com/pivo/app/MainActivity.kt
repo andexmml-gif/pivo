@@ -68,6 +68,7 @@ import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.ModernPivoBottomBar
+import com.pivo.app.ui.screens.NotificationsScreen
 import com.pivo.app.ui.screens.PivoMotion
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
@@ -139,6 +140,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     val auth = remember { FirebaseAuth.getInstance() }
     var showAuth by remember { mutableStateOf(auth.currentUser == null) }
     var showSpinAndSettings by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
     var openAboutPivoDirectly by remember { mutableStateOf(false) }
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
@@ -202,6 +204,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     fun switchTab(target: MainTab) {
         isBackNavigation = false
+        showNotifications = false
         visitedUserProfile = null
         visitedUserReels = emptyList()
         if (target == MainTab.CREATE) {
@@ -253,6 +256,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             return
         }
         Toast.makeText(context, "Switching account...", Toast.LENGTH_SHORT).show()
+        showNotifications = false
         showAuth = true
     }
 
@@ -260,7 +264,9 @@ private fun PivoRootApp(repository: PivoRepository) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             val isLoggedOut = firebaseAuth.currentUser == null
             showAuth = isLoggedOut
-            if (!isLoggedOut) {
+            if (isLoggedOut) {
+                showNotifications = false
+            } else {
                 maybeShowPostLoginBetaPopup()
             }
         }
@@ -323,14 +329,30 @@ private fun PivoRootApp(repository: PivoRepository) {
     }
 
     BackHandler(
-        enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId != null
+        enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && showNotifications
+    ) {
+        isBackNavigation = true
+        showNotifications = false
+    }
+
+    BackHandler(
+        enabled = !showAuth &&
+            visitedUserProfile == null &&
+            !showSpinAndSettings &&
+            !showNotifications &&
+            activeChatId != null
     ) {
         isBackNavigation = true
         activeChatId = null
     }
 
     BackHandler(
-        enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId == null && showStoryStudio
+        enabled = !showAuth &&
+            visitedUserProfile == null &&
+            !showSpinAndSettings &&
+            !showNotifications &&
+            activeChatId == null &&
+            showStoryStudio
     ) {
         isBackNavigation = true
         showStoryStudio = false
@@ -341,6 +363,7 @@ private fun PivoRootApp(repository: PivoRepository) {
         enabled = !showAuth &&
             visitedUserProfile == null &&
             !showSpinAndSettings &&
+            !showNotifications &&
             activeChatId == null &&
             !showStoryStudio &&
             showStudioEditor
@@ -354,6 +377,7 @@ private fun PivoRootApp(repository: PivoRepository) {
         enabled = !showAuth &&
             visitedUserProfile == null &&
             !showSpinAndSettings &&
+            !showNotifications &&
             activeChatId == null &&
             !showStoryStudio &&
             !showStudioEditor &&
@@ -368,6 +392,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             onAuthenticated = {
                 isBackNavigation = false
                 showAuth = false
+                showNotifications = false
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
                 tabHistory.clear()
@@ -391,6 +416,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
                 showSpinAndSettings = false
+                showNotifications = false
                 openAboutPivoDirectly = false
                 activeChatId = null
                 showStoryStudio = false
@@ -405,6 +431,31 @@ private fun PivoRootApp(repository: PivoRepository) {
                 openAboutPivoDirectly = false
             }
         }
+        return
+    }
+
+    if (showNotifications) {
+        NotificationsScreen(
+            onBackClick = {
+                isBackNavigation = true
+                showNotifications = false
+            },
+            onOpenUserProfile = { targetUid ->
+                showNotifications = false
+                val found = allUsers.firstOrNull { it.uid == targetUid }
+                if (found != null) {
+                    visitedUserProfile = found
+                } else {
+                    visitedUserProfile = PivoUser(uid = targetUid, username = "pivo_user")
+                }
+            },
+            onOpenReel = { reelId ->
+                showNotifications = false
+                selectedReelTarget = reelId
+                animateReelEntry = true
+                currentTab = MainTab.REELS
+            }
+        )
         return
     }
 
@@ -534,14 +585,20 @@ private fun PivoRootApp(repository: PivoRepository) {
                 when (tab) {
                     MainTab.HOME -> HomeFeedScreen(
                         repository = repository,
-                        onOpenReels = {
+                        onOpenReels = { reelId ->
+                            selectedReelTarget = reelId
                             animateReelEntry = true
                             switchTab(MainTab.REELS)
                         },
                         onOpenMessages = { switchTab(MainTab.CHATS) },
+                        onOpenNotifications = { showNotifications = true },
                         onOpenCreateStory = {
                             storyOriginTab = MainTab.HOME
                             showStoryStudio = true
+                        },
+                        onOpenUserProfile = { targetUid ->
+                            val found = allUsers.firstOrNull { it.uid == targetUid }
+                            visitedUserProfile = found ?: PivoUser(uid = targetUid, username = "pivo_user")
                         }
                     )
 
@@ -577,11 +634,13 @@ private fun PivoRootApp(repository: PivoRepository) {
 
                     MainTab.CREATE -> HomeFeedScreen(
                         repository = repository,
-                        onOpenReels = {
+                        onOpenReels = { reelId ->
+                            selectedReelTarget = reelId
                             animateReelEntry = true
                             switchTab(MainTab.REELS)
                         },
                         onOpenMessages = { switchTab(MainTab.CHATS) },
+                        onOpenNotifications = { showNotifications = true },
                         onOpenCreateStory = {
                             storyOriginTab = MainTab.HOME
                             showStoryStudio = true
