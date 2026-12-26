@@ -58,6 +58,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -810,6 +811,27 @@ fun ChatScreen(
         isUploadingMedia = true
         scope.launch {
             try {
+                val isSourceGif = isGif || (sourceUri != null &&
+                    (context.contentResolver.getType(sourceUri)?.contains("gif", ignoreCase = true) == true ||
+                        displayFileName.endsWith(".gif", ignoreCase = true)))
+
+                if (isSourceGif && sourceUri != null) {
+                    val rawGifBytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                    }
+                    if (rawGifBytes != null && rawGifBytes.isNotEmpty() && rawGifBytes.size <= 900_000) {
+                        val b64 = Base64.encodeToString(rawGifBytes, Base64.NO_WRAP)
+                        pushStructuredMessage(
+                            text = "",
+                            type = "gif",
+                            mediaUrl = "data:image/gif;base64,$b64",
+                            fileName = displayFileName,
+                            durationSec = 0
+                        )
+                        return@launch
+                    }
+                }
+
                 val compressedBytes = withContext(Dispatchers.IO) {
                     compressImageToJpegBytes(context, sourceUri, sourceBitmap)
                 }
@@ -822,7 +844,7 @@ fun ChatScreen(
 
                 pushStructuredMessage(
                     text = "",
-                    type = if (isGif) "gif" else "image",
+                    type = if (isSourceGif) "gif" else "image",
                     mediaUrl = dataUri,
                     fileName = displayFileName,
                     durationSec = 0
@@ -880,6 +902,34 @@ fun ChatScreen(
                         ?: "MEDIA_${System.currentTimeMillis()}"
                     if (mime.startsWith("video/")) {
                         sendVideoAttachment(uri, name)
+                    } else if (mime.contains("gif", ignoreCase = true) || name.endsWith(".gif", ignoreCase = true)) {
+                        val rawGifBytes = withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        }
+                        if (rawGifBytes != null && rawGifBytes.isNotEmpty() && rawGifBytes.size <= 900_000) {
+                            val b64 = Base64.encodeToString(rawGifBytes, Base64.NO_WRAP)
+                            pushStructuredMessage(
+                                text = "",
+                                type = "gif",
+                                mediaUrl = "data:image/gif;base64,$b64",
+                                fileName = name,
+                                durationSec = 0
+                            )
+                        } else {
+                            val compressedBytes = withContext(Dispatchers.IO) {
+                                compressImageToJpegBytes(context, uri, null)
+                            }
+                            if (compressedBytes != null && compressedBytes.isNotEmpty()) {
+                                val b64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+                                pushStructuredMessage(
+                                    text = "",
+                                    type = "gif",
+                                    mediaUrl = "data:image/jpeg;base64,$b64",
+                                    fileName = name,
+                                    durationSec = 0
+                                )
+                            }
+                        }
                     } else {
                         val compressedBytes = withContext(Dispatchers.IO) {
                             compressImageToJpegBytes(context, uri, null)
@@ -889,7 +939,7 @@ fun ChatScreen(
                             val dataUri = "data:image/jpeg;base64,$b64"
                             pushStructuredMessage(
                                 text = "",
-                                type = if (mime.contains("gif")) "gif" else "image",
+                                type = "image",
                                 mediaUrl = dataUri,
                                 fileName = name,
                                 durationSec = 0
@@ -1598,7 +1648,11 @@ fun ChatScreen(
 
         val previewPhoto = fullScreenPhotoUrl
         if (previewPhoto != null) {
-            val decodedPreviewBmp = remember(previewPhoto) { decodeBase64ToBitmap(previewPhoto) }
+            val isGifPreview = previewPhoto.startsWith("data:image/gif", ignoreCase = true) ||
+                previewPhoto.contains(".gif", ignoreCase = true)
+            val decodedPreviewBmp = remember(previewPhoto, isGifPreview) {
+                if (isGifPreview) null else decodeBase64ToBitmap(previewPhoto)
+            }
             Dialog(onDismissRequest = { fullScreenPhotoUrl = null }) {
                 Box(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF14101D)).padding(10.dp),
@@ -1607,7 +1661,15 @@ fun ChatScreen(
                     if (decodedPreviewBmp != null) {
                         Image(bitmap = decodedPreviewBmp.asImageBitmap(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp)))
                     } else {
-                        SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(previewPhoto).crossfade(false).build(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp)))
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(decodeDataUriToByteArray(previewPhoto) ?: previewPhoto)
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = "Full photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp))
+                        )
                     }
                     Box(
                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)).clickable { fullScreenPhotoUrl = null },
@@ -1983,7 +2045,15 @@ private fun ChatBubbleRow(
             }
 
             "image", "gif" -> {
-                val decodedImageBitmap = remember(mediaUrl) { decodeBase64ToBitmap(mediaUrl) }
+                val isGifMedia = type == "gif" ||
+                    mediaUrl.startsWith("data:image/gif", ignoreCase = true) ||
+                    mediaUrl.contains(".gif", ignoreCase = true)
+                val decodedImageBitmap = remember(mediaUrl, isGifMedia) {
+                    if (isGifMedia) null else decodeBase64ToBitmap(mediaUrl)
+                }
+                val gifBytes = remember(mediaUrl, isGifMedia) {
+                    if (isGifMedia && mediaUrl.contains("base64,")) decodeDataUriToByteArray(mediaUrl) else null
+                }
                 Column(
                     modifier = Modifier.width(215.dp).clip(RoundedCornerShape(20.dp))
                         .background(if (isMine) themeConfig.mineBubbleStart.copy(alpha = 0.35f) else themeConfig.peerBubbleStart.copy(alpha = 0.94f))
@@ -1991,13 +2061,29 @@ private fun ChatBubbleRow(
                         .padding(6.dp)
                 ) {
                     Box(modifier = Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF1A1524)), contentAlignment = Alignment.Center) {
-                        if (decodedImageBitmap != null) {
-                            Image(bitmap = decodedImageBitmap.asImageBitmap(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        } else if (mediaUrl.startsWith("http")) {
-                            SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(mediaUrl).crossfade(false).build(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        when {
+                            decodedImageBitmap != null -> {
+                                Image(bitmap = decodedImageBitmap.asImageBitmap(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            gifBytes != null -> {
+                                SubcomposeAsyncImage(
+                                    model = ImageRequest.Builder(context).data(gifBytes).crossfade(false).build(),
+                                    contentDescription = fileName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            mediaUrl.startsWith("http") -> {
+                                SubcomposeAsyncImage(
+                                    model = ImageRequest.Builder(context).data(mediaUrl).crossfade(false).build(),
+                                    contentDescription = fileName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
-                    Text(text = if (type == "gif") "GIF" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
+                    Text(text = if (isGifMedia) "GIF" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
 
@@ -2117,13 +2203,21 @@ private fun ChatBottomCapsuleInput(
         }
 
         Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
-            GboardRichInputField(
+            BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                textColor = TextPrimary,
-                hint = "Message...",
-                onMediaCommit = { uri, mime -> onKeyboardMediaUri(uri, mime) },
-                modifier = Modifier.fillMaxWidth()
+                textStyle = TextStyle(color = TextPrimary, fontSize = 14.5.sp),
+                cursorBrush = SolidColor(accentColor),
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(text = "Message...", color = Color(0xFF9CA3AF), fontSize = 14.5.sp)
+                        }
+                        innerTextField()
+                    }
+                }
             )
         }
 
@@ -2217,7 +2311,7 @@ private fun findBestMatchingUser(users: List<PivoUser>, queryHandle: String): Pi
         }
 }
 
-internal fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
+internal fun decodeDataUriToByteArray(dataUriOrBase64: String): ByteArray? {
     if (dataUriOrBase64.isBlank()) return null
     return runCatching {
         val pureBase64 = when {
@@ -2225,9 +2319,13 @@ internal fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
             !dataUriOrBase64.startsWith("http") -> dataUriOrBase64
             else -> return null
         }
-        val bytes = Base64.decode(pureBase64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        Base64.decode(pureBase64, Base64.DEFAULT)
     }.getOrNull()
+}
+
+internal fun decodeBase64ToBitmap(dataUriOrBase64: String): Bitmap? {
+    val bytes = decodeDataUriToByteArray(dataUriOrBase64) ?: return null
+    return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
 }
 
 private fun compressImageToJpegBytes(context: Context, uri: Uri?, bitmap: Bitmap?, maxDim: Int = 820, quality: Int = 70): ByteArray? {
