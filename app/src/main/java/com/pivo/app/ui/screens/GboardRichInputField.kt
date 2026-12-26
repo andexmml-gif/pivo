@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.appcompat.widget.AppCompatEditText
@@ -17,6 +18,42 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
+
+private class RichMediaEditText(
+    context: android.content.Context,
+    private val supportedMimes: Array<String>,
+    private val onMediaCommit: (Uri, String) -> Unit
+) : AppCompatEditText(context) {
+
+    var isSyncingText: Boolean = false
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val ic = super.onCreateInputConnection(outAttrs) ?: return null
+        EditorInfoCompat.setContentMimeTypes(outAttrs, supportedMimes)
+
+        val callback = InputConnectionCompat.OnCommitContentListener { inputContentInfo, flags, _ ->
+            val needsPermission =
+                (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 && needsPermission) {
+                runCatching { inputContentInfo.requestPermission() }
+            }
+            val desc = inputContentInfo.description
+            val matchedMime = (0 until desc.mimeTypeCount)
+                .mapNotNull { idx -> desc.getMimeType(idx) }
+                .firstOrNull { mime ->
+                    supportedMimes.any { allowed -> ClipDescription.compareMimeTypes(mime, allowed) }
+                }
+            if (matchedMime != null) {
+                onMediaCommit(inputContentInfo.contentUri, matchedMime)
+                true
+            } else {
+                false
+            }
+        }
+
+        return InputConnectionCompat.createWrapper(this, outAttrs, callback)
+    }
+}
 
 @Composable
 fun GboardRichInputField(
@@ -31,44 +68,26 @@ fun GboardRichInputField(
         arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "image/*")
     }
 
-    val editTextRef = remember { arrayOfNulls<AppCompatEditText>(1) }
+    val editTextHolder = remember { arrayOfNulls<RichMediaEditText>(1) }
 
     DisposableEffect(Unit) {
         onDispose {
-            editTextRef[0] = null
+            editTextHolder[0] = null
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { context ->
-            object : AppCompatEditText(context) {
-                override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-                    val ic = super.onCreateInputConnection(outAttrs) ?: return null
-                    EditorInfoCompat.setContentMimeTypes(outAttrs, supportedMimes)
-                    val callback = InputConnectionCompat.OnCommitContentListener { inputContentInfo, flags, _ ->
-                        val needsPermission =
-                            (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 && needsPermission) {
-                            runCatching { inputContentInfo.requestPermission() }
-                        }
-                        val desc = inputContentInfo.description
-                        val matchedMime = (0 until desc.mimeTypeCount)
-                            .mapNotNull { idx -> desc.getMimeType(idx) }
-                            .firstOrNull { mime ->
-                                supportedMimes.any { allowed -> ClipDescription.compareMimeTypes(mime, allowed) }
-                            }
-                        if (matchedMime != null) {
-                            onMediaCommit(inputContentInfo.contentUri, matchedMime)
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    return InputConnectionCompat.createWrapper(this, ic, callback)
-                }
-            }.apply {
-                editTextRef[0] = this
+            RichMediaEditText(
+                context = context,
+                supportedMimes = supportedMimes,
+                onMediaCommit = onMediaCommit
+            ).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
                 background = null
                 this.hint = hint
                 setHintTextColor(android.graphics.Color.parseColor("#9CA3AF"))
@@ -80,21 +99,24 @@ fun GboardRichInputField(
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        val current = s?.toString().orEmpty()
-                        if (tag != "SYNCING") {
-                            onValueChange(current)
+                        if (!isSyncingText) {
+                            onValueChange(s?.toString().orEmpty())
                         }
                     }
                     override fun afterTextChanged(s: Editable?) = Unit
                 })
+
+                editTextHolder[0] = this
             }
         },
         update = { editText ->
-            if (editText.text?.toString() != value) {
-                editText.tag = "SYNCING"
+            editText.setTextColor(textColor.toArgb())
+            val current = editText.text?.toString().orEmpty()
+            if (current != value) {
+                editText.isSyncingText = true
                 editText.setText(value)
                 editText.setSelection(value.length.coerceAtMost(editText.text?.length ?: 0))
-                editText.tag = null
+                editText.isSyncingText = false
             }
         }
     )
