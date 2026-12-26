@@ -78,47 +78,47 @@ fun GboardRichInputField(
         }
     }
 
-    AndroidView<RichMediaEditText>(
+    AndroidView(
         modifier = modifier,
         factory = { context ->
-            val view = RichMediaEditText(
+            RichMediaEditText(
                 context = context,
                 supportedMimes = supportedMimes,
                 onMediaCommit = onMediaCommit
-            )
-            view.layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            view.background = null
-            view.hint = hint
-            view.setHintTextColor(android.graphics.Color.parseColor("#9CA3AF"))
-            view.setTextColor(textColor.toArgb())
-            view.textSize = 14.5f
-            view.maxLines = 4
-            view.setPadding(0, 8, 0, 8)
+            ).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                background = null
+                this.hint = hint
+                setHintTextColor(android.graphics.Color.parseColor("#9CA3AF"))
+                setTextColor(textColor.toArgb())
+                textSize = 14.5f
+                maxLines = 4
+                setPadding(0, 8, 0, 8)
 
-            view.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    if (!view.isSyncingText) {
-                        onValueChange(s?.toString().orEmpty())
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        if (!isSyncingText) {
+                            onValueChange(s?.toString().orEmpty())
+                        }
                     }
-                }
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
+                    override fun afterTextChanged(s: Editable?) = Unit
+                })
 
-            editTextHolder[0] = view
-            view
+                editTextHolder[0] = this
+            }
         },
-        update = { editText ->
-            editText.setTextColor(textColor.toArgb())
-            val current = editText.text?.toString().orEmpty()
+        update = { view: RichMediaEditText ->
+            view.setTextColor(textColor.toArgb())
+            val current = view.text?.toString().orEmpty()
             if (current != value) {
-                editText.isSyncingText = true
-                editText.setText(value)
-                editText.setSelection(value.length.coerceAtMost(editText.text?.length ?: 0))
-                editText.isSyncingText = false
+                view.isSyncingText = true
+                view.setText(value)
+                view.setSelection(value.length.coerceAtMost(view.text?.length ?: 0))
+                view.isSyncingText = false
             }
         }
     )
