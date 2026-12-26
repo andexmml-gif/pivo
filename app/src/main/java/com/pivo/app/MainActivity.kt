@@ -9,12 +9,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,6 +68,7 @@ import com.pivo.app.ui.screens.ChatScreen
 import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.ModernPivoBottomBar
+import com.pivo.app.ui.screens.PivoMotion
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
 import com.pivo.app.ui.screens.ProfileScreen
@@ -118,10 +116,16 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     PivoRootApp(repository = repository)
 
-                    if (showLaunchAnim) {
-                        PivoLaunchOverlay(
-                            onFinished = { showLaunchAnim = false }
-                        )
+                    AnimatedContent(
+                        targetState = showLaunchAnim,
+                        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(240)) },
+                        label = "launch_overlay_transition"
+                    ) { visible ->
+                        if (visible) {
+                            PivoLaunchOverlay(
+                                onFinished = { showLaunchAnim = false }
+                            )
+                        }
                     }
                 }
             }
@@ -139,6 +143,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     var activeChatId by remember { mutableStateOf<String?>(null) }
     var activeChatPeer by remember { mutableStateOf("pivo_user") }
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var isBackNavigation by remember { mutableStateOf(false) }
     var selectedReelTarget by remember { mutableStateOf<String?>(null) }
     var animateReelEntry by remember { mutableStateOf(false) }
 
@@ -196,6 +201,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     }
 
     fun switchTab(target: MainTab) {
+        isBackNavigation = false
         visitedUserProfile = null
         visitedUserReels = emptyList()
         if (target == MainTab.CREATE) {
@@ -213,6 +219,7 @@ private fun PivoRootApp(repository: PivoRepository) {
     }
 
     fun stepBackInTabs() {
+        isBackNavigation = true
         while (tabHistory.isNotEmpty()) {
             val prev = tabHistory.removeAt(tabHistory.lastIndex)
             if (prev != currentTab && prev != MainTab.CREATE) {
@@ -304,11 +311,13 @@ private fun PivoRootApp(repository: PivoRepository) {
     }
 
     BackHandler(enabled = !showAuth && visitedUserProfile != null) {
+        isBackNavigation = true
         visitedUserProfile = null
         visitedUserReels = emptyList()
     }
 
     BackHandler(enabled = !showAuth && visitedUserProfile == null && showSpinAndSettings) {
+        isBackNavigation = true
         showSpinAndSettings = false
         openAboutPivoDirectly = false
     }
@@ -316,12 +325,14 @@ private fun PivoRootApp(repository: PivoRepository) {
     BackHandler(
         enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId != null
     ) {
+        isBackNavigation = true
         activeChatId = null
     }
 
     BackHandler(
         enabled = !showAuth && visitedUserProfile == null && !showSpinAndSettings && activeChatId == null && showStoryStudio
     ) {
+        isBackNavigation = true
         showStoryStudio = false
         currentTab = storyOriginTab
     }
@@ -334,6 +345,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             !showStoryStudio &&
             showStudioEditor
     ) {
+        isBackNavigation = true
         showStudioEditor = false
         currentTab = studioOriginTab
     }
@@ -354,6 +366,7 @@ private fun PivoRootApp(repository: PivoRepository) {
         AuthScreen(
             repository = repository,
             onAuthenticated = {
+                isBackNavigation = false
                 showAuth = false
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
@@ -369,6 +382,7 @@ private fun PivoRootApp(repository: PivoRepository) {
         SpinAndSettingsView(
             repository = repository,
             onBackClick = {
+                isBackNavigation = true
                 showSpinAndSettings = false
                 openAboutPivoDirectly = false
             },
@@ -400,7 +414,10 @@ private fun PivoRootApp(repository: PivoRepository) {
             repository = repository,
             chatId = currentChatId,
             peerUsername = activeChatPeer,
-            onBackClick = { activeChatId = null },
+            onBackClick = {
+                isBackNavigation = true
+                activeChatId = null
+            },
             onOpenReel = { reelId, videoUrl ->
                 val target = reelId.trim().ifBlank { videoUrl.trim() }
                 activeChatId = null
@@ -408,6 +425,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                     if (currentTab != MainTab.REELS) {
                         tabHistory.add(currentTab)
                     }
+                    isBackNavigation = false
                     selectedReelTarget = target
                     animateReelEntry = true
                     currentTab = MainTab.REELS
@@ -422,10 +440,12 @@ private fun PivoRootApp(repository: PivoRepository) {
             username = currentUser?.username.orEmpty(),
             avatarUrl = currentUser?.avatarUrl.orEmpty(),
             onClose = {
+                isBackNavigation = true
                 showStoryStudio = false
                 currentTab = storyOriginTab
             },
             onStoryPublished = {
+                isBackNavigation = true
                 showStoryStudio = false
                 tabHistory.clear()
                 currentTab = MainTab.HOME
@@ -440,10 +460,12 @@ private fun PivoRootApp(repository: PivoRepository) {
             username = currentUser?.username.orEmpty().ifBlank { "pivo_user" },
             avatarUrl = currentUser?.avatarUrl.orEmpty(),
             onClose = {
+                isBackNavigation = true
                 showStudioEditor = false
                 currentTab = studioOriginTab
             },
             onPublished = {
+                isBackNavigation = false
                 showStudioEditor = false
                 tabHistory.clear()
                 currentTab = if (studioInitialMode == "reel") MainTab.REELS else MainTab.HOME
@@ -459,10 +481,12 @@ private fun PivoRootApp(repository: PivoRepository) {
             repository = repository,
             initialUser = activeVisitedUser,
             onBack = {
+                isBackNavigation = true
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
             },
             onOpenReels = { reelId ->
+                isBackNavigation = false
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
                 selectedReelTarget = reelId
@@ -500,24 +524,20 @@ private fun PivoRootApp(repository: PivoRepository) {
             AnimatedContent(
                 targetState = currentTab,
                 transitionSpec = {
-                    if (targetState == MainTab.REELS && animateReelEntry) {
-                        (fadeIn(tween(220)) + scaleIn(
-                            initialScale = 0.90f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )) togetherWith fadeOut(tween(150))
-                    } else {
-                        fadeIn(tween(160)) togetherWith fadeOut(tween(140))
-                    }
+                    PivoMotion.screenTransition(
+                        isBack = isBackNavigation,
+                        isReelOpen = targetState == MainTab.REELS && animateReelEntry
+                    )
                 },
                 label = "main_tab_transition"
             ) { tab ->
                 when (tab) {
                     MainTab.HOME -> HomeFeedScreen(
                         repository = repository,
-                        onOpenReels = { switchTab(MainTab.REELS) },
+                        onOpenReels = {
+                            animateReelEntry = true
+                            switchTab(MainTab.REELS)
+                        },
                         onOpenMessages = { switchTab(MainTab.CHATS) },
                         onOpenCreateStory = {
                             storyOriginTab = MainTab.HOME
@@ -547,14 +567,20 @@ private fun PivoRootApp(repository: PivoRepository) {
                                 "home" -> switchTab(MainTab.HOME)
                                 "chats" -> switchTab(MainTab.CHATS)
                                 "profile" -> switchTab(MainTab.PROFILE)
-                                "reels" -> switchTab(MainTab.REELS)
+                                "reels" -> {
+                                    animateReelEntry = true
+                                    switchTab(MainTab.REELS)
+                                }
                             }
                         }
                     )
 
                     MainTab.CREATE -> HomeFeedScreen(
                         repository = repository,
-                        onOpenReels = { switchTab(MainTab.REELS) },
+                        onOpenReels = {
+                            animateReelEntry = true
+                            switchTab(MainTab.REELS)
+                        },
                         onOpenMessages = { switchTab(MainTab.CHATS) },
                         onOpenCreateStory = {
                             storyOriginTab = MainTab.HOME
@@ -583,7 +609,10 @@ private fun PivoRootApp(repository: PivoRepository) {
                             when (route) {
                                 "home" -> switchTab(MainTab.HOME)
                                 "explore" -> switchTab(MainTab.EXPLORE)
-                                "reels" -> switchTab(MainTab.REELS)
+                                "reels" -> {
+                                    animateReelEntry = true
+                                    switchTab(MainTab.REELS)
+                                }
                                 "profile" -> switchTab(MainTab.PROFILE)
                             }
                         }
