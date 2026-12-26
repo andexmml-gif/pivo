@@ -11,7 +11,9 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Base64
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,10 +33,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.consume
-import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +58,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -413,6 +410,9 @@ fun ChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
+    val imm = remember(context) {
+        context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    }
 
     val messagesFlow = remember(chatId) {
         repository.getChatMessagesFlow(chatId).catch { emit(ArrayList()) }
@@ -532,7 +532,7 @@ fun ChatScreen(
     }
 
     var showBgCustomizerDialog by remember { mutableStateOf(false) }
-    var showStickersDialog by remember { mutableStateOf(false) }
+    var showCreateStickerDialog by remember { mutableStateOf(false) }
     var showPeerProfileCard by remember { mutableStateOf(false) }
     var actionMenuMessageId by remember { mutableStateOf<String?>(null) }
     var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
@@ -832,6 +832,15 @@ fun ChatScreen(
             } finally {
                 isUploadingMedia = false
             }
+        }
+    }
+
+    val stickerPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "STICKER_${System.currentTimeMillis()}"
+            sendCompressedPhoto(uri, null, name, isGif = false)
         }
     }
 
@@ -1431,21 +1440,34 @@ fun ChatScreen(
                 onCancelRecording = { cancelVoiceRecording() },
                 onSendRecording = { finishAndSendVoiceRecording() },
                 onPlusClick = { openGalleryMultiPicker() },
+                onCreateStickerClick = { showCreateStickerDialog = true },
                 onGifKeyboardClick = {
                     keyboardController?.show()
-                    Toast.makeText(context, "Tap GIF / Sticker in Gboard", Toast.LENGTH_SHORT).show()
+                    val currentIme = Settings.Secure.getString(
+                        context.contentResolver,
+                        Settings.Secure.DEFAULT_INPUT_METHOD
+                    ).orEmpty()
+                    val hasGboard = runCatching {
+                        context.packageManager.getPackageInfo("com.google.android.inputmethod.latin", 0)
+                        true
+                    }.getOrDefault(false)
+
+                    if (!currentIme.contains("latin", ignoreCase = true) && hasGboard) {
+                        Toast.makeText(context, "Keyboard mein GIF na ho toh Gboard chunein", Toast.LENGTH_SHORT).show()
+                        imm.showInputMethodPicker()
+                    } else {
+                        Toast.makeText(context, "Keyboard ke GIF tab se GIF insert karein", Toast.LENGTH_SHORT).show()
+                    }
                 },
-                onStickersClick = { showStickersDialog = true },
                 onGalleryClick = { openGalleryMultiPicker() },
                 onCameraClick = { launchCameraSafely() },
                 onSendClick = { sendTextNow(messageInput) },
-                onKeyboardMediaUri = { uri ->
-                    val mime = context.contentResolver.getType(uri).orEmpty()
+                onKeyboardMediaUri = { uri, mime ->
                     val name = uri.lastPathSegment?.substringAfterLast('/') ?: "GBOARD_${System.currentTimeMillis()}"
                     if (mime.startsWith("video/")) {
                         scope.launch { sendVideoAttachment(uri, name) }
                     } else {
-                        sendCompressedPhoto(uri, null, name, isGif = mime.contains("gif"))
+                        sendCompressedPhoto(uri, null, name, isGif = mime.contains("gif", ignoreCase = true))
                     }
                 }
             )
@@ -1597,15 +1619,23 @@ fun ChatScreen(
             }
         }
 
-        if (showStickersDialog) {
+        if (showCreateStickerDialog) {
             AlertDialog(
-                onDismissRequest = { showStickersDialog = false },
+                onDismissRequest = { showCreateStickerDialog = false },
                 containerColor = CosmicSurface,
-                title = { Text("PIVO Stickers", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                text = { Text("Gboard GIF/Sticker support is active in chat. Custom PIVO sticker packs coming soon!", color = TextSecondary) },
+                title = { Text("Create Sticker", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text("Gallery se photo chuno aur chat mein sticker ki tarah bhejo.", color = TextSecondary) },
                 confirmButton = {
-                    TextButton(onClick = { showStickersDialog = false }) {
-                        Text("OK", color = activeBgConfig.accentColor, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = {
+                        showCreateStickerDialog = false
+                        stickerPhotoPicker.launch("image/*")
+                    }) {
+                        Text("Pick Photo", color = activeBgConfig.accentColor, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreateStickerDialog = false }) {
+                        Text("Cancel", color = TextSecondary)
                     }
                 }
             )
@@ -2048,12 +2078,12 @@ private fun ChatBottomCapsuleInput(
     onCancelRecording: () -> Unit,
     onSendRecording: () -> Unit,
     onPlusClick: () -> Unit,
+    onCreateStickerClick: () -> Unit,
     onGifKeyboardClick: () -> Unit,
-    onStickersClick: () -> Unit,
     onGalleryClick: () -> Unit,
     onCameraClick: () -> Unit,
     onSendClick: () -> Unit,
-    onKeyboardMediaUri: (Uri) -> Unit
+    onKeyboardMediaUri: (Uri, String) -> Unit
 ) {
     if (isRecordingVoice) {
         val formattedRec = String.format(Locale.US, "%d:%02d", recordingSeconds / 60, recordingSeconds % 60)
@@ -2087,41 +2117,33 @@ private fun ChatBottomCapsuleInput(
         }
 
         Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(text = "Message...", color = TextSecondary, fontSize = 14.5.sp)
-            BasicTextField(
+            GboardRichInputField(
                 value = value,
                 onValueChange = onValueChange,
-                textStyle = TextStyle(color = TextPrimary, fontSize = 14.5.sp),
-                cursorBrush = SolidColor(accentColor),
-                maxLines = 4,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .contentReceiver { transferableContent ->
-                        if (transferableContent.hasMediaType(MediaType.Image)) {
-                            val consumed = transferableContent.consume { item ->
-                                val uri = item.uri
-                                if (uri != null) {
-                                    onKeyboardMediaUri(uri)
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            if (consumed != null) null else transferableContent
-                        } else {
-                            transferableContent
-                        }
-                    }
+                textColor = TextPrimary,
+                hint = "Message...",
+                onMediaCommit = { uri, mime -> onKeyboardMediaUri(uri, mime) },
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
+        Icon(
+            imageVector = Icons.Default.AutoAwesome,
+            contentDescription = "Create Sticker",
+            tint = accentColor,
+            modifier = Modifier.size(21.dp).clickable(onClick = onCreateStickerClick)
+        )
+
         Box(
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accentColor.copy(alpha = 0.18f)).clickable(onClick = onGifKeyboardClick).padding(horizontal = 6.dp, vertical = 3.dp)
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentColor.copy(alpha = 0.18f))
+                .clickable(onClick = onGifKeyboardClick)
+                .padding(horizontal = 6.dp, vertical = 3.dp)
         ) {
             Text(text = "GIF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
         }
 
-        Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = "Stickers", tint = accentColor, modifier = Modifier.size(21.dp).clickable(onClick = onStickersClick))
         Icon(imageVector = Icons.Default.Image, contentDescription = "Gallery", tint = TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(21.dp).clickable(onClick = onGalleryClick))
         Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = "Camera", tint = TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(21.dp).clickable(onClick = onCameraClick))
 
