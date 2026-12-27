@@ -429,7 +429,7 @@ private class PivoInputEditText(context: Context) : AppCompatEditText(context) {
             onCommitMedia?.invoke(inputContentInfo.contentUri, mime)
             true
         }
-        return InputConnectionCompat.createWrapper(this, ic, callback)
+        return InputConnectionCompat.createWrapper(this, ic, outAttrs, callback)
     }
 }
 
