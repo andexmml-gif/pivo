@@ -16,6 +16,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,6 +130,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
@@ -399,6 +402,35 @@ private fun buildReelThumbFallback(rawThumb: String, videoUrl: String): String {
             .substringBeforeLast(".") + ".jpg"
     }
     return ""
+}
+
+private class PivoInputEditText(context: Context) : AppCompatEditText(context) {
+    var onCommitMedia: ((Uri, String) -> Unit)? = null
+
+    private val mimeTypes = arrayOf(
+        "image/gif",
+        "image/webp",
+        "image/png",
+        "image/jpeg",
+        "image/*"
+    )
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val ic = super.onCreateInputConnection(outAttrs) ?: return null
+        EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes)
+
+        val callback = InputConnectionCompat.OnCommitContentListener { inputContentInfo, flags, _ ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 &&
+                (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
+            ) {
+                runCatching { inputContentInfo.requestPermission() }
+            }
+            val mime = inputContentInfo.description.getMimeType(0) ?: "image/*"
+            onCommitMedia?.invoke(inputContentInfo.contentUri, mime)
+            true
+        }
+        return InputConnectionCompat.createWrapper(this, ic, callback)
+    }
 }
 
 @Composable
@@ -826,7 +858,9 @@ fun ChatScreen(
 
                 if (sourceUri != null) {
                     val rawBytes = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                        runCatching {
+                            context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                        }.getOrNull()
                     }
                     if (rawBytes != null && rawBytes.isNotEmpty() && rawBytes.size <= 900_000) {
                         val b64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
@@ -2171,6 +2205,8 @@ private fun ChatBottomCapsuleInput(
         return
     }
 
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val hasTypedText = value.trim().isNotEmpty()
     val supportedMimeTypes = remember {
         arrayOf("image/*", "image/gif", "image/webp", "image/png", "image/jpeg")
@@ -2178,6 +2214,20 @@ private fun ChatBottomCapsuleInput(
     val textColorInt = TextPrimary.toArgb()
     val hintColorInt = Color(0xFF9CA3AF).toArgb()
     var isSyncingFromCompose by remember { mutableStateOf(false) }
+    var editTextRef by remember { mutableStateOf<PivoInputEditText?>(null) }
+
+    fun focusInputAndShowKeyboard() {
+        val target = editTextRef ?: return
+        target.isFocusable = true
+        target.isFocusableInTouchMode = true
+        target.requestFocus()
+        keyboardController?.show()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        target.post {
+            target.requestFocus()
+            imm?.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).clip(RoundedCornerShape(32.dp))
@@ -2189,19 +2239,40 @@ private fun ChatBottomCapsuleInput(
             Icon(imageVector = Icons.Default.Add, contentDescription = "Attach", tint = TextPrimary, modifier = Modifier.size(20.dp))
         }
 
-        Box(modifier = Modifier.weight(1f).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 2.dp)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() }
+                ) { focusInputAndShowKeyboard() },
+            contentAlignment = Alignment.CenterStart
+        ) {
             AndroidView(
                 modifier = Modifier.fillMaxWidth(),
                 factory = { ctx ->
-                    AppCompatEditText(ctx).apply {
+                    PivoInputEditText(ctx).apply {
+                        editTextRef = this
                         background = null
                         setTextColor(textColorInt)
                         setHintTextColor(hintColorInt)
                         hint = "Message..."
                         textSize = 14.5f
                         maxLines = 4
+                        isFocusable = true
+                        isFocusableInTouchMode = true
                         imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
                         setPadding(4, 6, 4, 6)
+                        onCommitMedia = onKeyboardMediaUri
+
+                        setOnClickListener { focusInputAndShowKeyboard() }
+                        setOnFocusChangeListener { v, hasFocus ->
+                            if (hasFocus) {
+                                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                v.post { imm?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT) }
+                            }
+                        }
 
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -2231,6 +2302,8 @@ private fun ChatBottomCapsuleInput(
                     }
                 },
                 update = { editText ->
+                    editTextRef = editText
+                    editText.onCommitMedia = onKeyboardMediaUri
                     val current = editText.text?.toString().orEmpty()
                     if (current != value) {
                         isSyncingFromCompose = true
