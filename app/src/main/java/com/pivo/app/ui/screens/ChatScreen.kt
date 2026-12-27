@@ -12,12 +12,16 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Base64
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -58,7 +62,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -105,6 +108,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -121,8 +125,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
@@ -811,24 +817,34 @@ fun ChatScreen(
         isUploadingMedia = true
         scope.launch {
             try {
-                val isSourceGif = isGif || (sourceUri != null &&
-                    (context.contentResolver.getType(sourceUri)?.contains("gif", ignoreCase = true) == true ||
-                        displayFileName.endsWith(".gif", ignoreCase = true)))
+                val mime = sourceUri?.let { context.contentResolver.getType(it) }.orEmpty()
+                val isSourceGif = isGif ||
+                    mime.contains("gif", ignoreCase = true) ||
+                    displayFileName.endsWith(".gif", ignoreCase = true)
+                val isWebpSticker = mime.contains("webp", ignoreCase = true) ||
+                    displayFileName.endsWith(".webp", ignoreCase = true)
 
-                if (isSourceGif && sourceUri != null) {
-                    val rawGifBytes = withContext(Dispatchers.IO) {
+                if (sourceUri != null) {
+                    val rawBytes = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
                     }
-                    if (rawGifBytes != null && rawGifBytes.isNotEmpty() && rawGifBytes.size <= 900_000) {
-                        val b64 = Base64.encodeToString(rawGifBytes, Base64.NO_WRAP)
-                        pushStructuredMessage(
-                            text = "",
-                            type = "gif",
-                            mediaUrl = "data:image/gif;base64,$b64",
-                            fileName = displayFileName,
-                            durationSec = 0
-                        )
-                        return@launch
+                    if (rawBytes != null && rawBytes.isNotEmpty() && rawBytes.size <= 900_000) {
+                        val b64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                        val dataUri = when {
+                            isSourceGif -> "data:image/gif;base64,$b64"
+                            isWebpSticker -> "data:image/webp;base64,$b64"
+                            else -> null
+                        }
+                        if (dataUri != null) {
+                            pushStructuredMessage(
+                                text = "",
+                                type = if (isSourceGif) "gif" else "image",
+                                mediaUrl = dataUri,
+                                fileName = displayFileName,
+                                durationSec = 0
+                            )
+                            return@launch
+                        }
                     }
                 }
 
@@ -902,49 +918,13 @@ fun ChatScreen(
                         ?: "MEDIA_${System.currentTimeMillis()}"
                     if (mime.startsWith("video/")) {
                         sendVideoAttachment(uri, name)
-                    } else if (mime.contains("gif", ignoreCase = true) || name.endsWith(".gif", ignoreCase = true)) {
-                        val rawGifBytes = withContext(Dispatchers.IO) {
-                            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        }
-                        if (rawGifBytes != null && rawGifBytes.isNotEmpty() && rawGifBytes.size <= 900_000) {
-                            val b64 = Base64.encodeToString(rawGifBytes, Base64.NO_WRAP)
-                            pushStructuredMessage(
-                                text = "",
-                                type = "gif",
-                                mediaUrl = "data:image/gif;base64,$b64",
-                                fileName = name,
-                                durationSec = 0
-                            )
-                        } else {
-                            val compressedBytes = withContext(Dispatchers.IO) {
-                                compressImageToJpegBytes(context, uri, null)
-                            }
-                            if (compressedBytes != null && compressedBytes.isNotEmpty()) {
-                                val b64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
-                                pushStructuredMessage(
-                                    text = "",
-                                    type = "gif",
-                                    mediaUrl = "data:image/jpeg;base64,$b64",
-                                    fileName = name,
-                                    durationSec = 0
-                                )
-                            }
-                        }
                     } else {
-                        val compressedBytes = withContext(Dispatchers.IO) {
-                            compressImageToJpegBytes(context, uri, null)
-                        }
-                        if (compressedBytes != null && compressedBytes.isNotEmpty()) {
-                            val b64 = Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
-                            val dataUri = "data:image/jpeg;base64,$b64"
-                            pushStructuredMessage(
-                                text = "",
-                                type = "image",
-                                mediaUrl = dataUri,
-                                fileName = name,
-                                durationSec = 0
-                            )
-                        }
+                        sendCompressedPhoto(
+                            sourceUri = uri,
+                            sourceBitmap = null,
+                            displayFileName = name,
+                            isGif = mime.contains("gif", ignoreCase = true) || name.endsWith(".gif", ignoreCase = true)
+                        )
                     }
                 }
             } catch (e: Exception) {
@@ -2048,11 +2028,13 @@ private fun ChatBubbleRow(
                 val isGifMedia = type == "gif" ||
                     mediaUrl.startsWith("data:image/gif", ignoreCase = true) ||
                     mediaUrl.contains(".gif", ignoreCase = true)
-                val decodedImageBitmap = remember(mediaUrl, isGifMedia) {
-                    if (isGifMedia) null else decodeBase64ToBitmap(mediaUrl)
+                val isWebpSticker = mediaUrl.startsWith("data:image/webp", ignoreCase = true) ||
+                    mediaUrl.contains(".webp", ignoreCase = true)
+                val decodedImageBitmap = remember(mediaUrl, isGifMedia, isWebpSticker) {
+                    if (isGifMedia || isWebpSticker) null else decodeBase64ToBitmap(mediaUrl)
                 }
-                val gifBytes = remember(mediaUrl, isGifMedia) {
-                    if (isGifMedia && mediaUrl.contains("base64,")) decodeDataUriToByteArray(mediaUrl) else null
+                val animatedBytes = remember(mediaUrl, isGifMedia, isWebpSticker) {
+                    if ((isGifMedia || isWebpSticker) && mediaUrl.contains("base64,")) decodeDataUriToByteArray(mediaUrl) else null
                 }
                 Column(
                     modifier = Modifier.width(215.dp).clip(RoundedCornerShape(20.dp))
@@ -2065,9 +2047,9 @@ private fun ChatBubbleRow(
                             decodedImageBitmap != null -> {
                                 Image(bitmap = decodedImageBitmap.asImageBitmap(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
-                            gifBytes != null -> {
+                            animatedBytes != null -> {
                                 SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(gifBytes).crossfade(false).build(),
+                                    model = ImageRequest.Builder(context).data(animatedBytes).crossfade(false).build(),
                                     contentDescription = fileName,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -2083,7 +2065,7 @@ private fun ChatBubbleRow(
                             }
                         }
                     }
-                    Text(text = if (isGifMedia) "GIF" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
+                    Text(text = if (isGifMedia) "GIF" else if (isWebpSticker) "Sticker" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
 
@@ -2151,7 +2133,6 @@ private fun ChatBubbleRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBottomCapsuleInput(
     value: String,
@@ -2191,6 +2172,12 @@ private fun ChatBottomCapsuleInput(
     }
 
     val hasTypedText = value.trim().isNotEmpty()
+    val supportedMimeTypes = remember {
+        arrayOf("image/*", "image/gif", "image/webp", "image/png", "image/jpeg")
+    }
+    val textColorInt = TextPrimary.toArgb()
+    val hintColorInt = Color(0xFF9CA3AF).toArgb()
+    var isSyncingFromCompose by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).clip(RoundedCornerShape(32.dp))
@@ -2202,20 +2189,54 @@ private fun ChatBottomCapsuleInput(
             Icon(imageVector = Icons.Default.Add, contentDescription = "Attach", tint = TextPrimary, modifier = Modifier.size(20.dp))
         }
 
-        Box(modifier = Modifier.weight(1f).padding(vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                textStyle = TextStyle(color = TextPrimary, fontSize = 14.5.sp),
-                cursorBrush = SolidColor(accentColor),
-                maxLines = 4,
+        Box(modifier = Modifier.weight(1f).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
+            AndroidView(
                 modifier = Modifier.fillMaxWidth(),
-                decorationBox = { innerTextField ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) {
-                            Text(text = "Message...", color = Color(0xFF9CA3AF), fontSize = 14.5.sp)
+                factory = { ctx ->
+                    AppCompatEditText(ctx).apply {
+                        background = null
+                        setTextColor(textColorInt)
+                        setHintTextColor(hintColorInt)
+                        hint = "Message..."
+                        textSize = 14.5f
+                        maxLines = 4
+                        imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
+                        setPadding(4, 6, 4, 6)
+
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                            override fun afterTextChanged(s: Editable?) {
+                                if (!isSyncingFromCompose) {
+                                    onValueChange(s?.toString().orEmpty())
+                                }
+                            }
+                        })
+
+                        ViewCompat.setOnReceiveContentListener(this, supportedMimeTypes) { _, payload ->
+                            val split = payload.partition { item -> item.uri != null }
+                            val accepted = split.first
+                            if (accepted != null) {
+                                val clip = accepted.clip
+                                val desc = clip.description
+                                for (i in 0 until clip.itemCount) {
+                                    val uri = clip.getItemAt(i).uri ?: continue
+                                    val mime = desc?.getMimeType(i.coerceAtMost((desc.mimeTypeCount - 1).coerceAtLeast(0)))
+                                        ?: "image/*"
+                                    onKeyboardMediaUri(uri, mime)
+                                }
+                            }
+                            split.second
                         }
-                        innerTextField()
+                    }
+                },
+                update = { editText ->
+                    val current = editText.text?.toString().orEmpty()
+                    if (current != value) {
+                        isSyncingFromCompose = true
+                        editText.setText(value)
+                        editText.setSelection(editText.text?.length ?: 0)
+                        isSyncingFromCompose = false
                     }
                 }
             )
