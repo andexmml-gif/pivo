@@ -11,12 +11,15 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -419,17 +422,22 @@ private class PivoInputEditText(context: Context) : AppCompatEditText(context) {
         val ic = super.onCreateInputConnection(outAttrs) ?: return null
         EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes)
 
-        val callback = InputConnectionCompat.OnCommitContentListener { inputContentInfo, flags, _ ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 &&
-                (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
-            ) {
-                runCatching { inputContentInfo.requestPermission() }
+        return object : InputConnectionWrapper(ic, false) {
+            override fun commitContent(
+                inputContentInfo: InputContentInfo,
+                flags: Int,
+                opts: Bundle?
+            ): Boolean {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 &&
+                    (flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0
+                ) {
+                    runCatching { inputContentInfo.requestPermission() }
+                }
+                val mime = inputContentInfo.description.getMimeType(0) ?: "image/*"
+                onCommitMedia?.invoke(inputContentInfo.contentUri, mime)
+                return true
             }
-            val mime = inputContentInfo.description.getMimeType(0) ?: "image/*"
-            onCommitMedia?.invoke(inputContentInfo.contentUri, mime)
-            true
         }
-        return InputConnectionCompat.createWrapper(this, ic, outAttrs, callback)
     }
 }
 
