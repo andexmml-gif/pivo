@@ -1,4 +1,4 @@
-name: Build PIVO Release APK
+name: Build PIVO Signed Release APK
 
 on:
   push:
@@ -27,8 +27,28 @@ jobs:
       - name: Build Release APK
         run: gradle assembleRelease
 
-      - name: Upload PIVO APK
+      - name: Sign Release APK
+        run: |
+          keytool -genkeypair -v \
+            -keystore pivo.jks \
+            -alias pivo \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass pivo1234 -keypass pivo1234 \
+            -dname "CN=PIVO, OU=App, O=PIVO, L=Firozabad, ST=UP, C=IN"
+          BUILD_TOOLS=$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)
+          $ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign -v -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            app-release-aligned.apk
+          $ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner sign \
+            --ks pivo.jks \
+            --ks-key-alias pivo \
+            --ks-pass pass:pivo1234 \
+            --key-pass pass:pivo1234 \
+            --out app-release-signed.apk \
+            app-release-aligned.apk
+
+      - name: Upload Signed PIVO APK
         uses: actions/upload-artifact@v4
         with:
-          name: PIVO-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: PIVO-release-signed-apk
+          path: app-release-signed.apk
