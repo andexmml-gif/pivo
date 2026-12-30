@@ -1,4 +1,4 @@
-name: Build PIVO Debug APK
+name: Build PIVO Release APK
 
 on:
   push:
@@ -19,16 +19,19 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Release APK
+        run: gradle assembleRelease
 
       - name: Upload PIVO APK
         uses: actions/upload-artifact@v4
         with:
-          name: PIVO-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PIVO-release-apk
+          path: app/build/outputs/apk/release/*.apk
