@@ -1,6 +1,7 @@
 package com.pivo.app
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -32,9 +33,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
@@ -87,11 +89,19 @@ import com.pivo.app.ui.theme.PivoTheme
 import com.pivo.app.ui.theme.VoidBlack
 import com.pivo.app.update.PivoUpdateInfo
 import com.pivo.app.update.PivoUpdater
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
-private const val PIVO_VERSION_JSON_URL = "https://andexmml-gif.github.io/Pivo-web/version.json"
+private const val PIVO_VERSION_JSON_URL = "https://pivoapp.pages.dev/version.json"
 private const val PREFS_PIVO_NOTICES = "pivo_notices_prefs"
 private const val KEY_POST_LOGIN_BETA_SHOWN = "shown_post_login_beta_v1"
 
@@ -327,42 +337,12 @@ private fun PivoRootApp(repository: PivoRepository) {
         }
     }
 
+    // ऐप खुलते ही स्क्रीन के बीच में अपडेट पॉप-अप दिखेगा
     pendingUpdate?.let { info ->
-        AlertDialog(
-            onDismissRequest = { if (!info.mandatory) pendingUpdate = null },
-            title = { Text("Update PIVO (${info.versionName})") },
-            text = { Text(info.notes.ifBlank { "A new version of PIVO is available." }) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!PivoUpdater.canInstallApks(context)) {
-                            PivoUpdater.openUnknownSourcesSettings(context)
-                            Toast.makeText(
-                                context,
-                                "Allow install from this source, then tap Update again",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        } else {
-                            PivoUpdater.downloadAndInstall(
-                                context = context,
-                                info = info,
-                                onDownloadStarted = {
-                                    Toast.makeText(context, "Downloading PIVO update...", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            pendingUpdate = null
-                        }
-                    }
-                ) {
-                    Text("Update")
-                }
-            },
-            dismissButton = {
-                if (!info.mandatory) {
-                    TextButton(onClick = { pendingUpdate = null }) {
-                        Text("Later")
-                    }
-                }
+        PivoInAppUpdateDialog(
+            info = info,
+            onDismiss = {
+                if (!info.mandatory) pendingUpdate = null
             }
         )
     }
@@ -1088,6 +1068,203 @@ private fun PivoPostLoginBetaDialog(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PivoInAppUpdateDialog(
+    info: PivoUpdateInfo,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+
+    var isDownloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var percent by remember { mutableStateOf(0) }
+    var downloadedMb by remember { mutableStateOf("0.0") }
+    var totalMb by remember { mutableStateOf("...") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    fun startInAppDownload() {
+        if (!PivoUpdater.canInstallApks(context)) {
+            PivoUpdater.openUnknownSourcesSettings(context)
+            Toast.makeText(
+                context,
+                "Allow install from this source, then tap Update again",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        isDownloading = true
+        errorText = null
+        progress = 0f
+        percent = 0
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val client = OkHttpClient()
+                val request = Request.Builder().url(info.apkUrl).build()
+                val response = client.newCall(request).execute()
+
+                if (!response.isSuccessful) {
+                    throw Exception("Download failed (${response.code})")
+                }
+
+                val body = response.body ?: throw Exception("Empty file")
+                val totalBytes = body.contentLength()
+                val apkFile = File(context.getExternalFilesDir(null), "pivo-update.apk")
+
+                body.byteStream().use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buffer = ByteArray(8 * 1024)
+                        var bytesRead: Int
+                        var downloadedBytes = 0L
+
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            downloadedBytes += bytesRead
+
+                            if (totalBytes > 0) {
+                                val pct = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                val frac = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                val dMb = String.format(Locale.US, "%.1f", downloadedBytes / (1024f * 1024f))
+                                val tMb = String.format(Locale.US, "%.1f", totalBytes / (1024f * 1024f))
+
+                                withContext(Dispatchers.Main) {
+                                    progress = frac
+                                    percent = pct
+                                    downloadedMb = dMb
+                                    totalMb = tMb
+                                }
+                            }
+                        }
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    isDownloading = false
+                    percent = 100
+                    progress = 1f
+
+                    val apkUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        apkFile
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isDownloading = false
+                    errorText = "Error: ${e.message ?: "Download failed"}"
+                }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (!isDownloading && !info.mandatory) onDismiss()
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF140924))
+                .border(1.dp, Color(0xFFA855F7).copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Update PIVO (${info.versionName})",
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Text(
+                text = info.notes.ifBlank {
+                    "अगर आप नए फ़ीचर्स (new features) और ऐप में आ रहे बग्स (bugs) को फिक्स करना चाहते हैं, तो कृपया ऐप अपडेट करें। अगर आप चाहें तो इसे बाद में भी कर सकते हैं।"
+                },
+                color = Color(0xFFD8B4FE),
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp
+            )
+
+            if (isDownloading) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp)),
+                        color = Color(0xFFEC4899),
+                        trackColor = Color.White.copy(alpha = 0.15f)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Downloading... $percent%",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$downloadedMb / $totalMb MB",
+                            color = Color(0xFFC4B5FD),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            errorText?.let {
+                Text(text = it, color = Color(0xFFF87171), fontSize = 12.5.sp)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!info.mandatory && !isDownloading) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "Update Later",
+                            color = Color(0xFFC4B5FD),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { if (!isDownloading) startInAppDownload() },
+                    enabled = !isDownloading,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA855F7))
+                ) {
+                    Text(
+                        text = if (isDownloading) "$percent%" else "Update Now",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
