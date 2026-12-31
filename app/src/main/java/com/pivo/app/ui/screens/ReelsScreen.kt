@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -76,12 +75,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -100,7 +102,6 @@ import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.remote.PivoMediaEngine
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.theme.CosmicSurface
-import com.pivo.app.ui.theme.GoldCoin
 import com.pivo.app.ui.theme.PivoViolet
 import com.pivo.app.ui.theme.TextPrimary
 import com.pivo.app.ui.theme.TextSecondary
@@ -147,6 +148,7 @@ fun ReelsScreen(
     onOpenSpinAndSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val firestore = remember { FirebaseFirestore.getInstance() }
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
@@ -251,16 +253,42 @@ fun ReelsScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var lastPageIndex by remember { mutableStateOf(-1) }
     var lastPageEnterMs by remember { mutableLongStateOf(0L) }
+    var wasPlayingBeforePause by remember { mutableStateOf(false) }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(lifecycleOwner, exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
             }
         }
         exoPlayer.addListener(listener)
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    wasPlayingBeforePause = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                    exoPlayer.pause()
+                    exoPlayer.playWhenReady = false
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (wasPlayingBeforePause) {
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.play()
+                    }
+                }
+                Lifecycle.Event.ON_DESTROY -> {
+                    exoPlayer.stop()
+                    exoPlayer.release()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
+            exoPlayer.stop()
             exoPlayer.release()
         }
     }
@@ -301,24 +329,6 @@ fun ReelsScreen(
                     color = TextSecondary,
                     fontSize = 14.sp
                 )
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(
-                    onClick = onOpenSpinAndSettings,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PivoViolet)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MonetizationOn,
-                        contentDescription = null,
-                        tint = GoldCoin
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Spin & Coins",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { orderedReels.size })
@@ -386,9 +396,13 @@ fun ReelsScreen(
 
                     if (currentUrl.startsWith("http")) {
                         isBuffering = true
-                        exoPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(currentUrl))
-                        exoPlayer.prepare()
-                        exoPlayer.playWhenReady = true
+                        try {
+                            exoPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(currentUrl))
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        } catch (_: Exception) {
+                            isBuffering = false
+                        }
                     }
 
                     for (ahead in 1..2) {
@@ -564,9 +578,9 @@ fun ReelsScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.22f),
+                                        Color.Black.copy(alpha = 0.16f),
                                         Color.Transparent,
-                                        Color.Black.copy(alpha = 0.78f)
+                                        Color.Black.copy(alpha = 0.55f)
                                     )
                                 )
                             )
@@ -738,21 +752,6 @@ fun ReelsScreen(
                                 contentDescription = "Mute/Unmute",
                                 tint = TextPrimary,
                                 modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onOpenSpinAndSettings,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(CosmicSurface.copy(alpha = 0.78f))
-                                .border(1.dp, GoldCoin, CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Spin & Coins",
-                                tint = GoldCoin
                             )
                         }
                     }
@@ -1204,18 +1203,6 @@ fun ReelsScreen(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold
             )
-            IconButton(
-                onClick = onOpenSpinAndSettings,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(CosmicSurface.copy(alpha = 0.8f))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MonetizationOn,
-                    contentDescription = "Rewards",
-                    tint = GoldCoin
-                )
-            }
         }
     }
 }
