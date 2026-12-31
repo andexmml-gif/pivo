@@ -424,6 +424,8 @@ fun ReelsScreen(
                     if (currentUrl.startsWith("http") && exoPlayer != null) {
                         isBuffering = true
                         try {
+                            exoPlayer.stop()
+                            exoPlayer.clearMediaItems()
                             exoPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(currentUrl))
                             exoPlayer.prepare()
                             exoPlayer.playWhenReady = true
@@ -432,30 +434,28 @@ fun ReelsScreen(
                         }
                     }
 
-                    for (ahead in 1..2) {
-                        val nextIdx = idx + ahead
-                        if (nextIdx in orderedReels.indices) {
-                            try {
-                                val nextMap = orderedReels[nextIdx]
-                                val nextUrl = (nextMap["videoUrl"]?.toString()
-                                    ?: nextMap["mediaUrl"]?.toString()
-                                    .orEmpty()).trim()
-                                if (nextUrl.startsWith("http")) {
-                                    PivoMediaEngine.prefetchVideo(context, nextUrl)
-                                }
-                                val nextThumb = nextMap["thumbnailUrl"]?.toString().orEmpty()
-                                if (nextThumb.startsWith("http")) {
-                                    PivoMediaEngine.prefetchImage(context, nextThumb)
-                                }
-                            } catch (_: Exception) {}
-                        }
+                    val nextIdx = idx + 1
+                    if (nextIdx in orderedReels.indices) {
+                        try {
+                            val nextMap = orderedReels[nextIdx]
+                            val nextUrl = (nextMap["videoUrl"]?.toString()
+                                ?: nextMap["mediaUrl"]?.toString()
+                                .orEmpty()).trim()
+                            if (nextUrl.startsWith("http")) {
+                                PivoMediaEngine.prefetchVideo(context, nextUrl)
+                            }
+                            val nextThumb = nextMap["thumbnailUrl"]?.toString().orEmpty()
+                            if (nextThumb.startsWith("http")) {
+                                PivoMediaEngine.prefetchImage(context, nextThumb)
+                            }
+                        } catch (_: Exception) {}
                     }
                 }
             }
 
             VerticalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = 0,
                 modifier = Modifier.fillMaxSize()
             ) { pageIndex ->
                 val reelMap = orderedReels[pageIndex]
@@ -562,13 +562,15 @@ fun ReelsScreen(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    player = exoPlayer
                                 }
                             },
                             update = { pv ->
                                 if (pv.player !== exoPlayer) {
                                     pv.player = exoPlayer
                                 }
+                            },
+                            onRelease = { pv ->
+                                pv.player = null
                             },
                             modifier = Modifier.fillMaxSize()
                         )
