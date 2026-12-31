@@ -77,7 +77,6 @@ import com.pivo.app.ui.screens.ExploreSearchScreen
 import com.pivo.app.ui.screens.HomeFeedScreen
 import com.pivo.app.ui.screens.ModernPivoBottomBar
 import com.pivo.app.ui.screens.NotificationsScreen
-import com.pivo.app.ui.screens.PivoMotion
 import com.pivo.app.ui.screens.PivoStoryStudioScreen
 import com.pivo.app.ui.screens.PivoStudioEditorScreen
 import com.pivo.app.ui.screens.ProfileScreen
@@ -337,7 +336,6 @@ private fun PivoRootApp(repository: PivoRepository) {
         }
     }
 
-    // ऐप खुलते ही स्क्रीन के बीच में अपडेट पॉप-अप दिखेगा
     pendingUpdate?.let { info ->
         PivoInAppUpdateDialog(
             info = info,
@@ -612,120 +610,109 @@ private fun PivoRootApp(repository: PivoRepository) {
                     bottom = if (hideGlobalBar) 0.dp else innerPadding.calculateBottomPadding()
                 )
         ) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    PivoMotion.screenTransition(
-                        isBack = isBackNavigation,
-                        isReelOpen = targetState == MainTab.REELS && animateReelEntry
-                    )
-                },
-                label = "main_tab_transition"
-            ) { tab ->
-                when (tab) {
-                    MainTab.HOME -> HomeFeedScreen(
-                        repository = repository,
-                        onOpenReels = { reelId ->
-                            selectedReelTarget = reelId
-                            animateReelEntry = true
-                            switchTab(MainTab.REELS)
-                        },
-                        onOpenMessages = { switchTab(MainTab.CHATS) },
-                        onOpenNotifications = { showNotifications = true },
-                        onOpenCreateStory = {
-                            storyOriginTab = MainTab.HOME
-                            showStoryStudio = true
-                        },
-                        onOpenUserProfile = { targetUid ->
-                            openUserProfileByUid(targetUid)
-                        }
-                    )
+            when (currentTab) {
+                MainTab.HOME -> HomeFeedScreen(
+                    repository = repository,
+                    onOpenReels = { reelId ->
+                        selectedReelTarget = reelId
+                        animateReelEntry = true
+                        switchTab(MainTab.REELS)
+                    },
+                    onOpenMessages = { switchTab(MainTab.CHATS) },
+                    onOpenNotifications = { showNotifications = true },
+                    onOpenCreateStory = {
+                        storyOriginTab = MainTab.HOME
+                        showStoryStudio = true
+                    },
+                    onOpenUserProfile = { targetUid ->
+                        openUserProfileByUid(targetUid)
+                    }
+                )
 
-                    MainTab.EXPLORE -> ExploreSearchScreen(
-                        repository = repository,
-                        onOpenUserProfile = { target ->
-                            visitedUserProfile = target
-                            visitedUserReels = emptyList()
-                        },
-                        onOpenUserProfileById = { uid ->
-                            openUserProfileByUid(uid)
-                        },
-                        onOpenReelsFeed = { startVideoId ->
-                            selectedReelTarget = startVideoId
-                            animateReelEntry = true
-                            switchTab(MainTab.REELS)
-                        },
-                        onSelectBottomRoute = { route ->
-                            when (route) {
-                                "home" -> switchTab(MainTab.HOME)
-                                "chats" -> switchTab(MainTab.CHATS)
-                                "profile" -> switchTab(MainTab.PROFILE)
-                                "reels" -> {
-                                    animateReelEntry = true
-                                    switchTab(MainTab.REELS)
-                                }
+                MainTab.EXPLORE -> ExploreSearchScreen(
+                    repository = repository,
+                    onOpenUserProfile = { target ->
+                        visitedUserProfile = target
+                        visitedUserReels = emptyList()
+                    },
+                    onOpenUserProfileById = { uid ->
+                        openUserProfileByUid(uid)
+                    },
+                    onOpenReelsFeed = { startVideoId ->
+                        selectedReelTarget = startVideoId
+                        animateReelEntry = true
+                        switchTab(MainTab.REELS)
+                    },
+                    onSelectBottomRoute = { route ->
+                        when (route) {
+                            "home" -> switchTab(MainTab.HOME)
+                            "chats" -> switchTab(MainTab.CHATS)
+                            "profile" -> switchTab(MainTab.PROFILE)
+                            "reels" -> {
+                                animateReelEntry = true
+                                switchTab(MainTab.REELS)
                             }
                         }
-                    )
+                    }
+                )
 
-                    MainTab.CREATE -> HomeFeedScreen(
-                        repository = repository,
-                        onOpenReels = { reelId ->
-                            selectedReelTarget = reelId
-                            animateReelEntry = true
-                            switchTab(MainTab.REELS)
-                        },
-                        onOpenMessages = { switchTab(MainTab.CHATS) },
-                        onOpenNotifications = { showNotifications = true },
-                        onOpenCreateStory = {
-                            storyOriginTab = MainTab.HOME
-                            showStoryStudio = true
-                        }
-                    )
+                MainTab.CREATE -> HomeFeedScreen(
+                    repository = repository,
+                    onOpenReels = { reelId ->
+                        selectedReelTarget = reelId
+                        animateReelEntry = true
+                        switchTab(MainTab.REELS)
+                    },
+                    onOpenMessages = { switchTab(MainTab.CHATS) },
+                    onOpenNotifications = { showNotifications = true },
+                    onOpenCreateStory = {
+                        storyOriginTab = MainTab.HOME
+                        showStoryStudio = true
+                    }
+                )
 
-                    MainTab.REELS -> ReelsScreen(
-                        repository = repository,
-                        initialReelTarget = selectedReelTarget,
-                        onConsumeReelTarget = {
-                            selectedReelTarget = null
-                            animateReelEntry = false
-                        },
-                        onOpenSpinAndSettings = { showSpinAndSettings = true }
-                    )
+                MainTab.REELS -> ReelsScreen(
+                    repository = repository,
+                    initialReelTarget = selectedReelTarget,
+                    onConsumeReelTarget = {
+                        selectedReelTarget = null
+                        animateReelEntry = false
+                    },
+                    onOpenSpinAndSettings = { showSpinAndSettings = true }
+                )
 
-                    MainTab.CHATS -> ChatListScreen(
-                        repository = repository,
-                        onBackClick = { stepBackInTabs() },
-                        onOpenChat = { chatId: String, peerUsername: String ->
-                            activeChatId = chatId
-                            activeChatPeer = peerUsername
-                        },
-                        onSelectBottomRoute = { route ->
-                            when (route) {
-                                "home" -> switchTab(MainTab.HOME)
-                                "explore" -> switchTab(MainTab.EXPLORE)
-                                "reels" -> {
-                                    animateReelEntry = true
-                                    switchTab(MainTab.REELS)
-                                }
-                                "profile" -> switchTab(MainTab.PROFILE)
+                MainTab.CHATS -> ChatListScreen(
+                    repository = repository,
+                    onBackClick = { stepBackInTabs() },
+                    onOpenChat = { chatId: String, peerUsername: String ->
+                        activeChatId = chatId
+                        activeChatPeer = peerUsername
+                    },
+                    onSelectBottomRoute = { route ->
+                        when (route) {
+                            "home" -> switchTab(MainTab.HOME)
+                            "explore" -> switchTab(MainTab.EXPLORE)
+                            "reels" -> {
+                                animateReelEntry = true
+                                switchTab(MainTab.REELS)
                             }
+                            "profile" -> switchTab(MainTab.PROFILE)
                         }
-                    )
+                    }
+                )
 
-                    MainTab.PROFILE -> ProfileScreen(
-                        repository = repository,
-                        onOpenSettings = { showSpinAndSettings = true },
-                        onOpenReel = { target ->
-                            selectedReelTarget = target
-                            animateReelEntry = true
-                            switchTab(MainTab.REELS)
-                        },
-                        onAddAccount = { showAuth = true },
-                        onCreateAccount = { showAuth = true },
-                        onSwitchAccount = { _ -> showAuth = true }
-                    )
-                }
+                MainTab.PROFILE -> ProfileScreen(
+                    repository = repository,
+                    onOpenSettings = { showSpinAndSettings = true },
+                    onOpenReel = { target ->
+                        selectedReelTarget = target
+                        animateReelEntry = true
+                        switchTab(MainTab.REELS)
+                    },
+                    onAddAccount = { showAuth = true },
+                    onCreateAccount = { showAuth = true },
+                    onSwitchAccount = { _ -> showAuth = true }
+                )
             }
 
             if (showPostLoginBetaPopup) {
@@ -764,101 +751,116 @@ private fun PivoPostLoginBetaDialog(
     val neonPink = Color(0xFFEC4899)
     val neonPurple = Color(0xFFA855F7)
 
-    val tts = remember {
-        lateinit var engine: TextToSpeech
-        val listener = TextToSpeech.OnInitListener { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        isSpeaking = true
-                        activeQueueLang = when (utteranceId) {
-                            "pivo_beta_en_auto", "pivo_beta_en_manual" -> "en"
-                            "pivo_beta_hi_auto", "pivo_beta_hi_manual" -> "hi"
-                            else -> activeQueueLang
-                        }
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        if (userStoppedOrDismissed) {
-                            isSpeaking = false
-                            activeQueueLang = null
-                            return
-                        }
-                        if (utteranceId == "pivo_beta_hi_auto") {
-                            engine.playSilentUtterance(650L, TextToSpeech.QUEUE_ADD, "pivo_beta_gap")
-                            val enVoice = engine.voices?.firstOrNull { v ->
-                                v.locale.language == "en" && !v.isNetworkConnectionRequired
+    val tts: TextToSpeech? = remember {
+        var createdEngine: TextToSpeech? = null
+        try {
+            val listener = TextToSpeech.OnInitListener { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    try {
+                        createdEngine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                isSpeaking = true
+                                activeQueueLang = when (utteranceId) {
+                                    "pivo_beta_en_auto", "pivo_beta_en_manual" -> "en"
+                                    "pivo_beta_hi_auto", "pivo_beta_hi_manual" -> "hi"
+                                    else -> activeQueueLang
+                                }
                             }
-                            if (enVoice != null) engine.voice = enVoice else engine.language = Locale.US
-                            engine.setSpeechRate(0.96f)
-                            engine.setPitch(1.0f)
-                            engine.speak(
-                                POST_LOGIN_BETA_VOICE_EN,
-                                TextToSpeech.QUEUE_ADD,
-                                null,
-                                "pivo_beta_en_auto"
-                            )
-                        } else {
-                            isSpeaking = false
-                            activeQueueLang = null
-                        }
-                    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        isSpeaking = false
-                        activeQueueLang = null
+                            override fun onDone(utteranceId: String?) {
+                                if (userStoppedOrDismissed) {
+                                    isSpeaking = false
+                                    activeQueueLang = null
+                                    return
+                                }
+                                if (utteranceId == "pivo_beta_hi_auto") {
+                                    try {
+                                        createdEngine?.playSilentUtterance(650L, TextToSpeech.QUEUE_ADD, "pivo_beta_gap")
+                                        val enVoice = createdEngine?.voices?.firstOrNull { v ->
+                                            v.locale.language == "en" && !v.isNetworkConnectionRequired
+                                        }
+                                        if (enVoice != null) createdEngine?.voice = enVoice else createdEngine?.language = Locale.US
+                                        createdEngine?.setSpeechRate(0.96f)
+                                        createdEngine?.setPitch(1.0f)
+                                        createdEngine?.speak(
+                                            POST_LOGIN_BETA_VOICE_EN,
+                                            TextToSpeech.QUEUE_ADD,
+                                            null,
+                                            "pivo_beta_en_auto"
+                                        )
+                                    } catch (_: Exception) {
+                                        isSpeaking = false
+                                        activeQueueLang = null
+                                    }
+                                } else {
+                                    isSpeaking = false
+                                    activeQueueLang = null
+                                }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                isSpeaking = false
+                                activeQueueLang = null
+                            }
+                        })
+                        isReady = true
+                    } catch (_: Exception) {
+                        isReady = false
                     }
-                })
-                isReady = true
+                }
             }
-        }
-        engine = try {
-            TextToSpeech(context, listener, "com.google.android.tts")
+            createdEngine = TextToSpeech(context, listener)
         } catch (_: Exception) {
-            TextToSpeech(context, listener)
+            createdEngine = null
         }
-        engine
+        createdEngine
     }
 
     fun applyVoiceForLang(lang: String) {
-        if (lang == "en") {
-            val enVoice = tts.voices?.firstOrNull { v ->
-                v.locale.language == "en" && !v.isNetworkConnectionRequired
+        val engine = tts ?: return
+        try {
+            if (lang == "en") {
+                val enVoice = engine.voices?.firstOrNull { v ->
+                    v.locale.language == "en" && !v.isNetworkConnectionRequired
+                }
+                if (enVoice != null) engine.voice = enVoice else engine.language = Locale.US
+                engine.setSpeechRate(0.96f)
+                engine.setPitch(1.0f)
+            } else {
+                val res = engine.setLanguage(Locale("hi", "IN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.language = Locale.US
+                }
+                val bestHi = engine.voices?.firstOrNull { v ->
+                    v.locale.language == "hi" && !v.isNetworkConnectionRequired &&
+                        (v.name.contains("network", ignoreCase = true) ||
+                            v.name.contains("hif", ignoreCase = true) ||
+                            v.name.contains("default", ignoreCase = true))
+                } ?: engine.voices?.firstOrNull { it.locale.language == "hi" }
+                if (bestHi != null) engine.voice = bestHi
+                engine.setSpeechRate(0.92f)
+                engine.setPitch(1.0f)
             }
-            if (enVoice != null) tts.voice = enVoice else tts.language = Locale.US
-            tts.setSpeechRate(0.96f)
-            tts.setPitch(1.0f)
-        } else {
-            val res = tts.setLanguage(Locale("hi", "IN"))
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts.language = Locale.US
-            }
-            val bestHi = tts.voices?.firstOrNull { v ->
-                v.locale.language == "hi" && !v.isNetworkConnectionRequired &&
-                    (v.name.contains("network", ignoreCase = true) ||
-                        v.name.contains("hif", ignoreCase = true) ||
-                        v.name.contains("default", ignoreCase = true))
-            } ?: tts.voices?.firstOrNull { it.locale.language == "hi" }
-            if (bestHi != null) tts.voice = bestHi
-            tts.setSpeechRate(0.92f)
-            tts.setPitch(1.0f)
-        }
+        } catch (_: Exception) {}
     }
 
     fun speakSingle(lang: String, isAutoSequence: Boolean) {
+        val engine = tts ?: return
         if (!isReady) return
-        userStoppedOrDismissed = false
-        applyVoiceForLang(lang)
-        val text = if (lang == "en") POST_LOGIN_BETA_VOICE_EN else POST_LOGIN_BETA_VOICE_HI
-        val utteranceId = if (isAutoSequence && lang == "hi") {
-            "pivo_beta_hi_auto"
-        } else if (lang == "en") {
-            "pivo_beta_en_manual"
-        } else {
-            "pivo_beta_hi_manual"
-        }
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        try {
+            userStoppedOrDismissed = false
+            applyVoiceForLang(lang)
+            val text = if (lang == "en") POST_LOGIN_BETA_VOICE_EN else POST_LOGIN_BETA_VOICE_HI
+            val utteranceId = if (isAutoSequence && lang == "hi") {
+                "pivo_beta_hi_auto"
+            } else if (lang == "en") {
+                "pivo_beta_en_manual"
+            } else {
+                "pivo_beta_hi_manual"
+            }
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        } catch (_: Exception) {}
     }
 
     LaunchedEffect(isReady) {
@@ -870,8 +872,10 @@ private fun PivoPostLoginBetaDialog(
     DisposableEffect(Unit) {
         onDispose {
             userStoppedOrDismissed = true
-            tts.stop()
-            tts.shutdown()
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Exception) {}
         }
     }
 
@@ -879,7 +883,7 @@ private fun PivoPostLoginBetaDialog(
         userStoppedOrDismissed = true
         isSpeaking = false
         activeQueueLang = null
-        tts.stop()
+        try { tts?.stop() } catch (_: Exception) {}
         action()
     }
 
@@ -932,7 +936,7 @@ private fun PivoPostLoginBetaDialog(
                                     userStoppedOrDismissed = true
                                     isSpeaking = false
                                     activeQueueLang = null
-                                    tts.stop()
+                                    try { tts?.stop() } catch (_: Exception) {}
                                 } else if (!isReady) {
                                     Toast.makeText(context, "Voice loading...", Toast.LENGTH_SHORT).show()
                                 } else {
