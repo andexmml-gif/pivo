@@ -135,6 +135,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
@@ -405,7 +410,17 @@ private fun hasAccountDp(avatarUrl: String?): Boolean {
     return v.startsWith("http://") ||
         v.startsWith("https://") ||
         v.startsWith("data:image") ||
-        v.length > 40
+        v.length > 20
+}
+
+private fun isVideoLikeUrl(url: String, type: String): Boolean {
+    if (type.equals("video", ignoreCase = true)) return true
+    val lower = url.lowercase(Locale.ROOT)
+    return lower.endsWith(".mp4") ||
+        lower.endsWith(".webm") ||
+        lower.endsWith(".mov") ||
+        lower.contains("/video/upload/") ||
+        lower.contains("video/mp4")
 }
 
 private fun buildReelThumbFallback(rawThumb: String, videoUrl: String): String {
@@ -457,6 +472,38 @@ private class PivoInputEditText(context: Context) : AppCompatEditText(context) {
 }
 
 @Composable
+private fun ChatVideoBubble(
+    url: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val exoPlayer = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = 0f
+            playWhenReady = true
+            prepare()
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                player = exoPlayer
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
 fun ChatScreen(
     repository: PivoRepository,
     chatId: String = "chat_1",
@@ -494,7 +541,7 @@ fun ChatScreen(
     val accountsWithDp = remember(allUsers, currentUid) {
         allUsers.filter { user ->
             user.uid.isNotBlank() && user.uid != currentUid && hasAccountDp(user.avatarUrl)
-        }
+        }.take(18)
     }
 
     val peerUid = remember(chatId, currentUid) {
@@ -537,7 +584,6 @@ fun ChatScreen(
         }
     }
 
-    // Listen to peer's real online/lastSeen status from pivo_users
     DisposableEffect(resolvedPeerUid) {
         if (resolvedPeerUid.isBlank()) return@DisposableEffect onDispose {}
         val sub = firestore.collection("pivo_users")
@@ -767,7 +813,7 @@ fun ChatScreen(
                 activeRecorder?.release()
             } catch (_: Exception) {
             }
-            if (chatId.isNotBlank() && currentUid.isNotBlank()) {
+            if (chatId.isNotBlank() && currentUid.isBlank().not()) {
                 firestore.collection("pivo_chats").document(chatId)
                     .set(
                         mapOf(
@@ -968,13 +1014,13 @@ fun ChatScreen(
 
         val uploadedUrl = runCatching {
             val optimized = PivoMediaEngine.optimizeUrl(uri.toString(), isVideo = true)
-            if (optimized.startsWith("http")) optimized else ""
-        }.getOrDefault("")
+            if (optimized.startsWith("http")) optimized else uri.toString()
+        }.getOrDefault(uri.toString())
 
         val payload = HashMap<String, Any>()
         payload["messageId"] = msgRef.id
         payload["senderId"] = currentUid
-        payload["text"] = if (uploadedUrl.isBlank()) "Video selected locally: $displayFileName" else ""
+        payload["text"] = ""
         payload["type"] = "video"
         payload["mediaUrl"] = uploadedUrl
         payload["fileName"] = displayFileName
@@ -1223,7 +1269,6 @@ fun ChatScreen(
         }
     }
 
-    // Real online check: true only if isOnline == true AND lastSeen is within 2 minutes
     val isPeerActuallyOnline = peerIsOnlineFlag && peerLastSeenMs > 0L && (nowTickerMs - peerLastSeenMs) < 120_000L
     val headerSubtitle = when {
         peerIsTyping -> "Typing..."
@@ -1397,7 +1442,6 @@ fun ChatScreen(
                         val prevDayKey = getDayIdentifier(prevTimestamp)
                         val showDateHeader = timestamp > 0L && currentDayKey != prevDayKey
 
-                        // Only mark as "Seen" when peer actually opened chat AFTER this message was sent
                         val isLastMineActuallySeen = isLastMineMessage && (
                             (peerLastSeenMsgId.isNotBlank() && peerLastSeenMsgId == msgId) ||
                             (peerSeenAtMs > 0L && timestamp > 0L && peerSeenAtMs >= timestamp)
@@ -1731,7 +1775,12 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF14101D)).padding(10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (decodedPreviewBmp != null) {
+                    if (isVideoLikeUrl(previewPhoto, "video")) {
+                        ChatVideoBubble(
+                            url = previewPhoto,
+                            modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp))
+                        )
+                    } else if (decodedPreviewBmp != null) {
                         Image(bitmap = decodedPreviewBmp.asImageBitmap(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(16.dp)))
                     } else {
                         SubcomposeAsyncImage(
@@ -1839,17 +1888,41 @@ fun ChatScreen(
 private fun PivoDpAccountsRow(usersWithDp: List<PivoUser>, accentColor: Color, onUserClick: (PivoUser) -> Unit) {
     if (usersWithDp.isEmpty()) return
     val context = LocalContext.current
-    LazyRow(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         items(items = usersWithDp, key = { it.uid }) { user ->
             val dpUrl = user.avatarUrl.trim()
             val bmp = remember(dpUrl) { decodeBase64ToBitmap(dpUrl) }
             val name = user.fullName.ifBlank { user.username }.substringBefore(" ")
-            Column(modifier = Modifier.width(62.dp).clickable { onUserClick(user) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accentColor, Color(0xFF7E1FFF)))).padding(2.dp).clip(CircleShape).background(Color(0xFF1A1229))) {
+            val initial = name.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+            Column(
+                modifier = Modifier.width(62.dp).clickable { onUserClick(user) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(accentColor, Color(0xFF7E1FFF))))
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1229)),
+                    contentAlignment = Alignment.Center
+                ) {
                     if (bmp != null) {
                         Image(bitmap = bmp.asImageBitmap(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
                     } else if (dpUrl.startsWith("http")) {
-                        SubcomposeAsyncImage(model = ImageRequest.Builder(context).data(dpUrl).crossfade(false).build(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context).data(dpUrl).crossfade(false).build(),
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                        )
+                    } else {
+                        Text(text = initial, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                 }
                 Text(text = name, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2069,27 +2142,42 @@ private fun ChatBubbleRow(
 
         when (type) {
             "reel_share", "video" -> {
-                val thumbUrl = remember(thumbnailUrl, mediaUrl) { buildReelThumbFallback(thumbnailUrl, mediaUrl) }
-                val decodedThumbBmp = remember(thumbUrl) { decodeBase64ToBitmap(thumbUrl) }
-                val handle = reelAuthor.removePrefix("@").ifBlank { "pivo_creator" }
-                Column(
-                    modifier = Modifier.width(224.dp).shadow(8.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF140B24)).border(1.dp, themeConfig.accentColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
-                        .combinedClickable(onClick = { onOpenReel(reelId, mediaUrl) }, onLongClick = onOpenActionMenu)
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth().height(200.dp).background(Color(0xFF28104B)), contentAlignment = Alignment.Center) {
-                        if (decodedThumbBmp != null) {
-                            Image(bitmap = decodedThumbBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        } else if (thumbUrl.startsWith("http")) {
-                            SubcomposeAsyncImage(model = PivoMediaEngine.optimizeUrl(thumbUrl, isVideo = false), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        }
-                        Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {
-                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-                        }
+                if (type == "video" && mediaUrl.isNotBlank() && isVideoLikeUrl(mediaUrl, type)) {
+                    Box(
+                        modifier = Modifier
+                            .width(224.dp)
+                            .height(230.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .combinedClickable(
+                                onClick = { onOpenImageFullScreen(mediaUrl) },
+                                onLongClick = onOpenActionMenu
+                            )
+                    ) {
+                        ChatVideoBubble(url = mediaUrl, modifier = Modifier.fillMaxSize())
                     }
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(text = if (type == "video") fileName.ifBlank { "Video" } else "Reel • @$handle", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (reelCaption.isNotBlank()) Text(text = reelCaption, color = TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
+                    val thumbUrl = remember(thumbnailUrl, mediaUrl) { buildReelThumbFallback(thumbnailUrl, mediaUrl) }
+                    val decodedThumbBmp = remember(thumbUrl) { decodeBase64ToBitmap(thumbUrl) }
+                    val handle = reelAuthor.removePrefix("@").ifBlank { "pivo_creator" }
+                    Column(
+                        modifier = Modifier.width(224.dp).shadow(8.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF140B24)).border(1.dp, themeConfig.accentColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                            .combinedClickable(onClick = { onOpenReel(reelId, mediaUrl) }, onLongClick = onOpenActionMenu)
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().height(200.dp).background(Color(0xFF28104B)), contentAlignment = Alignment.Center) {
+                            if (decodedThumbBmp != null) {
+                                Image(bitmap = decodedThumbBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else if (thumbUrl.startsWith("http")) {
+                                SubcomposeAsyncImage(model = PivoMediaEngine.optimizeUrl(thumbUrl, isVideo = false), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {
+                                Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(text = "Reel • @$handle", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (reelCaption.isNotBlank()) Text(text = reelCaption, color = TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -2118,47 +2206,59 @@ private fun ChatBubbleRow(
             }
 
             "image", "gif" -> {
+                val isVideoGif = isVideoLikeUrl(mediaUrl, type)
                 val isGifMedia = type == "gif" ||
                     mediaUrl.startsWith("data:image/gif", ignoreCase = true) ||
                     mediaUrl.contains(".gif", ignoreCase = true)
                 val isWebpSticker = mediaUrl.startsWith("data:image/webp", ignoreCase = true) ||
                     mediaUrl.contains(".webp", ignoreCase = true)
-                val decodedImageBitmap = remember(mediaUrl, isGifMedia, isWebpSticker) {
-                    if (isGifMedia || isWebpSticker) null else decodeBase64ToBitmap(mediaUrl)
+                val decodedImageBitmap = remember(mediaUrl, isGifMedia, isWebpSticker, isVideoGif) {
+                    if (isGifMedia || isWebpSticker || isVideoGif) null else decodeBase64ToBitmap(mediaUrl)
                 }
-                val animatedBytes = remember(mediaUrl, isGifMedia, isWebpSticker) {
-                    if ((isGifMedia || isWebpSticker) && mediaUrl.contains("base64,")) decodeDataUriToByteArray(mediaUrl) else null
+                val animatedBytes = remember(mediaUrl, isGifMedia, isWebpSticker, isVideoGif) {
+                    if (!isVideoGif && (isGifMedia || isWebpSticker) && mediaUrl.contains("base64,")) decodeDataUriToByteArray(mediaUrl) else null
                 }
-                Column(
-                    modifier = Modifier.width(215.dp).clip(RoundedCornerShape(20.dp))
-                        .background(if (isMine) themeConfig.mineBubbleStart.copy(alpha = 0.35f) else themeConfig.peerBubbleStart.copy(alpha = 0.94f))
-                        .combinedClickable(onClick = { if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl) }, onLongClick = onOpenActionMenu)
-                        .padding(6.dp)
+
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 140.dp, max = 235.dp)
+                        .height(if (isWebpSticker) 170.dp else 205.dp)
+                        .clip(RoundedCornerShape(if (isWebpSticker) 12.dp else 18.dp))
+                        .combinedClickable(
+                            onClick = { if (mediaUrl.isNotBlank()) onOpenImageFullScreen(mediaUrl) },
+                            onLongClick = onOpenActionMenu
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF1A1524)), contentAlignment = Alignment.Center) {
-                        when {
-                            decodedImageBitmap != null -> {
-                                Image(bitmap = decodedImageBitmap.asImageBitmap(), contentDescription = fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            }
-                            animatedBytes != null -> {
-                                SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(animatedBytes).crossfade(false).build(),
-                                    contentDescription = fileName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            mediaUrl.startsWith("http") -> {
-                                SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(mediaUrl).crossfade(false).build(),
-                                    contentDescription = fileName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                    when {
+                        isVideoGif && mediaUrl.isNotBlank() -> {
+                            ChatVideoBubble(url = mediaUrl, modifier = Modifier.fillMaxSize())
+                        }
+                        decodedImageBitmap != null -> {
+                            Image(
+                                bitmap = decodedImageBitmap.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        animatedBytes != null -> {
+                            SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context).data(animatedBytes).crossfade(false).build(),
+                                contentDescription = null,
+                                contentScale = if (isWebpSticker) ContentScale.Fit else ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        mediaUrl.startsWith("http") -> {
+                            SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context).data(mediaUrl).crossfade(false).build(),
+                                contentDescription = null,
+                                contentScale = if (isWebpSticker) ContentScale.Fit else ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
-                    Text(text = if (isGifMedia) "GIF" else if (isWebpSticker) "Sticker" else fileName.ifBlank { "Photo" }, color = TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
 
