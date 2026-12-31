@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,7 +103,9 @@ private data class ChatThreadUi(
     val sortTimestamp: Long,
     val unreadCount: Int,
     val isPeerTyping: Boolean = false,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isPeerOnline: Boolean = false,
+    val peerLastSeenMs: Long = 0L
 )
 
 @Composable
@@ -125,9 +128,8 @@ fun ChatListScreen(
         initial = ArrayList()
     )
 
-    // FIX 1: Correct generic type
     var liveChatDocs by remember {
-        mutableStateOf(emptyList<Map<String, Any>>())
+        mutableStateOf(emptyList>())
     }
 
     var isLoadingChats by remember { mutableStateOf(true) }
@@ -136,6 +138,14 @@ fun ChatListScreen(
     var localDeletedIds by remember { mutableStateOf(emptySet<String>()) }
     var menuTarget by remember { mutableStateOf<ChatThreadUi?>(null) }
     var showStudioEditor by remember { mutableStateOf(false) }
+    var nowTickerMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowTickerMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
 
     val currentUser = remember(allUsers, currentUid) {
         allUsers.find { it.uid == currentUid }
@@ -154,15 +164,13 @@ fun ChatListScreen(
             .whereArrayContains("participants", currentUid)
             .limit(80)
             .addSnapshotListener { snap, error ->
-
                 isLoadingChats = false
 
                 if (error != null || snap == null) {
                     return@addSnapshotListener
                 }
 
-                // FIX 2: Correct generic type
-                val rows = mutableListOf<Map<String, Any>>()
+                val rows = mutableListOf>()
 
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
@@ -184,7 +192,8 @@ fun ChatListScreen(
         allUsers,
         currentUid,
         localPinnedIds,
-        localDeletedIds
+        localDeletedIds,
+        nowTickerMs
     ) {
         val byPeerOrChat = LinkedHashMap<String, ChatThreadUi>()
 
@@ -231,6 +240,11 @@ fun ChatListScreen(
             } ?: peerName
 
             val peerAvatar = matchedUser?.avatarUrl.orEmpty()
+            val peerOnlineFlag = matchedUser?.isOnline == true
+            val peerLastSeen = matchedUser?.lastSeen ?: 0L
+            val isActuallyOnline = peerOnlineFlag &&
+                peerLastSeen > 0L &&
+                (nowTickerMs - peerLastSeen) < 120_000L
 
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
             val lastMsg = doc["lastMessage"]?.toString()?.trim().orEmpty()
@@ -295,7 +309,9 @@ fun ChatListScreen(
                 sortTimestamp = updatedAt,
                 unreadCount = unread,
                 isPeerTyping = isPeerTyping,
-                isPinned = pinned
+                isPinned = pinned,
+                isPeerOnline = isActuallyOnline,
+                peerLastSeenMs = peerLastSeen
             )
 
             val key = if (peerUid.isNotBlank()) peerUid else rawChatId
@@ -395,7 +411,15 @@ fun ChatListScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF12091E),
+                        VoidBlack,
+                        Color(0xFF07050C)
+                    )
+                )
+            )
     ) {
         Column(
             modifier = Modifier
@@ -403,7 +427,6 @@ fun ChatListScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -465,13 +488,13 @@ fun ChatListScreen(
                     Box(
                         modifier = Modifier
                             .size(43.dp)
-                            .shadow(8.dp, RoundedCornerShape(15.dp))
+                            .shadow(10.dp, RoundedCornerShape(15.dp))
                             .clip(RoundedCornerShape(15.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(
                                         Color(0xFF9333EA),
-                                        Color(0xFF6D28D9)
+                                        Color(0xFFEC4899)
                                     )
                                 )
                             )
@@ -508,12 +531,13 @@ fun ChatListScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF9333EA).copy(alpha = 0.18f))
+                        .background(Color(0xFF9333EA).copy(alpha = 0.22f))
+                        .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         "${threadsList.size}",
-                        color = Color(0xFFD8B4FE),
+                        color = Color(0xFFE9D5FF),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -534,19 +558,19 @@ fun ChatListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.horizontalGradient(
                             listOf(
-                                Color(0xFF21182F),
-                                Color(0xFF17121F)
+                                Color(0xFF231933),
+                                Color(0xFF171221)
                             )
                         )
                     )
                     .border(
                         1.dp,
-                        Color(0xFF9B5DE5).copy(alpha = 0.23f),
-                        RoundedCornerShape(17.dp)
+                        Color(0xFF9B5DE5).copy(alpha = 0.28f),
+                        RoundedCornerShape(18.dp)
                     )
                     .padding(horizontal = 15.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -903,11 +927,7 @@ private fun ChatThreadCard(
     val isHighlighted = unread > 0 || thread.isPeerTyping
 
     val emojis = remember {
-        listOf(
-            "🌚", "🧐", "🙊", "🤔", "🤨",
-            "🤫", "🫢", "🫣", "😈", "👽",
-            "👻", "💀", "👾", "🌛", "🙈"
-        )
+        listOf("🌚", "🧐", "🙊", "🤔", "🤨", "🤫", "✨", "⚡")
     }
 
     var emojiIndex by remember { mutableIntStateOf(0) }
@@ -926,8 +946,8 @@ private fun ChatThreadCard(
     val pulse = rememberInfiniteTransition(label = "chat_pulse")
 
     val highlightScale by pulse.animateFloat(
-        initialValue = if (isHighlighted) 0.994f else 1f,
-        targetValue = if (isHighlighted) 1.008f else 1f,
+        initialValue = if (isHighlighted) 0.995f else 1f,
+        targetValue = if (isHighlighted) 1.007f else 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
                 850,
@@ -976,7 +996,7 @@ private fun ChatThreadCard(
             unread == 1 -> Color(0xFF311638)
             thread.isPeerTyping -> Color(0xFF16273B)
             thread.isPinned -> Color(0xFF241B35)
-            else -> Color(0xFF21192C)
+            else -> Color(0xFF221930)
         },
         animationSpec = tween(300),
         label = "bg"
@@ -988,7 +1008,7 @@ private fun ChatThreadCard(
             unread >= 3 -> Color(0xFF260D17)
             unread >= 2 -> Color(0xFF230C1E)
             unread == 1 -> Color(0xFF1D1024)
-            else -> Color(0xFF14101C)
+            else -> Color(0xFF14101D)
         },
         animationSpec = tween(300),
         label = "bg_end"
@@ -999,10 +1019,10 @@ private fun ChatThreadCard(
             .fillMaxWidth()
             .scale(if (isHighlighted) highlightScale else 1f)
             .shadow(
-                if (isHighlighted) 9.dp else 3.dp,
-                RoundedCornerShape(20.dp)
+                if (isHighlighted) 10.dp else 4.dp,
+                RoundedCornerShape(22.dp)
             )
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.horizontalGradient(
                     listOf(bgStart, bgEnd)
@@ -1011,7 +1031,7 @@ private fun ChatThreadCard(
             .border(
                 if (isHighlighted || thread.isPinned) 1.5.dp else 1.dp,
                 borderColor,
-                RoundedCornerShape(20.dp)
+                RoundedCornerShape(22.dp)
             )
             .combinedClickable(
                 onClick = onClick,
@@ -1023,43 +1043,59 @@ private fun ChatThreadCard(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(51.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF30233F))
-                .border(
-                    if (isHighlighted) 2.dp else 1.dp,
-                    if (isHighlighted) badgeStart else Color(0xFFA855F7),
-                    CircleShape
-                )
-                .padding(2.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (avatarBmp != null) {
-                Image(
-                    bitmap = avatarBmp.asImageBitmap(),
-                    contentDescription = thread.peerName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (thread.peerAvatarUrl.startsWith("http")) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(thread.peerAvatarUrl)
-                        .crossfade(false)
-                        .build(),
-                    contentDescription = thread.peerName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    initial,
-                    color = TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold
+        Box(contentAlignment = Alignment.BottomEnd) {
+            Box(
+                modifier = Modifier
+                    .size(53.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            if (thread.isPeerOnline) {
+                                listOf(Color(0xFF22C55E), Color(0xFF9333EA))
+                            } else {
+                                listOf(Color(0xFFA855F7), Color(0xFF30233F))
+                            }
+                        )
+                    )
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF30233F)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (avatarBmp != null) {
+                    Image(
+                        bitmap = avatarBmp.asImageBitmap(),
+                        contentDescription = thread.peerName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (thread.peerAvatarUrl.startsWith("http")) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(thread.peerAvatarUrl)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = thread.peerName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        initial,
+                        color = TextPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            if (thread.isPeerOnline) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF22C55E))
+                        .border(2.dp, bgEnd, CircleShape)
                 )
             }
         }
@@ -1079,7 +1115,7 @@ private fun ChatThreadCard(
                     Text(
                         thread.peerName,
                         color = TextPrimary,
-                        fontSize = 14.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = if (isHighlighted) {
                             FontWeight.ExtraBold
                         } else {
@@ -1107,7 +1143,7 @@ private fun ChatThreadCard(
                         } else {
                             TextSecondary
                         },
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1127,22 +1163,12 @@ private fun ChatThreadCard(
                 thread.lastMessage.contains("🎤") ||
                 thread.lastMessage.contains("voice", ignoreCase = true)
 
-            val photoEmojis = remember {
-                listOf("📸", "🖼️", "✨", "🌅", "🔥")
-            }
-
-            val photoEmoji = photoEmojis[
-                (thread.sortTimestamp / 1000L)
-                    .toInt()
-                    .mod(photoEmojis.size)
-            ]
-
             val status = when {
                 thread.isPeerTyping ->
                     "typing..... ${emojis[emojiIndex]}"
 
                 unread > 0 && isPhoto ->
-                    "$unread photo $photoEmoji"
+                    "$unread photo 📸"
 
                 unread > 0 && isVoice ->
                     "$unread voice message 🎤"
@@ -1200,7 +1226,7 @@ private fun ChatThreadCard(
                     Text(
                         status,
                         color = TextSecondary,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
