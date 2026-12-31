@@ -1,13 +1,12 @@
 package com.pivo.app
 
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
@@ -169,20 +168,32 @@ class MainActivity : ComponentActivity(), ImageLoaderFactory {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // AUTO CRASH CATCHER: Copies exact error to clipboard on crash
+        // FILE-BASED CRASH CATCHER: Saves crash to file & shows AlertDialog on next launch
+        val crashFile = File(filesDir, "last_crash.txt")
+        if (crashFile.exists()) {
+            try {
+                val savedErr = crashFile.readText()
+                crashFile.delete()
+                AlertDialog.Builder(this)
+                    .setTitle("PIVO Crash Log")
+                    .setMessage(savedErr.take(2000))
+                    .setPositiveButton("Copy") { _, _ ->
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("PIVO_CRASH", savedErr))
+                        Toast.makeText(this, "Copied! Paste in chat", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            } catch (_: Exception) {}
+        }
+
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             val sw = StringWriter()
             throwable.printStackTrace(PrintWriter(sw))
-            val err = sw.toString().take(1500)
-            Handler(Looper.getMainLooper()).post {
-                try {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("PIVO_CRASH", err))
-                    Toast.makeText(applicationContext, "Crash copied! Paste in chat", Toast.LENGTH_LONG).show()
-                } catch (_: Exception) {}
-            }
-            try { Thread.sleep(2000) } catch (_: Exception) {}
+            try {
+                crashFile.writeText(sw.toString())
+            } catch (_: Exception) {}
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
