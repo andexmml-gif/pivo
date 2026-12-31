@@ -24,11 +24,24 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Decode Release Keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          mkdir -p app
+          echo "$SIGNING_KEY_BASE64" | tr -d '\n\r ' | base64 -d > app/pivo-release.jks
+          ls -lh app/pivo-release.jks
 
-      - name: Upload PIVO APK
+      - name: Build Signed Release APK
+        env:
+          PIVO_STORE_FILE: pivo-release.jks
+          PIVO_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          PIVO_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          PIVO_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease
+
+      - name: Upload Signed PIVO APK
         uses: actions/upload-artifact@v4
         with:
-          name: PIVO-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PIVO-release-apk
+          path: app/build/outputs/apk/release/*.apk
