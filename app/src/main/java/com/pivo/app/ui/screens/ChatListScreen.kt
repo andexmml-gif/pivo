@@ -133,7 +133,7 @@ fun ChatListScreen(
         initial = ArrayList()
     )
 
-    var liveChatDocs by remember { mutableStateOf(emptyList>()) }
+    var liveChatDocs by remember { mutableStateOf(emptyList<Map<String, Any>>()) }
     var userPresenceMap by remember { mutableStateOf(emptyMap<String, UserPresence>()) }
 
     var isLoadingChats by remember { mutableStateOf(true) }
@@ -171,7 +171,7 @@ fun ChatListScreen(
                 isLoadingChats = false
                 if (error != null || snap == null) return@addSnapshotListener
 
-                val rows = ArrayList>()
+                val rows = ArrayList<Map<String, Any>>()
                 for (doc in snap.documents) {
                     val data = doc.data ?: continue
                     val enriched = HashMap<String, Any>(data)
