@@ -86,6 +86,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
@@ -165,12 +166,16 @@ fun ReelsScreen(
         (currentUser?.followingList ?: emptyList()).map { it.trim() }.filter { it.isNotBlank() }.toSet()
     }
 
-    // Smart Feed Algorithm state
-    val seenStore = remember(context) { ReelsSeenStore(context) }
+    // Smart Feed Algorithm state (safe wrapped)
+    val seenStore = remember(context) {
+        try { ReelsSeenStore(context) } catch (_: Exception) { null }
+    }
     val tasteProfile = remember { UserTasteProfile() }
     val sessionSeenIds = remember { mutableStateListOf<String>() }
     val sessionSeed = remember { System.currentTimeMillis() }
-    val persistedSeenMap = remember(context) { seenStore.getRecentSeenMap() }
+    val persistedSeenMap = remember(seenStore) {
+        try { seenStore?.getRecentSeenMap() ?: emptyMap() } catch (_: Exception) { emptyMap() }
+    }
 
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentReelId by remember { mutableStateOf(null as String?) }
@@ -186,67 +191,82 @@ fun ReelsScreen(
     val orderedReels: List<HashMap<String, Any>> = remember(reelsList, followingSet, initialReelTarget, sessionSeed) {
         if (reelsList.isEmpty()) return@remember emptyList()
 
-        val mapById = LinkedHashMap<String, HashMap<String, Any>>()
-        val candidates = ArrayList<SmartReelItem>(reelsList.size)
+        try {
+            val mapById = LinkedHashMap<String, HashMap<String, Any>>()
+            val candidates = ArrayList<SmartReelItem>(reelsList.size)
 
-        reelsList.forEachIndexed { index, reelMap ->
-            val rawId = (reelMap["reelId"]?.toString()
-                ?: reelMap["id"]?.toString()
-                ?: "reel_$index").trim()
-            val videoUrl = (reelMap["videoUrl"]?.toString()
-                ?: reelMap["mediaUrl"]?.toString()
-                ?: "").trim()
-            val ownerUid = (reelMap["userId"]?.toString()
-                ?: reelMap["uid"]?.toString()
-                ?: reelMap["authorId"]?.toString()
-                ?: "").trim()
-            val caption = (reelMap["caption"]?.toString()
-                ?: reelMap["content"]?.toString()
-                ?: reelMap["text"]?.toString()
-                ?: "").trim()
-            val likesCount = (reelMap["likesCount"] as? Number)?.toInt()
-                ?: ((reelMap["likes"] as? List<*>)?.size ?: 0)
-            val commentsCount = (reelMap["comments"] as? List<*>)?.size ?: 0
-            val sharesCount = (reelMap["sharesCount"] as? Number)?.toInt() ?: 0
-            val viewsCount = (reelMap["viewsCount"] as? Number)?.toInt() ?: 0
-            val createdAt = (reelMap["createdAt"] as? Number)?.toLong()
-                ?: (reelMap["timestamp"] as? Number)?.toLong()
-                ?: 0L
+            reelsList.forEachIndexed { index, reelMap ->
+                val rawId = (reelMap["reelId"]?.toString()
+                    ?: reelMap["id"]?.toString()
+                    ?: "reel_$index").trim()
+                val videoUrl = (reelMap["videoUrl"]?.toString()
+                    ?: reelMap["mediaUrl"]?.toString()
+                    ?: "").trim()
+                val ownerUid = (reelMap["userId"]?.toString()
+                    ?: reelMap["uid"]?.toString()
+                    ?: reelMap["authorId"]?.toString()
+                    ?: "").trim()
+                val caption = (reelMap["caption"]?.toString()
+                    ?: reelMap["content"]?.toString()
+                    ?: reelMap["text"]?.toString()
+                    ?: "").trim()
+                val likesCount = (reelMap["likesCount"] as? Number)?.toInt()
+                    ?: ((reelMap["likes"] as? List<*>)?.size ?: 0)
+                val commentsCount = (reelMap["comments"] as? List<*>)?.size ?: 0
+                val sharesCount = (reelMap["sharesCount"] as? Number)?.toInt() ?: 0
+                val viewsCount = (reelMap["viewsCount"] as? Number)?.toInt() ?: 0
+                val createdAt = (reelMap["createdAt"] as? Number)?.toLong()
+                    ?: (reelMap["timestamp"] as? Number)?.toLong()
+                    ?: 0L
 
-            mapById[rawId] = reelMap
-            candidates.add(
-                SmartReelItem(
-                    id = rawId,
-                    mediaUrl = videoUrl,
-                    ownerUid = ownerUid,
-                    hashtags = extractHashtagsFromMap(reelMap, caption),
-                    likesCount = likesCount,
-                    commentsCount = commentsCount,
-                    sharesCount = sharesCount,
-                    viewsCount = viewsCount,
-                    createdAt = createdAt,
-                    isFollowedCreator = ownerUid.isNotBlank() && ownerUid in followingSet
+                mapById[rawId] = reelMap
+                candidates.add(
+                    SmartReelItem(
+                        id = rawId,
+                        mediaUrl = videoUrl,
+                        ownerUid = ownerUid,
+                        hashtags = extractHashtagsFromMap(reelMap, caption),
+                        likesCount = likesCount,
+                        commentsCount = commentsCount,
+                        sharesCount = sharesCount,
+                        viewsCount = viewsCount,
+                        createdAt = createdAt,
+                        isFollowedCreator = ownerUid.isNotBlank() && ownerUid in followingSet
+                    )
                 )
+            }
+
+            val ranked = SmartReelsAlgorithm.rankFeed(
+                items = candidates,
+                taste = tasteProfile,
+                sessionSeenIds = sessionSeenIds.toSet(),
+                persistedSeenMap = persistedSeenMap,
+                startVideoId = initialReelTarget,
+                sessionSeed = sessionSeed
             )
+
+            ranked.mapNotNull { item -> mapById[item.id] }.ifEmpty { reelsList }
+        } catch (_: Exception) {
+            reelsList
         }
-
-        val ranked = SmartReelsAlgorithm.rankFeed(
-            items = candidates,
-            taste = tasteProfile,
-            sessionSeenIds = sessionSeenIds.toSet(),
-            persistedSeenMap = persistedSeenMap,
-            startVideoId = initialReelTarget,
-            sessionSeed = sessionSeed
-        )
-
-        ranked.mapNotNull { item -> mapById[item.id] }
     }
 
-    // Shared Hardware-Accelerated ExoPlayer with Disk Cache
-    val exoPlayer = remember {
-        PivoMediaEngine.createFastExoPlayer(context).apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            playWhenReady = true
+    // Safe Hardware-Accelerated ExoPlayer (fallback to plain ExoPlayer if PivoMediaEngine fails)
+    val exoPlayer: ExoPlayer? = remember {
+        try {
+            PivoMediaEngine.createFastExoPlayer(context).apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+            }
+        } catch (_: Exception) {
+            try {
+                ExoPlayer.Builder(context).build().apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = true
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -256,45 +276,52 @@ fun ReelsScreen(
     var wasPlayingBeforePause by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, exoPlayer) {
+        val player = exoPlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
             }
         }
-        exoPlayer.addListener(listener)
+        try { player.addListener(listener) } catch (_: Exception) {}
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    wasPlayingBeforePause = exoPlayer.isPlaying || exoPlayer.playWhenReady
-                    exoPlayer.pause()
-                    exoPlayer.playWhenReady = false
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (wasPlayingBeforePause) {
-                        exoPlayer.playWhenReady = true
-                        exoPlayer.play()
+            try {
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                        wasPlayingBeforePause = player.isPlaying || player.playWhenReady
+                        player.pause()
+                        player.playWhenReady = false
                     }
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (wasPlayingBeforePause) {
+                            player.playWhenReady = true
+                            player.play()
+                        }
+                    }
+                    Lifecycle.Event.ON_DESTROY -> {
+                        player.stop()
+                        player.release()
+                    }
+                    else -> Unit
                 }
-                Lifecycle.Event.ON_DESTROY -> {
-                    exoPlayer.stop()
-                    exoPlayer.release()
-                }
-                else -> Unit
-            }
+            } catch (_: Exception) {}
         }
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.release()
+            try {
+                player.removeListener(listener)
+                player.stop()
+                player.release()
+            } catch (_: Exception) {}
         }
     }
 
-    LaunchedEffect(isMuted) {
-        exoPlayer.volume = if (isMuted) 0f else 1f
+    LaunchedEffect(isMuted, exoPlayer) {
+        try {
+            exoPlayer?.volume = if (isMuted) 0f else 1f
+        } catch (_: Exception) {}
     }
 
     LaunchedEffect(showDoubleTapHeart) {
@@ -333,7 +360,6 @@ fun ReelsScreen(
         } else {
             val pagerState = rememberPagerState(pageCount = { orderedReels.size })
 
-            // Jump to specific reel when opened from Profile or another screen
             LaunchedEffect(initialReelTarget, orderedReels.size) {
                 val target = initialReelTarget?.trim().orEmpty()
                 if (target.isNotBlank() && orderedReels.isNotEmpty()) {
@@ -349,31 +375,32 @@ fun ReelsScreen(
                 }
             }
 
-            // Record watch/skip signal on swipe, mark seen, play current & prefetch next 2 reels
-            LaunchedEffect(pagerState.currentPage, orderedReels.size) {
+            LaunchedEffect(pagerState.currentPage, orderedReels.size, exoPlayer) {
                 val idx = pagerState.currentPage
                 val now = System.currentTimeMillis()
 
                 if (lastPageIndex in orderedReels.indices && lastPageIndex != idx) {
-                    val prevMap = orderedReels[lastPageIndex]
-                    val prevId = (prevMap["reelId"]?.toString() ?: prevMap["id"]?.toString()).orEmpty().trim()
-                    val prevOwner = (prevMap["userId"]?.toString() ?: prevMap["uid"]?.toString() ?: "").trim()
-                    val prevCaption = (prevMap["caption"]?.toString() ?: prevMap["content"]?.toString() ?: "").trim()
-                    val dwellMs = (now - lastPageEnterMs).coerceAtLeast(0L)
-                    val durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 15_000L
-                    val watchRatio = (dwellMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 2f)
+                    try {
+                        val prevMap = orderedReels[lastPageIndex]
+                        val prevId = (prevMap["reelId"]?.toString() ?: prevMap["id"]?.toString()).orEmpty().trim()
+                        val prevOwner = (prevMap["userId"]?.toString() ?: prevMap["uid"]?.toString() ?: "").trim()
+                        val prevCaption = (prevMap["caption"]?.toString() ?: prevMap["content"]?.toString() ?: "").trim()
+                        val dwellMs = (now - lastPageEnterMs).coerceAtLeast(0L)
+                        val durationMs = exoPlayer?.duration?.takeIf { it > 0L } ?: 15_000L
+                        val watchRatio = (dwellMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 2f)
 
-                    if (prevId.isNotBlank()) {
-                        tasteProfile.record(
-                            ReelInteractionSignal(
-                                reelId = prevId,
-                                ownerUid = prevOwner,
-                                hashtags = extractHashtagsFromMap(prevMap, prevCaption),
-                                watchRatio = watchRatio,
-                                skippedFast = dwellMs < 1500L
+                        if (prevId.isNotBlank()) {
+                            tasteProfile.record(
+                                ReelInteractionSignal(
+                                    reelId = prevId,
+                                    ownerUid = prevOwner,
+                                    hashtags = extractHashtagsFromMap(prevMap, prevCaption),
+                                    watchRatio = watchRatio,
+                                    skippedFast = dwellMs < 1500L
+                                )
                             )
-                        )
-                    }
+                        }
+                    } catch (_: Exception) {}
                 }
 
                 lastPageIndex = idx
@@ -390,11 +417,11 @@ fun ReelsScreen(
                         val key = currentId.lowercase(Locale.ROOT)
                         if (key !in sessionSeenIds) {
                             sessionSeenIds.add(key)
-                            seenStore.markSeen(listOf(key))
+                            try { seenStore?.markSeen(listOf(key)) } catch (_: Exception) {}
                         }
                     }
 
-                    if (currentUrl.startsWith("http")) {
+                    if (currentUrl.startsWith("http") && exoPlayer != null) {
                         isBuffering = true
                         try {
                             exoPlayer.setMediaItem(PivoMediaEngine.buildMediaItem(currentUrl))
@@ -408,17 +435,19 @@ fun ReelsScreen(
                     for (ahead in 1..2) {
                         val nextIdx = idx + ahead
                         if (nextIdx in orderedReels.indices) {
-                            val nextMap = orderedReels[nextIdx]
-                            val nextUrl = (nextMap["videoUrl"]?.toString()
-                                ?: nextMap["mediaUrl"]?.toString()
-                                .orEmpty()).trim()
-                            if (nextUrl.startsWith("http")) {
-                                PivoMediaEngine.prefetchVideo(context, nextUrl)
-                            }
-                            val nextThumb = nextMap["thumbnailUrl"]?.toString().orEmpty()
-                            if (nextThumb.startsWith("http")) {
-                                PivoMediaEngine.prefetchImage(context, nextThumb)
-                            }
+                            try {
+                                val nextMap = orderedReels[nextIdx]
+                                val nextUrl = (nextMap["videoUrl"]?.toString()
+                                    ?: nextMap["mediaUrl"]?.toString()
+                                    .orEmpty()).trim()
+                                if (nextUrl.startsWith("http")) {
+                                    PivoMediaEngine.prefetchVideo(context, nextUrl)
+                                }
+                                val nextThumb = nextMap["thumbnailUrl"]?.toString().orEmpty()
+                                if (nextThumb.startsWith("http")) {
+                                    PivoMediaEngine.prefetchImage(context, nextThumb)
+                                }
+                            } catch (_: Exception) {}
                         }
                     }
                 }
@@ -457,7 +486,7 @@ fun ReelsScreen(
                     ?: reelMap["text"]?.toString()
                     .orEmpty()
                 val rawThumb = reelMap["thumbnailUrl"]?.toString().orEmpty()
-                val thumbUrl = PivoMediaEngine.optimizeUrl(rawThumb, isVideo = false)
+                val thumbUrl = try { PivoMediaEngine.optimizeUrl(rawThumb, isVideo = false) } catch (_: Exception) { rawThumb }
 
                 val songTitle = reelMap["songTitle"]?.toString().orEmpty().ifBlank { "Original Sound" }
                 val songArtist = reelMap["songArtist"]?.toString().orEmpty().ifBlank { authorUsername }
@@ -486,15 +515,17 @@ fun ReelsScreen(
                                 onTap = { isMuted = !isMuted },
                                 onDoubleTap = {
                                     showDoubleTapHeart = true
-                                    tasteProfile.record(
-                                        ReelInteractionSignal(
-                                            reelId = reelId,
-                                            ownerUid = authorUid,
-                                            hashtags = tags,
-                                            watchRatio = 1f,
-                                            liked = true
+                                    try {
+                                        tasteProfile.record(
+                                            ReelInteractionSignal(
+                                                reelId = reelId,
+                                                ownerUid = authorUid,
+                                                hashtags = tags,
+                                                watchRatio = 1f,
+                                                liked = true
+                                            )
                                         )
-                                    )
+                                    } catch (_: Exception) {}
                                     if (reelId.isNotBlank() && currentUid.isNotBlank() && !isLiked) {
                                         scope.launch {
                                             try {
@@ -515,14 +546,13 @@ fun ReelsScreen(
                     if (thumbUrl.startsWith("http")) {
                         SubcomposeAsyncImage(
                             model = thumbUrl,
-                            imageLoader = PivoMediaEngine.getFastImageLoader(context),
                             contentDescription = caption,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
 
-                    if (isCurrentPage) {
+                    if (isCurrentPage && exoPlayer != null) {
                         AndroidView(
                             factory = { ctx ->
                                 PlayerView(ctx).apply {
@@ -629,7 +659,6 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Right Side Action Buttons
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -642,15 +671,17 @@ fun ReelsScreen(
                                 onClick = {
                                     if (reelId.isBlank() || currentUid.isBlank()) return@IconButton
                                     val nextLiked = !isLiked
-                                    tasteProfile.record(
-                                        ReelInteractionSignal(
-                                            reelId = reelId,
-                                            ownerUid = authorUid,
-                                            hashtags = tags,
-                                            watchRatio = 1f,
-                                            liked = nextLiked
+                                    try {
+                                        tasteProfile.record(
+                                            ReelInteractionSignal(
+                                                reelId = reelId,
+                                                ownerUid = authorUid,
+                                                hashtags = tags,
+                                                watchRatio = 1f,
+                                                liked = nextLiked
+                                            )
                                         )
-                                    )
+                                    } catch (_: Exception) {}
                                     scope.launch {
                                         try {
                                             val reelRef = firestore
@@ -715,7 +746,6 @@ fun ReelsScreen(
                             )
                         }
 
-                        // Share to Followed Creators DM
                         IconButton(
                             onClick = {
                                 shareSearchQuery = ""
@@ -756,7 +786,6 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Bottom-Left Creator Info
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -774,8 +803,7 @@ fun ReelsScreen(
                             ) {
                                 if (authorAvatar.startsWith("http")) {
                                     SubcomposeAsyncImage(
-                                        model = PivoMediaEngine.optimizeUrl(authorAvatar),
-                                        imageLoader = PivoMediaEngine.getFastImageLoader(context),
+                                        model = authorAvatar,
                                         contentDescription = authorUsername,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -850,7 +878,6 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Inline Comment Drawer
                     if (activeCommentReelId == reelId && reelId.isNotBlank()) {
                         Column(
                             modifier = Modifier
@@ -916,15 +943,17 @@ fun ReelsScreen(
                                         if (clean.isEmpty() || currentUid.isBlank()) return@Button
                                         val myUname = currentUser?.username?.ifBlank { "user" } ?: "user"
                                         commentDraft = ""
-                                        tasteProfile.record(
-                                            ReelInteractionSignal(
-                                                reelId = reelId,
-                                                ownerUid = authorUid,
-                                                hashtags = tags,
-                                                watchRatio = 1f,
-                                                commented = true
+                                        try {
+                                            tasteProfile.record(
+                                                ReelInteractionSignal(
+                                                    reelId = reelId,
+                                                    ownerUid = authorUid,
+                                                    hashtags = tags,
+                                                    watchRatio = 1f,
+                                                    commented = true
+                                                )
                                             )
-                                        )
+                                        } catch (_: Exception) {}
                                         scope.launch {
                                             try {
                                                 firestore.collection("pivo_reels")
@@ -956,7 +985,6 @@ fun ReelsScreen(
             }
         }
 
-        // Followed Creators DM Share Sheet
         val activeShare = shareTargetReel
         if (activeShare != null) {
             val followedUsers = remember(allUsers, followingSet, currentUid, shareSearchQuery) {
@@ -1061,8 +1089,7 @@ fun ReelsScreen(
                                     ) {
                                         if (targetUser.avatarUrl.startsWith("http")) {
                                             SubcomposeAsyncImage(
-                                                model = PivoMediaEngine.optimizeUrl(targetUser.avatarUrl),
-                                                imageLoader = PivoMediaEngine.getFastImageLoader(context),
+                                                model = targetUser.avatarUrl,
                                                 contentDescription = handle,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
@@ -1141,15 +1168,17 @@ fun ReelsScreen(
                                                             .update("sharesCount", FieldValue.increment(1L))
                                                     }
 
-                                                    tasteProfile.record(
-                                                        ReelInteractionSignal(
-                                                            reelId = activeShare.reelId,
-                                                            ownerUid = targetUser.uid,
-                                                            hashtags = emptyList(),
-                                                            watchRatio = 1f,
-                                                            shared = true
+                                                    try {
+                                                        tasteProfile.record(
+                                                            ReelInteractionSignal(
+                                                                reelId = activeShare.reelId,
+                                                                ownerUid = targetUser.uid,
+                                                                hashtags = emptyList(),
+                                                                watchRatio = 1f,
+                                                                shared = true
+                                                            )
                                                         )
-                                                    )
+                                                    } catch (_: Exception) {}
 
                                                     sentToUids.add(targetUser.uid)
                                                     Toast.makeText(context, "Sent to @$handle", Toast.LENGTH_SHORT).show()
@@ -1189,7 +1218,6 @@ fun ReelsScreen(
             }
         }
 
-        // Top Header Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
