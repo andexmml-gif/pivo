@@ -495,7 +495,7 @@ fun ReelsScreen(
                 val overlayOffsetX = (reelMap["overlayOffsetX"] as? Number)?.toFloat() ?: 0f
                 val overlayOffsetY = (reelMap["overlayOffsetY"] as? Number)?.toFloat() ?: 0f
                 val overlayColor = when (val oc = reelMap["overlayColor"]) {
-                    is Number -> Color(oc.toLong().toULong())
+                    is Number -> Color(oc.toInt())
                     else -> Color.White
                 }
                 val overlaySizeSp = ((reelMap["overlaySizeSp"] as? Number)?.toFloat() ?: 22f).coerceIn(14f, 36f)
