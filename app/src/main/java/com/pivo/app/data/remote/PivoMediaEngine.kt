@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -28,13 +29,15 @@ import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 object PivoMediaEngine {
+    @Volatile
     private var simpleCache: SimpleCache? = null
-    private var cacheDataSourceFactory: CacheDataSource.Factory? = null
+    @Volatile
+    private var cacheDataSourceFactory: DataSource.Factory? = null
+    @Volatile
     private var fastImageLoader: ImageLoader? = null
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefetchedUrls = HashSet<String>()
 
-    // 1. Cloudinary URL ko 65% chhota aur super-fast banane ke liye
     fun optimizeUrl(rawUrl: String, isVideo: Boolean = false): String {
         val clean = rawUrl.trim()
         if (!clean.contains("res.cloudinary.com")) return clean
@@ -47,55 +50,64 @@ object PivoMediaEngine {
         }
     }
 
-    // 2. 250MB ExoPlayer Disk Cache Singleton
     @Synchronized
-    fun getCacheDataSourceFactory(context: Context): CacheDataSource.Factory {
+    fun getCacheDataSourceFactory(context: Context): DataSource.Factory {
         cacheDataSourceFactory?.let { return it }
-
-        val appCtx = context.applicationContext
-        val cacheDir = File(appCtx.cacheDir, "pivo_video_cache")
-        val evictor = LeastRecentlyUsedCacheEvictor(250L * 1024L * 1024L) // 250 MB
-        val dbProvider = StandaloneDatabaseProvider(appCtx)
-
-        val cache = simpleCache ?: SimpleCache(cacheDir, evictor, dbProvider).also {
-            simpleCache = it
-        }
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(8_000)
 
-        val factory = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(httpFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return try {
+            val appCtx = context.applicationContext
+            val cacheDir = File(appCtx.cacheDir, "pivo_video_cache")
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs()
+            }
+            val evictor = LeastRecentlyUsedCacheEvictor(200L * 1024L * 1024L)
+            val dbProvider = StandaloneDatabaseProvider(appCtx)
 
-        cacheDataSourceFactory = factory
-        return factory
+            val cache = simpleCache ?: SimpleCache(cacheDir, evictor, dbProvider).also {
+                simpleCache = it
+            }
+
+            val factory = CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+            cacheDataSourceFactory = factory
+            factory
+        } catch (_: Throwable) {
+            cacheDataSourceFactory = httpFactory
+            httpFactory
+        }
     }
 
-    // 3. Fast-Start ExoPlayer Builder (Sirf 500ms buffer hote hi video play shuru!)
     fun createFastExoPlayer(context: Context): ExoPlayer {
+        val appCtx = context.applicationContext
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                10_000, // minBufferMs
-                30_000, // maxBufferMs
-                450,    // bufferForPlaybackMs (0.45 sec mein instant start!)
-                1_200   // bufferForPlaybackAfterRebufferMs
+                10_000,
+                30_000,
+                500,
+                1_500
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(getCacheDataSourceFactory(context))
-
-        return ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
-            .build()
+        return try {
+            val mediaSourceFactory = DefaultMediaSourceFactory(getCacheDataSourceFactory(appCtx))
+            ExoPlayer.Builder(appCtx)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControl)
+                .build()
+        } catch (_: Throwable) {
+            ExoPlayer.Builder(appCtx).build()
+        }
     }
 
-    // 4. Agli Reel ya Video Story ko background mein pehle se cache karna (First 1.5 MB)
     fun prefetchVideo(context: Context, rawUrl: String) {
         val optimized = optimizeUrl(rawUrl, isVideo = true)
         if (!optimized.startsWith("http")) return
@@ -104,21 +116,24 @@ object PivoMediaEngine {
             prefetchedUrls.add(optimized)
         }
 
+        val appCtx = context.applicationContext
         prefetchScope.launch {
             try {
-                val dataSource = getCacheDataSourceFactory(context).createDataSource()
-                val dataSpec = DataSpec.Builder()
-                    .setUri(Uri.parse(optimized))
-                    .setPosition(0L)
-                    .setLength(1_500_000L) // First 1.5 MB pre-download for zero-lag start
-                    .build()
-                CacheWriter(dataSource, dataSpec, null, null).cache()
-            } catch (_: Exception) {
+                val dsFactory = getCacheDataSourceFactory(appCtx)
+                if (dsFactory is CacheDataSource.Factory) {
+                    val dataSource = dsFactory.createDataSource()
+                    val dataSpec = DataSpec.Builder()
+                        .setUri(Uri.parse(optimized))
+                        .setPosition(0L)
+                        .setLength(1_500_000L)
+                        .build()
+                    CacheWriter(dataSource, dataSpec, null, null).cache()
+                }
+            } catch (_: Throwable) {
             }
         }
     }
 
-    // 5. Fast Coil ImageLoader + Image/Story Prefetcher
     @Synchronized
     fun getFastImageLoader(context: Context): ImageLoader {
         fastImageLoader?.let { return it }
@@ -132,7 +147,7 @@ object PivoMediaEngine {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(appCtx.cacheDir, "pivo_image_cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L) // 150 MB image/story cache
+                    .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
             .crossfade(120)
@@ -142,13 +157,16 @@ object PivoMediaEngine {
     }
 
     fun prefetchImage(context: Context, rawUrl: String) {
-        val optimized = optimizeUrl(rawUrl, isVideo = false)
-        if (!optimized.startsWith("http")) return
-        val loader = getFastImageLoader(context)
-        val req = ImageRequest.Builder(context.applicationContext)
-            .data(optimized)
-            .build()
-        loader.enqueue(req)
+        try {
+            val optimized = optimizeUrl(rawUrl, isVideo = false)
+            if (!optimized.startsWith("http")) return
+            val loader = getFastImageLoader(context)
+            val req = ImageRequest.Builder(context.applicationContext)
+                .data(optimized)
+                .build()
+            loader.enqueue(req)
+        } catch (_: Throwable) {
+        }
     }
 
     fun buildMediaItem(rawUrl: String): MediaItem {
