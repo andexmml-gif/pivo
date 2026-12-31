@@ -70,6 +70,7 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.pivo.app.data.model.PivoUser
 import com.pivo.app.data.repository.PivoRepository
 import com.pivo.app.ui.components.PivoLaunchOverlay
@@ -126,6 +127,18 @@ private enum class MainTab(val label: String, val icon: ImageVector, val route: 
 
 private val TabsWithOwnBottomBar = setOf(MainTab.EXPLORE, MainTab.CHATS)
 
+private fun updateUserPresence(isOnline: Boolean) {
+    val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+    val payload = mapOf(
+        "isOnline" to isOnline,
+        "lastSeen" to System.currentTimeMillis()
+    )
+    FirebaseFirestore.getInstance()
+        .collection("pivo_users")
+        .document(uid)
+        .set(payload, SetOptions.merge())
+}
+
 private suspend fun submitChatReportToFirestore(
     chatId: String,
     reporterUid: String,
@@ -165,6 +178,16 @@ class MainActivity : ComponentActivity(), ImageLoaderFactory {
             .build()
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateUserPresence(isOnline = true)
+    }
+
+    override fun onPause() {
+        updateUserPresence(isOnline = false)
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -174,16 +197,18 @@ class MainActivity : ComponentActivity(), ImageLoaderFactory {
             try {
                 val savedErr = crashFile.readText()
                 crashFile.delete()
-                AlertDialog.Builder(this)
-                    .setTitle("PIVO Crash Log")
-                    .setMessage(savedErr.take(2000))
-                    .setPositiveButton("Copy") { _, _ ->
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("PIVO_CRASH", savedErr))
-                        Toast.makeText(this, "Copied! Paste in chat", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("Close", null)
-                    .show()
+                if (!isFinishing) {
+                    AlertDialog.Builder(this)
+                        .setTitle("PIVO Crash Log")
+                        .setMessage(savedErr.take(2000))
+                        .setPositiveButton("Copy") { _, _ ->
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("PIVO_CRASH", savedErr))
+                            Toast.makeText(this, "Copied! Paste in chat", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
             } catch (_: Exception) {}
         }
 
@@ -293,6 +318,7 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     LaunchedEffect(showAuth, auth.currentUser?.uid) {
         if (!showAuth && auth.currentUser != null) {
+            updateUserPresence(isOnline = true)
             maybeShowPostLoginBetaPopup()
         }
     }
@@ -362,6 +388,7 @@ private fun PivoRootApp(repository: PivoRepository) {
             if (isLoggedOut) {
                 showNotifications = false
             } else {
+                updateUserPresence(isOnline = true)
                 maybeShowPostLoginBetaPopup()
             }
         }
@@ -461,6 +488,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                 visitedUserReels = emptyList()
                 tabHistory.clear()
                 currentTab = MainTab.HOME
+                updateUserPresence(isOnline = true)
                 maybeShowPostLoginBetaPopup()
             }
         )
@@ -476,6 +504,7 @@ private fun PivoRootApp(repository: PivoRepository) {
                 openAboutPivoDirectly = false
             },
             onSignedOut = {
+                updateUserPresence(isOnline = false)
                 auth.signOut()
                 visitedUserProfile = null
                 visitedUserReels = emptyList()
