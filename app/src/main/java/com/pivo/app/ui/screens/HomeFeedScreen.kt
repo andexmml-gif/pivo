@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -115,6 +116,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -2456,8 +2459,30 @@ private fun FeedInlineVideoPlayer(
     isMuted: Boolean
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isFirstFrameReady by remember(videoUrl) { mutableStateOf(false) }
     var videoRatio by remember(videoUrl) { mutableFloatStateOf(16f / 9f) }
+    var isAppInForeground by remember { mutableStateOf(true) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isAppInForeground = false
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppInForeground = true
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val actuallyPlay = shouldPlay && isAppInForeground
 
     Box(
         modifier = Modifier
@@ -2465,59 +2490,73 @@ private fun FeedInlineVideoPlayer(
             .aspectRatio(videoRatio.coerceIn(0.55f, 2.0f)),
         contentAlignment = Alignment.Center
     ) {
-        if (shouldPlay) {
+        if (actuallyPlay) {
             val exoPlayer = remember(videoUrl) {
-                ExoPlayer.Builder(context).build().apply {
-                    setMediaItem(MediaItem.fromUri(videoUrl))
-                    repeatMode = Player.REPEAT_MODE_ONE
-                    addListener(object : Player.Listener {
-                        override fun onVideoSizeChanged(size: VideoSize) {
-                            if (size.width > 0 && size.height > 0) {
-                                val rawRatio = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
-                                if (rawRatio > 0f) {
-                                    videoRatio = rawRatio
+                try {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(videoUrl))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        addListener(object : Player.Listener {
+                            override fun onVideoSizeChanged(size: VideoSize) {
+                                if (size.width > 0 && size.height > 0) {
+                                    val rawRatio = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
+                                    if (rawRatio > 0f) {
+                                        videoRatio = rawRatio
+                                    }
                                 }
                             }
-                        }
 
-                        override fun onRenderedFirstFrame() {
-                            isFirstFrameReady = true
-                        }
-                    })
-                    prepare()
-                }
-            }
-
-            LaunchedEffect(shouldPlay, isMuted) {
-                exoPlayer.volume = if (isMuted) 0f else 1f
-                exoPlayer.playWhenReady = shouldPlay
-            }
-
-            DisposableEffect(exoPlayer) {
-                onDispose {
-                    isFirstFrameReady = false
-                    exoPlayer.release()
-                }
-            }
-
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
+                            override fun onRenderedFirstFrame() {
+                                isFirstFrameReady = true
+                            }
+                        })
+                        prepare()
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            if (exoPlayer != null) {
+                LaunchedEffect(actuallyPlay, isMuted) {
+                    try {
+                        exoPlayer.volume = if (isMuted) 0f else 1f
+                        exoPlayer.playWhenReady = actuallyPlay
+                        if (actuallyPlay) exoPlayer.play() else exoPlayer.pause()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                DisposableEffect(exoPlayer) {
+                    onDispose {
+                        isFirstFrameReady = false
+                        try {
+                            exoPlayer.stop()
+                            exoPlayer.release()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = false
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
-        if (!shouldPlay || !isFirstFrameReady) {
+        if (!actuallyPlay || !isFirstFrameReady) {
             if (isSupportedMediaUrl(thumbnailUrl)) {
                 val thumbBmp = remember(thumbnailUrl) { decodeBase64BitmapSafe(thumbnailUrl) }
                 if (thumbBmp != null) {
@@ -2539,7 +2578,7 @@ private fun FeedInlineVideoPlayer(
                     )
                 }
             }
-            if (!shouldPlay) {
+            if (!actuallyPlay) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -2724,3 +2763,4 @@ private fun formatLikesShort(count: Int): String {
         else -> count.toString()
     }
 }
+com.pivo.app.ui.screens
