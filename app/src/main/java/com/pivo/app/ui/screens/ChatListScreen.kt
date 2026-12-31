@@ -129,13 +129,17 @@ fun ChatListScreen(
     )
 
     var liveChatDocs by remember {
-        mutableStateOf(emptyList>())
+        mutableStateOf<List>>(emptyList())
+    }
+
+    var userPresenceMap by remember {
+        mutableStateOf>>(emptyMap())
     }
 
     var isLoadingChats by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
-    var localPinnedIds by remember { mutableStateOf(emptySet<String>()) }
-    var localDeletedIds by remember { mutableStateOf(emptySet<String>()) }
+    var localPinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localDeletedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var menuTarget by remember { mutableStateOf<ChatThreadUi?>(null) }
     var showStudioEditor by remember { mutableStateOf(false) }
     var nowTickerMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -187,9 +191,30 @@ fun ChatListScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        val sub = firestore.collection("pivo_users")
+            .limit(200)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val nextMap = HashMap<String, Pair<Boolean, Long>>()
+                for (doc in snap.documents) {
+                    val uid = doc.id
+                    val online = doc.getBoolean("isOnline") ?: false
+                    val lastSeen = (doc.get("lastSeen") as? Number)?.toLong() ?: 0L
+                    nextMap[uid] = online to lastSeen
+                }
+                userPresenceMap = nextMap
+            }
+
+        onDispose {
+            sub.remove()
+        }
+    }
+
     val threadsList: List<ChatThreadUi> = remember(
         liveChatDocs,
         allUsers,
+        userPresenceMap,
         currentUid,
         localPinnedIds,
         localDeletedIds,
@@ -240,11 +265,14 @@ fun ChatListScreen(
             } ?: peerName
 
             val peerAvatar = matchedUser?.avatarUrl.orEmpty()
-            val peerOnlineFlag = matchedUser?.isOnline == true
-            val peerLastSeen = matchedUser?.lastSeen ?: 0L
+
+            val presence = userPresenceMap[peerUid]
+            val peerOnlineFlag = presence?.first == true
+            val peerLastSeen = presence?.second ?: 0L
+            val twoMinutesMs = 120_000L
             val isActuallyOnline = peerOnlineFlag &&
                 peerLastSeen > 0L &&
-                (nowTickerMs - peerLastSeen) < 120_000L
+                (nowTickerMs - peerLastSeen) < twoMinutesMs
 
             val lastSenderId = doc["lastSenderId"]?.toString().orEmpty()
             val lastMsg = doc["lastMessage"]?.toString()?.trim().orEmpty()
