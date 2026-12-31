@@ -1,9 +1,13 @@
 package com.pivo.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
@@ -90,6 +94,8 @@ import com.pivo.app.update.PivoUpdateInfo
 import com.pivo.app.update.PivoUpdater
 import java.io.File
 import java.io.FileOutputStream
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +168,24 @@ class MainActivity : ComponentActivity(), ImageLoaderFactory {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // AUTO CRASH CATCHER: Copies exact error to clipboard on crash
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val sw = StringWriter()
+            throwable.printStackTrace(PrintWriter(sw))
+            val err = sw.toString().take(1500)
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("PIVO_CRASH", err))
+                    Toast.makeText(applicationContext, "Crash copied! Paste in chat", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {}
+            }
+            try { Thread.sleep(2000) } catch (_: Exception) {}
+            defaultHandler?.uncaughtException(thread, throwable)
+        }
+
         val repository = PivoRepository()
 
         setContent {
