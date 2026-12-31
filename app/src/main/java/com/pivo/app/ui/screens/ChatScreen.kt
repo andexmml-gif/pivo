@@ -309,6 +309,21 @@ private fun formatSeenStatus(seenAtMs: Long, nowMs: Long = System.currentTimeMil
     }
 }
 
+private fun formatLastActive(lastSeenMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (lastSeenMs <= 0L) return "Offline"
+    val diffMs = (nowMs - lastSeenMs).coerceAtLeast(0L)
+    val minuteMs = 60_000L
+    val hourMs = 60 * minuteMs
+    val dayMs = 24 * hourMs
+
+    return when {
+        diffMs < 2 * minuteMs -> "Active now"
+        diffMs < hourMs -> "Active ${diffMs / minuteMs}m ago"
+        diffMs < dayMs -> "Active ${diffMs / hourMs}h ago"
+        else -> "Active ${diffMs / dayMs}d ago"
+    }
+}
+
 private fun buildConfigFromThemeAndWallpaper(
     themeId: String?,
     wallpaperUrl: String?,
@@ -510,13 +525,33 @@ fun ChatScreen(
 
     var peerIsTyping by remember { mutableStateOf(false) }
     var peerSeenAtMs by remember { mutableLongStateOf(0L) }
+    var peerLastSeenMsgId by remember { mutableStateOf("") }
+    var peerIsOnlineFlag by remember { mutableStateOf(false) }
+    var peerLastSeenMs by remember { mutableLongStateOf(0L) }
     var nowTickerMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(peerSeenAtMs) {
-        while (peerSeenAtMs > 0L) {
+    LaunchedEffect(Unit) {
+        while (true) {
             nowTickerMs = System.currentTimeMillis()
             delay(30_000L)
         }
+    }
+
+    // Listen to peer's real online/lastSeen status from pivo_users
+    DisposableEffect(resolvedPeerUid) {
+        if (resolvedPeerUid.isBlank()) return@DisposableEffect onDispose {}
+        val sub = firestore.collection("pivo_users")
+            .document(resolvedPeerUid)
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) {
+                    peerIsOnlineFlag = false
+                    peerLastSeenMs = 0L
+                    return@addSnapshotListener
+                }
+                peerIsOnlineFlag = doc.getBoolean("isOnline") ?: false
+                peerLastSeenMs = (doc.get("lastSeen") as? Number)?.toLong() ?: 0L
+            }
+        onDispose { sub.remove() }
     }
 
     LaunchedEffect(pendingReelLaunch) {
@@ -573,6 +608,7 @@ fun ChatScreen(
                     peerIsTyping = (typingFlagMap || typingFlagFlat) && freshByTime
 
                     peerSeenAtMs = (doc.get("seenAt_$resolvedPeerUid") as? Number)?.toLong() ?: 0L
+                    peerLastSeenMsgId = doc.getString("lastSeenMessageId_$resolvedPeerUid").orEmpty()
                 }
             }
         onDispose { sub.remove() }
@@ -1187,8 +1223,17 @@ fun ChatScreen(
         }
     }
 
-    val peerSeenLabel = remember(peerSeenAtMs, nowTickerMs) {
-        formatSeenStatus(peerSeenAtMs, nowTickerMs)
+    // Real online check: true only if isOnline == true AND lastSeen is within 2 minutes
+    val isPeerActuallyOnline = peerIsOnlineFlag && peerLastSeenMs > 0L && (nowTickerMs - peerLastSeenMs) < 120_000L
+    val headerSubtitle = when {
+        peerIsTyping -> "Typing..."
+        isPeerActuallyOnline -> "Active now"
+        else -> formatLastActive(peerLastSeenMs, nowTickerMs)
+    }
+    val headerSubtitleColor = when {
+        peerIsTyping -> activeBgConfig.accentColor
+        isPeerActuallyOnline -> Color(0xFF86EFAC)
+        else -> TextSecondary
     }
 
     Box(
@@ -1207,9 +1252,9 @@ fun ChatScreen(
                 peerName = displayPeerName,
                 avatarUrl = peerAvatarUrl,
                 accentColor = activeBgConfig.accentColor,
-                subtitle = if (peerIsTyping) "Typing..." else "Active now",
-                subtitleColor = if (peerIsTyping) activeBgConfig.accentColor else Color(0xFF86EFAC),
-                isActiveNow = true,
+                subtitle = headerSubtitle,
+                subtitleColor = headerSubtitleColor,
+                isActiveNow = isPeerActuallyOnline,
                 onBackClick = onBackClick,
                 onProfileClick = {
                     if (onOpenPeerProfile != null && resolvedPeerUid.isNotBlank()) {
@@ -1352,6 +1397,12 @@ fun ChatScreen(
                         val prevDayKey = getDayIdentifier(prevTimestamp)
                         val showDateHeader = timestamp > 0L && currentDayKey != prevDayKey
 
+                        // Only mark as "Seen" when peer actually opened chat AFTER this message was sent
+                        val isLastMineActuallySeen = isLastMineMessage && (
+                            (peerLastSeenMsgId.isNotBlank() && peerLastSeenMsgId == msgId) ||
+                            (peerSeenAtMs > 0L && timestamp > 0L && peerSeenAtMs >= timestamp)
+                        )
+
                         if (text.isNotBlank() || mediaUrl.isNotBlank() || reelId.isNotBlank()) {
                             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (showDateHeader) {
@@ -1454,9 +1505,9 @@ fun ChatScreen(
                                     }
                                 )
 
-                                if (isLastMineMessage && peerSeenLabel.isNotBlank()) {
+                                if (isLastMineMessage) {
                                     Text(
-                                        text = peerSeenLabel,
+                                        text = if (isLastMineActuallySeen) formatSeenStatus(peerSeenAtMs, nowTickerMs) else "Sent",
                                         color = TextSecondary.copy(alpha = 0.85f),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
