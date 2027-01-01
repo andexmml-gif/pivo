@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
@@ -99,6 +101,7 @@ import java.io.StringWriter
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -270,14 +273,27 @@ private fun PivoRootApp(repository: PivoRepository) {
 
     var pendingUpdate by remember { mutableStateOf<PivoUpdateInfo?>(null) }
     val currentVersionCode = remember { PivoUpdater.getCurrentVersionCode(context) }
+    var dismissedUpdateCode by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         if (PIVO_VERSION_JSON_URL.contains("YOUR_WEBSITE") || PIVO_VERSION_JSON_URL.isBlank()) {
             return@LaunchedEffect
         }
-        val remote = PivoUpdater.checkForUpdate(PIVO_VERSION_JSON_URL)
-        if (remote != null && remote.versionCode > currentVersionCode) {
-            pendingUpdate = remote
+        // App khuli ho to har 1 minute mein check; "Update Later" ke baad wahi version dobara nahi
+        val activity = context as? ComponentActivity
+        while (true) {
+            if (activity == null || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                val remote = PivoUpdater.checkForUpdate(
+                    "$PIVO_VERSION_JSON_URL?t=${System.currentTimeMillis()}"
+                )
+                if (remote != null &&
+                    remote.versionCode > currentVersionCode &&
+                    remote.versionCode != dismissedUpdateCode
+                ) {
+                    pendingUpdate = remote
+                }
+            }
+            delay(60_000L)
         }
     }
 
@@ -402,7 +418,10 @@ private fun PivoRootApp(repository: PivoRepository) {
         PivoInAppUpdateDialog(
             info = info,
             onDismiss = {
-                if (!info.mandatory) pendingUpdate = null
+                if (!info.mandatory) {
+                    dismissedUpdateCode = info.versionCode
+                    pendingUpdate = null
+                }
             }
         )
     }
@@ -1218,11 +1237,16 @@ private fun PivoInAppUpdateDialog(
                     percent = 100
                     progress = 1f
 
-                    val apkUri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        apkFile
-                    )
+                    // Android 6 ka installer content:// link nahi kholta
+                    val apkUri = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                        Uri.fromFile(apkFile)
+                    } else {
+                        FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            apkFile
+                        )
+                    }
                     val installIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(apkUri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
