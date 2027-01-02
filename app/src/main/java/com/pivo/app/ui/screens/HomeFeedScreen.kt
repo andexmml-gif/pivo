@@ -12,7 +12,6 @@ import android.util.LruCache
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -92,6 +91,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -122,6 +122,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -256,7 +257,7 @@ private val DarkFeedColors = FeedColors(
 
 private val LightFeedColors = FeedColors(
  isDark = false,
- background = listOf(Color.White, Color(0xFFFAF8FF), Color.White),
+ background = listOf(Color(0xFFEDE0FF), Color(0xFFFFE8F4), Color(0xFFE3EEFF), Color(0xFFF1E6FF)),
  solidBg = Color.White,
  card = Color.White,
  border = Color(0xFF1F1633).copy(alpha = 0.10f),
@@ -272,6 +273,12 @@ private val LightFeedColors = FeedColors(
 )
 
 private val LocalFeedColors = staticCompositionLocalOf { DarkFeedColors }
+
+private val PivoRainbow = listOf(Color(0xFF7C3AED), Color(0xFFEC4899), Color(0xFFF97316))
+private val StoryRing = listOf(
+ Color(0xFFFACC15), Color(0xFFF97316), Color(0xFFEC4899),
+ Color(0xFF8B5CF6), Color(0xFF3B82F6), Color(0xFFFACC15)
+)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
  is Activity -> this
@@ -358,12 +365,15 @@ private fun isInlineImage(url: String): Boolean {
  val clean = url.trim()
  if (clean.startsWith("http")) return false
  return clean.startsWith("data:image") ||
-  clean.contains("base64,") ||
+  clean.take(100).contains("base64,") ||
   (clean.length > 100 && listOf("/9j/", "iVBOR", "R0lGOD", "UklGR").any { clean.startsWith(it) })
 }
 
 private fun isSupportedMediaUrl(url: String): Boolean =
  url.trim().startsWith("http") || isInlineImage(url)
+
+// Har media ka width/height ratio, taaki dobara dikhne par height na badle.
+private object FeedRatioCache : LruCache<String, Float>(300)
 
 private object FeedBitmapCache : LruCache<String, Bitmap>(
  (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt()
@@ -393,7 +403,7 @@ private fun decodeBase64Sampled(raw: String, maxPx: Int): Bitmap? {
 // Base64 image background thread par decode hoti hai aur cache mein rehti hai.
 @Composable
 private fun rememberBase64Bitmap(raw: String, maxPx: Int): Bitmap? {
- val key = remember(raw, maxPx) { "$maxPx:$raw" }
+ val key = remember(raw, maxPx) { "$maxPx:${raw.length}:${raw.hashCode()}" }
  var bitmap by remember(key) { mutableStateOf<Bitmap?>(FeedBitmapCache.get(key)) }
  LaunchedEffect(key) {
   if (bitmap == null && isInlineImage(raw)) {
@@ -559,7 +569,7 @@ fun HomeFeedScreen(
 
  val isDark = isSystemInDarkTheme()
  val feed = if (isDark) DarkFeedColors else LightFeedColors
- val seenPostKeys = remember { HashSet<String>() }
+
  val doubleTapLikedIds = remember { HashSet<String>() }
 
  var isRefreshingFeed by remember { mutableStateOf(false) }
@@ -775,7 +785,7 @@ fun HomeFeedScreen(
   val controller = window?.let { WindowCompat.getInsetsController(it, view) }
   val oldStatus = controller?.isAppearanceLightStatusBars ?: false
   val oldNavigation = controller?.isAppearanceLightNavigationBars ?: false
-  controller?.isAppearanceLightStatusBars = darkBarIcons
+controller?.isAppearanceLightStatusBars = false
   controller?.isAppearanceLightNavigationBars = darkBarIcons
   onDispose {
    controller?.isAppearanceLightStatusBars = oldStatus
@@ -1070,7 +1080,9 @@ fun HomeFeedScreen(
   snapshotFlow {
    val layoutInfo = feedListState.layoutInfo
    val visibleItems = layoutInfo.visibleItemsInfo
-   if (visibleItems.isEmpty()) {
+   if (feedListState.isScrollInProgress) {
+    -2
+   } else if (visibleItems.isEmpty()) {
     -1
    } else {
     val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
@@ -1081,6 +1093,7 @@ fun HomeFeedScreen(
   }
    .distinctUntilChanged()
    .collectLatest { candidateIndex ->
+    if (candidateIndex == -2) return@collectLatest
     if (candidateIndex == -1) {
      activeAutoPlayIndex = -1
     } else {
@@ -1210,9 +1223,9 @@ fun HomeFeedScreen(
         }
 
         Text(
-         text = "PIVO",
-         color = feed.textPrimary,
-         fontSize = 20.sp,
+text = "PIVO",
+style = TextStyle(brush = Brush.linearGradient(PivoRainbow)),
+fontSize = 22.sp,
          fontWeight = FontWeight.ExtraBold
         )
 
@@ -1296,13 +1309,14 @@ fun HomeFeedScreen(
             .clip(CircleShape)
             .background(pinkMagenta)
             .border(1.dp, feed.solidBg, CircleShape)
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .size(16.dp),
            contentAlignment = Alignment.Center
           ) {
            Text(
-            text = if (unreadNotificationsCount > 99) "99+" else "$unreadNotificationsCount",
-            color = Color.White,
-            fontSize = 8.5.sp,
+text = if (unreadNotificationsCount > 9) "9+" else "$unreadNotificationsCount",
+color = Color.White,
+fontSize = 8.5.sp,
+lineHeight = 9.sp,
             fontWeight = FontWeight.ExtraBold
            )
           }
@@ -1349,23 +1363,11 @@ fun HomeFeedScreen(
            modifier = Modifier
             .size(66.dp)
             .clip(CircleShape)
-            .then(
-             if (hasActiveStory) {
-              Modifier.border(
-               width = 2.dp,
-               brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFF472B6), Color(0xFFA855F7))
-               ),
-               shape = CircleShape
-              )
-             } else {
-              Modifier.border(
-               width = 1.dp,
-               color = feed.border,
-               shape = CircleShape
-              )
-             }
-            )
+          .border(
+           width = if (hasActiveStory) 3.dp else 2.dp,
+           brush = Brush.sweepGradient(StoryRing),
+           shape = CircleShape
+          )
             .padding(3.5.dp)
             .clip(CircleShape)
             .background(feed.chip),
@@ -1434,17 +1436,7 @@ fun HomeFeedScreen(
           modifier = Modifier
            .size(66.dp)
            .clip(CircleShape)
-           .border(
-            width = 2.dp,
-            brush = Brush.linearGradient(
-             colors = listOf(
-              Color(0xFFF472B6),
-              Color(0xFFC084FC),
-              Color(0xFF8B5CF6)
-             )
-            ),
-            shape = CircleShape
-           )
+          .border(width = 3.dp, brush = Brush.sweepGradient(StoryRing), shape = CircleShape)
            .padding(3.5.dp)
            .clip(CircleShape)
            .background(feed.chip),
@@ -1464,6 +1456,42 @@ fun HomeFeedScreen(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
          )
+        }
+       }
+
+       if (followingStoryRingItems.size < 4) {
+        items(suggestedUsersList, key = { "suggest_${it.uid}" }) { user ->
+         Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier
+           .width(68.dp)
+           .pivoPressBounce(pressedScale = 0.94f) { onOpenUserProfile(user.uid) }
+         ) {
+          Box(
+           modifier = Modifier
+            .size(66.dp)
+            .clip(CircleShape)
+            .border(2.dp, Brush.linearGradient(PivoRainbow), CircleShape)
+            .padding(3.5.dp)
+            .clip(CircleShape)
+            .background(feed.chip),
+           contentAlignment = Alignment.Center
+          ) {
+           UniversalAvatarImage(
+            imageUrl = user.avatarUrl,
+            contentDescription = user.username,
+            fallbackInitial = user.username.take(1).uppercase(Locale.ROOT).ifBlank { "P" }
+           )
+          }
+          Spacer(modifier = Modifier.height(5.dp))
+          Text(
+           text = user.username.ifBlank { "pivo_user" },
+           color = feed.textSecondary,
+           fontSize = 11.5.sp,
+           maxLines = 1,
+           overflow = TextOverflow.Ellipsis
+          )
+         }
         }
        }
       }
@@ -1546,13 +1574,7 @@ fun HomeFeedScreen(
         derivedStateOf { item.isReelVideo && activeAutoPlayIndex == index }
        }
        val postKey = "${item.collectionName}_${item.docId}"
-       val appear = remember(postKey) {
-        Animatable(if (seenPostKeys.contains(postKey)) 1f else 0f)
-       }
-       LaunchedEffect(postKey) {
-        seenPostKeys.add(postKey)
-        appear.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
-       }
+
        var heartBurst by remember(postKey) { mutableIntStateOf(0) }
        val onDoubleTapLike by rememberUpdatedState {
         heartBurst += 1
@@ -1563,13 +1585,10 @@ fun HomeFeedScreen(
        Column(
         modifier = Modifier
          .animateItem()
-         .graphicsLayer {
-          alpha = appear.value
-          translationY = (1f - appear.value) * 36.dp.toPx()
-         }
+
          .fillMaxWidth()
          .padding(horizontal = 12.dp)
-         .shadow(if (isDark) 0.dp else 3.dp, RoundedCornerShape(20.dp))
+
          .clip(RoundedCornerShape(20.dp))
          .background(cardSurface)
          .border(1.dp, borderSubtle, RoundedCornerShape(20.dp))
@@ -1607,7 +1626,7 @@ fun HomeFeedScreen(
            modifier = Modifier
             .size(36.dp)
             .clip(CircleShape)
-            .border(1.5.dp, pinkMagenta, CircleShape)
+         .border(2.5.dp, Brush.sweepGradient(StoryRing), CircleShape)
             .background(PivoViolet.copy(alpha = 0.25f)),
            contentAlignment = Alignment.Center
           ) {
@@ -1705,9 +1724,10 @@ fun HomeFeedScreen(
         if (item.isReelVideo && isSupportedMediaUrl(item.mediaUrl)) {
          Box(
           modifier = Modifier
-           .fillMaxWidth()
-           .clip(RoundedCornerShape(14.dp))
-           .background(Color.Black)
+.fillMaxWidth()
+.padding(horizontal = 8.dp)
+.clip(RoundedCornerShape(22.dp))
+.background(Color.Black)
            .clickable {
             onOpenReels(item.docId)
            },
@@ -1742,24 +1762,35 @@ fun HomeFeedScreen(
          Box(
           modifier = Modifier
            .fillMaxWidth()
-           .heightIn(min = 180.dp, max = 440.dp)
-           .background(feed.mediaBg)
+.padding(horizontal = 8.dp)
+.heightIn(min = 180.dp, max = 440.dp)
+.clip(RoundedCornerShape(22.dp))
+.background(feed.mediaBg)
            .pointerInput(postKey) {
             detectTapGestures(onDoubleTap = { onDoubleTapLike() })
            },
           contentAlignment = Alignment.Center
          ) {
-          if (isInlineImage(item.mediaUrl)) {
+         val ratioKey = remember(item.mediaUrl) { "${item.mediaUrl.length}:${item.mediaUrl.hashCode()}" }
+         var photoRatio by remember(ratioKey) {
+          mutableFloatStateOf(FeedRatioCache.get(ratioKey) ?: 1f)
+         }
+         if (isInlineImage(item.mediaUrl)) {
            val base64Bmp = rememberBase64Bitmap(item.mediaUrl, 1440)
-           if (base64Bmp != null) {
-            Image(
-             bitmap = base64Bmp.asImageBitmap(),
-             contentDescription = item.caption,
-             contentScale = ContentScale.Fit,
-             modifier = Modifier.fillMaxWidth()
-            )
+          if (base64Bmp != null) {
+           val ratio = base64Bmp.width.toFloat() / base64Bmp.height.coerceAtLeast(1)
+           SideEffect {
+            photoRatio = ratio
+            FeedRatioCache.put(ratioKey, ratio)
            }
-          } else {
+           Image(
+             bitmap = base64Bmp.asImageBitmap(),
+            contentDescription = item.caption,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().aspectRatio(photoRatio)
+           )
+          }
+         } else {
            val request = remember(item.mediaUrl) {
             ImageRequest.Builder(context)
              .data(item.mediaUrl.trim())
@@ -1768,11 +1799,18 @@ fun HomeFeedScreen(
            }
            AsyncImage(
             model = request,
-            contentDescription = item.caption,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth()
-           )
-          }
+           contentDescription = item.caption,
+           contentScale = ContentScale.Fit,
+           onSuccess = { state ->
+            val drawable = state.result.drawable
+            if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+             photoRatio = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+             FeedRatioCache.put(ratioKey, photoRatio)
+            }
+           },
+           modifier = Modifier.fillMaxWidth().aspectRatio(photoRatio)
+          )
+         }
 
           if (item.overlayText.isNotBlank()) {
            Box(
@@ -1811,22 +1849,40 @@ fun HomeFeedScreen(
         ) {
          Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(16.dp)
+horizontalArrangement = Arrangement.spacedBy(8.dp)
+         ) {
+         Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier
+           .clip(CircleShape)
+           .background(pinkMagenta.copy(alpha = if (isLiked) 0.24f else 0.12f))
+           .clickable { toggleLike(item, isLiked) }
+           .padding(horizontal = 13.dp, vertical = 8.dp)
          ) {
           PopIcon(
            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
            contentDescription = "Like",
-           tint = if (isLiked) pinkMagenta else feed.textPrimary,
+           tint = pinkMagenta,
            active = isLiked,
-           modifier = Modifier
-            .size(25.dp)
-            .clickable { toggleLike(item, isLiked) }
+           modifier = Modifier.size(22.dp)
           )
+          Text(
+           text = item.likesLabel.removeSuffix(" likes"),
+           color = feed.textPrimary,
+           fontSize = 13.sp,
+           fontWeight = FontWeight.Bold
+          )
+         }
 
           Row(
            verticalAlignment = Alignment.CenterVertically,
            horizontalArrangement = Arrangement.spacedBy(4.dp),
-           modifier = Modifier.pivoPressBounce(pressedScale = 0.92f) {
+          modifier = Modifier
+           .clip(CircleShape)
+           .background(Color(0xFF3B82F6).copy(alpha = 0.14f))
+           .padding(horizontal = 13.dp, vertical = 8.dp)
+           .pivoPressBounce(pressedScale = 0.92f) {
             activeCommentEntry = item
             comments.clear()
             item.rawComments.forEachIndexed { idx, cItem ->
@@ -1848,9 +1904,9 @@ fun HomeFeedScreen(
           ) {
            Icon(
             imageVector = Icons.Outlined.ChatBubbleOutline,
-            contentDescription = "Comments",
-            tint = feed.textPrimary,
-            modifier = Modifier.size(24.dp)
+contentDescription = "Comments",
+tint = Color(0xFF3B82F6),
+modifier = Modifier.size(22.dp)
            )
            if (item.rawComments.isNotEmpty()) {
             Text(
@@ -1864,11 +1920,14 @@ fun HomeFeedScreen(
 
           Icon(
            imageVector = Icons.AutoMirrored.Outlined.Send,
-           contentDescription = "Share to Following",
-           tint = feed.textPrimary,
-           modifier = Modifier
-            .size(24.dp)
-            .pivoPressBounce(pressedScale = 0.88f) {
+contentDescription = "Share to Following",
+tint = Color(0xFF10B981),
+modifier = Modifier
+.size(38.dp)
+.clip(CircleShape)
+.background(Color(0xFF10B981).copy(alpha = 0.14f))
+.padding(8.dp)
+.pivoPressBounce(pressedScale = 0.88f) {
              sentToUids = emptySet()
              activeShareEntry = item
             }
@@ -1878,10 +1937,13 @@ fun HomeFeedScreen(
          PopIcon(
           imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
           contentDescription = "Save",
-          tint = if (isSaved) feed.accent else feed.textPrimary,
-          active = isSaved,
-          modifier = Modifier
-           .size(24.dp)
+tint = Color(0xFFF59E0B),
+active = isSaved,
+modifier = Modifier
+.size(38.dp)
+.clip(CircleShape)
+.background(Color(0xFFF59E0B).copy(alpha = if (isSaved) 0.26f else 0.14f))
+.padding(8.dp)
            .pivoPressBounce(pressedScale = 0.88f) {
             if (item.docId.isBlank() || currentUid.isBlank()) return@pivoPressBounce
             val userRef = firestore.collection("pivo_users").document(currentUid)
@@ -1896,13 +1958,7 @@ fun HomeFeedScreen(
          )
         }
 
-        Text(
-         text = item.likesLabel,
-         color = feed.textPrimary,
-         fontWeight = FontWeight.Bold,
-         fontSize = 13.sp,
-         modifier = Modifier.padding(horizontal = 12.dp)
-        )
+
 
         if (item.caption.isNotBlank()) {
          val styledCaption = remember(item.authorUsername, item.caption, isDark) {
@@ -2604,7 +2660,9 @@ private fun FeedInlineVideoPlayer(
  val context = LocalContext.current
  val lifecycleOwner = LocalLifecycleOwner.current
  var isFirstFrameReady by remember(videoUrl) { mutableStateOf(false) }
- var videoRatio by remember(videoUrl) { mutableFloatStateOf(16f / 9f) }
+ var videoRatio by remember(videoUrl) {
+  mutableFloatStateOf(FeedRatioCache.get(videoUrl) ?: (16f / 9f))
+ }
  var isAppInForeground by remember { mutableStateOf(true) }
 
  DisposableEffect(lifecycleOwner) {
@@ -2644,7 +2702,8 @@ private fun FeedInlineVideoPlayer(
         if (size.width > 0 && size.height > 0) {
          val rawRatio = (size.width.toFloat() * size.pixelWidthHeightRatio) / size.height.toFloat()
          if (rawRatio > 0f) {
-          videoRatio = rawRatio
+           videoRatio = rawRatio
+           FeedRatioCache.put(videoUrl, rawRatio)
          }
         }
        }
